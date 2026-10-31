@@ -1,0 +1,35 @@
+# Python dependencies. Ranges here say what the code supports; uv.lock pins the
+# exact versions (with hashes) every build installs. Change a range, then run
+# `make lock`. Renovate proposes updates to both.
+[project]
+name = "searchsvc"
+version = "1.0.0"
+description = "File upload, ingestion pipeline and hybrid search"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.29",
+    "boto3>=1.34",
+    "psycopg[binary,pool]>=3.1",
+    "confluent-kafka>=2.4",
+    "requests>=2.31",
+    "redis>=5.0",
+    "PyJWT[crypto]>=2.8",
+    "pypdf>=4.0",
+    "python-docx>=1.1",
+    "pytesseract>=0.3.10",
+    "pdf2image>=1.17",
+]
+
+[project.optional-dependencies]
+# real semantic embeddings (EMBEDDER=sentence-transformers); large, so opt-in
+embeddings = ["sentence-transformers>=3.0"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "testcontainers[postgres]>=4.8",  # temporary Postgres for the repository tests (Docker)
+]
+
+[tool.uv]
+package = false  # an application: install dependencies, not the project itself

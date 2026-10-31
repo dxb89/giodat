@@ -1,0 +1,302 @@
+"""Adapters that can be tested without external services."""
+import json
+import math
+import socket
+import struct
+import threading
+
+import pytest
+
+from helpers import make_docx, make_pdf
+from searchsvc.adapters.clamav import ClamdScanner, parse_reply
+from searchsvc.adapters.elastic import ElasticIndex, security_filter
+from searchsvc.adapters.embedder import HashingEmbedder
+from searchsvc.adapters.extractors import LocalExtractor, SandboxedExtractor
+from searchsvc.domain import MIME_DOCX, MIME_PDF, MIME_TEXT, PermanentError
+
+
+# ------------------------------------------------------------------ clamav
+class FakeClamd:
+    """Minimal clamd INSTREAM server on localhost."""
+
+    def __init__(self, reply: bytes):
+        self.reply = reply
+        self.received = b""
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(1)
+        self.port = self.sock.getsockname()[1]
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _recv_exact(self, conn, n):
+        buf = b""
+        while len(buf) < n:
+            buf += conn.recv(n - len(buf))
+        return buf
+
+    def _serve(self):
+        conn, _ = self.sock.accept()
+        with conn:
+            assert self._recv_exact(conn, 10) == b"zINSTREAM\0"
+            while True:
+                (size,) = struct.unpack("!L", self._recv_exact(conn, 4))
+                if size == 0:
+                    break
+                self.received += self._recv_exact(conn, size)
+            conn.sendall(self.reply)
+
+
+def test_clamd_clean_stream_is_chunked():
+    server = FakeClamd(b"stream: OK\0")
+    data = b"a" * 200_000  # > 64 KiB, exercises splitting
+    assert ClamdScanner("127.0.0.1", server.port).scan([data[:150_000], data[150_000:]]).clean
+    assert server.received == data
+
+
+def test_clamd_found():
+    server = FakeClamd(b"stream: Eicar-Signature FOUND\0")
+    result = ClamdScanner("127.0.0.1", server.port).scan([b"x"])
+    assert not result.clean and result.signature == "Eicar-Signature"
+
+
+def test_clamd_error_raises():
+    with pytest.raises(RuntimeError):
+        parse_reply("INSTREAM size limit exceeded. ERROR")
+    with pytest.raises(RuntimeError):
+        parse_reply("gibberish")
+
+
+# ------------------------------------------------------------------ extractors
+def test_local_extractor_pdf():
+    res = LocalExtractor().extract(make_pdf(["Hello PDF", "Second page"]), MIME_PDF)
+    assert len(res.pages) == 2 and "Hello PDF" in res.pages[0] and "Second" in res.pages[1]
+
+
+def test_local_extractor_docx_includes_tables():
+    import io
+
+    import docx
+    d = docx.Document()
+    d.add_paragraph("Intro paragraph")
+    t = d.add_table(rows=1, cols=2)
+    t.cell(0, 0).text, t.cell(0, 1).text = "Region", "EMEA"
+    buf = io.BytesIO()
+    d.save(buf)
+    res = LocalExtractor().extract(buf.getvalue(), MIME_DOCX)
+    assert "Intro paragraph" in res.pages[0] and "Region | EMEA" in res.pages[0]
+
+
+def test_local_extractor_text_form_feed_pages():
+    assert LocalExtractor().extract(b"one\ftwo", MIME_TEXT).pages == ["one", "two"]
+
+
+def test_local_extractor_corrupt_is_permanent():
+    with pytest.raises(PermanentError):
+        LocalExtractor().extract(b"%PDF-1.4 garbage", MIME_PDF)
+    with pytest.raises(PermanentError):
+        LocalExtractor().extract(b"PK\x03\x04junk", MIME_DOCX)
+
+
+def test_sandboxed_extractor_roundtrip():
+    res = SandboxedExtractor(timeout_s=30).extract(make_docx(["sandboxed hello"]), MIME_DOCX)
+    assert "sandboxed hello" in res.pages[0]
+
+
+def test_sandboxed_extractor_propagates_permanent_errors():
+    with pytest.raises(PermanentError, match="corrupt"):
+        SandboxedExtractor(timeout_s=30).extract(b"%PDF-1.4 garbage", MIME_PDF)
+
+
+def test_sandboxed_extractor_memory_limit():
+    # a 40 MB document can't be decoded within a 48 MB address-space limit:
+    # the child must die and surface as a clean PermanentError, not hang or OOM the worker
+    with pytest.raises(PermanentError, match="resource limit|memory"):
+        SandboxedExtractor(timeout_s=30, mem_bytes=48 * 1024 * 1024).extract(b"word " * 8_000_000, MIME_TEXT)
+
+
+# ------------------------------------------------------------------ embedder
+def test_hashing_embedder_properties():
+    e = HashingEmbedder(128)
+    a, b, c, empty = e.embed(["kafka consumer groups", "kafka consumer group", "banana bread recipe", ""])
+    assert len(a) == 128
+    assert math.isclose(sum(x * x for x in a), 1.0, rel_tol=1e-9)
+    cos = lambda u, v: sum(x * y for x, y in zip(u, v))  # noqa: E731
+    assert cos(a, b) > cos(a, c)
+    assert e.embed(["kafka consumer groups"])[0] == a  # deterministic
+    assert any(empty)  # never a zero vector (ES cosine rejects those)
+
+
+# ------------------------------------------------------------------ elasticsearch
+class FakeResponse:
+    def __init__(self, body):
+        self.body = body
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return self.body
+
+
+class FakeSession:
+    def __init__(self, reply):
+        self.reply = reply
+        self.calls = []
+
+    def post(self, url, data, headers, params, timeout):
+        self.calls.append({"url": url, "data": data, "headers": headers, "params": params})
+        return FakeResponse(self.reply)
+
+
+from searchsvc.ports import FacetBucket  # noqa: E402
+
+FILTERS = {"tenant_id": "acme", "principal": "alice"}
+
+
+def test_es_bulk_ndjson():
+    s = FakeSession({"errors": False, "items": []})
+    ElasticIndex("http://es:9200/", "chunks", session=s).bulk_index([{"_id": "a:1:0", "text": "hi"}])
+    call = s.calls[0]
+    assert call["url"] == "http://es:9200/_bulk"
+    lines = call["data"].strip().split("\n")
+    assert json.loads(lines[0]) == {"index": {"_index": "chunks", "_id": "a:1:0"}}
+    assert json.loads(lines[1]) == {"text": "hi"}  # _id stripped from source
+    assert call["headers"]["Content-Type"] == "application/x-ndjson"
+
+
+def test_es_bulk_mapping_error_is_permanent_and_429_is_transient():
+    bad = {"errors": True, "items": [{"index": {"status": 400, "error": {"type": "mapper_parsing_exception"}}}]}
+    with pytest.raises(PermanentError):
+        ElasticIndex("http://es", "c", session=FakeSession(bad)).bulk_index([{"_id": "x"}])
+    busy = {"errors": True, "items": [{"index": {"status": 429, "error": {"type": "es_rejected"}}}]}
+    with pytest.raises(RuntimeError):
+        ElasticIndex("http://es", "c", session=FakeSession(busy)).bulk_index([{"_id": "x"}])
+
+
+def test_es_lexical_applies_security_filter_and_parses_highlight():
+    reply = {"hits": {"hits": [{"_id": "f:1:0", "_score": 2.5, "_source": {"file_id": "f"},
+                                "highlight": {"text": ["<em>kafka</em> rocks"]}}]}}
+    s = FakeSession(reply)
+    hits = ElasticIndex("http://es", "chunks", session=s).lexical("kafka", FILTERS, 5)
+    body = json.loads(s.calls[0]["data"])
+    assert body["query"]["bool"]["filter"] == security_filter(FILTERS)
+    assert body["_source"] == {"excludes": ["embedding"]}
+    assert hits[0].source["highlight"] == "<em>kafka</em> rocks" and hits[0].score == 2.5
+
+
+def test_es_knn_prefilters():
+    s = FakeSession({"hits": {"hits": []}})
+    ElasticIndex("http://es", "chunks", session=s).knn([0.1, 0.2], FILTERS, 7)
+    knn = json.loads(s.calls[0]["data"])["knn"]
+    assert knn["k"] == 7 and knn["num_candidates"] == 100
+    assert knn["filter"]["bool"]["filter"] == security_filter(FILTERS)
+
+
+def test_es_delete_older_versions():
+    s = FakeSession({"deleted": 3})
+    ElasticIndex("http://es", "chunks", session=s).delete_file("f", below_version=2)
+    body = json.loads(s.calls[0]["data"])
+    assert {"range": {"version": {"lt": 2}}} in body["query"]["bool"]["filter"]
+    assert s.calls[0]["url"].endswith("/chunks/_delete_by_query")
+
+
+# ------------------------------------------------------------------ s3 checksum parsing
+def test_full_object_sha256():
+    import base64
+    import hashlib
+
+    from searchsvc.adapters.s3 import full_object_sha256
+    digest = hashlib.sha256(b"abc").digest()
+    b64 = base64.b64encode(digest).decode()
+    assert full_object_sha256({"ChecksumSHA256": b64}) == digest.hex()
+    assert full_object_sha256({"ChecksumSHA256": b64, "ChecksumType": "FULL_OBJECT"}) == digest.hex()
+    # multipart composite checksum (hash of part hashes): can't compare -> stream instead
+    assert full_object_sha256({"ChecksumSHA256": b64 + "-3"}) is None
+    assert full_object_sha256({"ChecksumSHA256": b64, "ChecksumType": "COMPOSITE"}) is None
+    assert full_object_sha256({}) is None
+
+
+def test_es_search_uses_short_timeout_client_and_server_side():
+    s = FakeSession({"hits": {"hits": []}})
+    idx = ElasticIndex("http://es", "chunks", session=s, timeout=30, search_timeout=2)
+    idx.lexical("x", FILTERS, 5)
+    assert json.loads(s.calls[0]["data"])["timeout"] == "1500ms"
+
+
+def test_es_bulk_uses_long_timeout():
+    calls = []
+
+    class S(FakeSession):
+        def post(self, url, data, headers, params, timeout):
+            calls.append(timeout)
+            return FakeResponse({"errors": False, "items": []})
+    ElasticIndex("http://es", "c", session=S(None), timeout=30, search_timeout=2).bulk_index([{"_id": "a"}])
+    assert calls == [30]
+
+
+def test_es_bulk_splits_into_batches():
+    s = FakeSession({"errors": False, "items": []})
+    idx = ElasticIndex("http://es", "c", session=s)
+    idx.bulk_index([{"_id": str(i), "text": "x"} for i in range(1201)])
+    sizes = [len(call["data"].strip().split("\n")) // 2 for call in s.calls]
+    assert sizes == [500, 500, 201]
+
+
+def test_es_lexical_collapses_by_file():
+    s = FakeSession({"hits": {"hits": []}})
+    ElasticIndex("http://es", "chunks", session=s).lexical("x", FILTERS, 5)
+    assert json.loads(s.calls[0]["data"])["collapse"] == {"field": "file_id"}
+
+
+def test_mapping_pins_hnsw_options():
+    import os
+    path = os.path.join(os.path.dirname(__file__), "..", "..", "es", "chunks-index.json")
+    emb = json.load(open(path))["mappings"]["properties"]["embedding"]
+    assert emb["index_options"] == {"type": "int8_hnsw", "m": 16, "ef_construction": 100}
+
+
+def test_es_set_acl_update_by_query():
+    s = FakeSession({"updated": 2})
+    ElasticIndex("http://es", "chunks", session=s).set_acl("f1", ["bob"])
+    body = json.loads(s.calls[0]["data"])
+    assert s.calls[0]["url"].endswith("/chunks/_update_by_query")
+    assert body["script"]["params"] == {"acl": ["bob"]}
+    assert body["query"]["bool"]["filter"] == [{"term": {"file_id": "f1"}}]
+
+
+# ------------------------------------------------------------------ ES filters / facets / versions
+def test_es_query_filters_build_from_user_filters():
+    from searchsvc.adapters.elastic import query_filters
+    f = query_filters({"tenant_id": "acme", "principal": "alice", "mime": ["application/pdf"],
+                       "not_owner_id": "alice", "created_from": "2026-01-01T00:00:00+00:00"})
+    assert f[:2] == security_filter({"tenant_id": "acme", "principal": "alice"})
+    assert {"terms": {"mime": ["application/pdf"]}} in f
+    assert {"bool": {"must_not": [{"term": {"owner_id": "alice"}}]}} in f
+    assert {"range": {"created_at": {"gte": "2026-01-01T00:00:00+00:00"}}} in f
+
+
+def test_es_facets_request_and_parsing():
+    ids = {"buckets": [{"key": "f1", "doc_count": 5}, {"key": "f2", "doc_count": 4}]}
+    reply = {"aggregations": {
+        "mime": {"buckets": [{"key": "application/pdf", "doc_count": 9, "files": {"value": 2}, "ids": ids}]},
+        "owner_id": {"buckets": [{"key": "alice", "doc_count": 9, "files": {"value": 2}, "ids": ids}]}}}
+    s = FakeSession(reply)
+    out = ElasticIndex("http://es", "chunks", session=s).facets("kraken", FILTERS, size=5, files_per_bucket=50)
+    assert out == {"mime": [FacetBucket("application/pdf", 2, ("f1", "f2"))],  # files, not chunks
+                   "owner_id": [FacetBucket("alice", 2, ("f1", "f2"))]}
+    body = json.loads(s.calls[0]["data"])
+    assert body["size"] == 0 and body["aggs"]["mime"]["terms"] == {"field": "mime", "size": 5}
+    assert body["aggs"]["mime"]["aggs"]["files"] == {"cardinality": {"field": "file_id"}}
+    assert body["aggs"]["mime"]["aggs"]["ids"] == {"terms": {"field": "file_id", "size": 50}}
+
+
+def test_es_delete_single_version():
+    s = FakeSession({"deleted": 1})
+    ElasticIndex("http://es", "chunks", session=s).delete_file("f", version=3)
+    assert {"term": {"version": 3}} in json.loads(s.calls[0]["data"])["query"]["bool"]["filter"]
+
+
+def test_mapping_has_mime_keyword():
+    import os
+    path = os.path.join(os.path.dirname(__file__), "..", "..", "es", "chunks-index.json")
+    assert json.load(open(path))["mappings"]["properties"]["mime"] == {"type": "keyword"}

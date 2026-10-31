@@ -1,0 +1,366 @@
+name: search-dev
+
+x-app: &app
+  build: .
+  restart: unless-stopped
+  environment: &app-env
+    S3_ENDPOINT: http://seaweedfs:8333
+    S3_PUBLIC_ENDPOINT: http://localhost:8333   # host the browser/e2e tests use for uploads
+    S3_DOWNLOAD_ENDPOINT: http://localhost:8334 # separate origin for downloads (files-proxy)
+    S3_ACCESS_KEY: devkey
+    S3_SECRET_KEY: devsecret
+    KAFKA_BOOTSTRAP: kafka:9092
+    DATABASE_URL: postgresql://postgres:dev@postgres:5432/search
+    ES_URL: http://elasticsearch:9200
+    CLAMD_HOST: clamav
+    # clamd's default StreamMaxLength is 25 MB; keep uploads under it (or raise both)
+    MAX_FILE_BYTES: "25000000"
+    MULTIPART_THRESHOLD: "8388608"
+    PART_SIZE: "5242880"              # S3 minimum part size is 5 MiB
+    RECONCILE_AFTER_S: "30"
+    # SeaweedFS: verify checksums by streaming in the finalizer worker.
+    # AWS S3: set "true" so S3 rejects bad bytes on PUT and verification is a HEAD.
+    S3_SIGN_CHECKSUM: "false"
+    API_THREADS: "64"                 # AnyIO threads for sync endpoints, per process
+    DB_POOL_MAX: "10"                 # per process; x replicas must fit max_connections
+    DB_POOL_TIMEOUT_S: "5"            # waiting longer for a connection -> 503
+    DB_STATEMENT_TIMEOUT_MS: "5000"
+    ES_SEARCH_TIMEOUT_S: "5"
+    # auth: dev HS256 secret; production uses JWT_JWKS_URL + JWT_ALGORITHMS=RS256
+    AUTH_MODE: jwt
+    JWT_SECRET: dev-only-secret-change-me-0123456789abcdef
+    JWT_ALGORITHMS: HS256
+    JWT_ISSUER: searchsvc-dev
+    JWT_AUDIENCE: searchsvc
+    # rate limiting (per-route limits: RATE_<ROUTE>_<USER|TENANT>="per_minute/burst")
+    REDIS_URL: redis://redis:6379/0
+    RATE_LIMIT_BACKEND: redis
+    RATE_LIMIT_FAIL_OPEN: "true"
+    STUCK_AFTER_S: "300"
+    # failing pipeline messages: 2 quick retries, then delayed retry topics (shorter
+    # than production's 30s,2m,10m for quick local feedback); must add up to < STUCK_AFTER_S
+    RETRY_TIERS: "10s,1m,3m"
+    LOG_FORMAT: json
+    # ask-your-documents: set ANTHROPIC_API_KEY in your shell to use Claude;
+    # without it the extractive backend answers by quoting sources (no LLM)
+    ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-sonnet-5-5}
+    METRICS_PORT: "9100"              # /metrics for every process, API included (internal port, not published)
+    API_DOCS_ENABLED: "true"          # /docs for local dev; off by default (production)
+    # DEV ONLY: trust X-Forwarded-For from the docker networks (the web apps, the
+    # host via port mapping), so tests can act as separate client addresses.
+    # Production: list only your load balancers and the web app servers.
+    TRUSTED_PROXIES: "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+  depends_on: &app-deps
+    migrate:
+      condition: service_completed_successfully
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+    init-topics:
+      condition: service_completed_successfully
+    init-buckets:
+      condition: service_completed_successfully
+    init-es:
+      condition: service_completed_successfully
+
+services:
+  kafka:
+    image: apache/kafka:3.8.0
+    ports:
+      - "19092:19092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://:9092,EXTERNAL://:19092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:19092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+
+  init-topics:
+    image: apache/kafka:3.8.0
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        for t in seaweedfs_filer s3-events files.uploaded files.scanned files.extracted files.deleted files.acl files.dlq \
+                 files.retry.10s files.retry.1m files.retry.3m files.retry.30s files.retry.2m files.retry.10m; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic $$t --partitions 3 --replication-factor 1
+        done
+
+  seaweedfs:
+    image: chrislusf/seaweedfs:latest
+    command: server -dir=/data -filer -s3 -s3.config=/etc/seaweedfs/s3.json -master.volumeSizeLimitMB=64
+    ports:
+      - "8333:8333"   # S3 API (use this from your browser and app)
+      - "8888:8888"   # filer UI
+      - "9333:9333"   # master UI
+    volumes:
+      - ./seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
+      - ./seaweedfs/notification.toml:/etc/seaweedfs/notification.toml:ro
+      - seaweed-data:/data
+    depends_on:
+      init-topics:
+        condition: service_completed_successfully
+
+  init-buckets:
+    image: amazon/aws-cli:latest
+    depends_on:
+      - seaweedfs
+    environment:
+      AWS_ACCESS_KEY_ID: devkey
+      AWS_SECRET_ACCESS_KEY: devsecret
+      AWS_DEFAULT_REGION: us-east-1
+    volumes:
+      - ./seaweedfs/cors.json:/cors.json:ro
+      - ./seaweedfs/lifecycle.json:/lifecycle.json:ro
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        until aws --endpoint-url http://seaweedfs:8333 s3 ls >/dev/null 2>&1; do echo "waiting for s3"; sleep 2; done
+        for b in uploads-untrusted uploads-clean uploads-quarantine; do
+          aws --endpoint-url http://seaweedfs:8333 s3 mb s3://$$b || true
+        done
+        aws --endpoint-url http://seaweedfs:8333 s3api put-bucket-cors \
+          --bucket uploads-untrusted --cors-configuration file:///cors.json || true
+        # abandoned multipart uploads: abort after a day (on S3/MinIO; if this storage
+        # doesn't support the rule, the housekeeping worker's sweep does the same job)
+        aws --endpoint-url http://seaweedfs:8333 s3api put-bucket-lifecycle-configuration \
+          --bucket uploads-untrusted --lifecycle-configuration file:///lifecycle.json \
+          || echo "lifecycle rules not supported here; relying on the housekeeping sweep"
+
+  s3-event-adapter:
+    build: ./adapter
+    depends_on:
+      init-topics:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      IN_TOPIC: seaweedfs_filer
+      OUT_TOPIC: s3-events
+      WATCH_BUCKET: uploads-untrusted
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: dev
+      POSTGRES_DB: search
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+      # schema: the `migrate` service below (not initdb), so it also upgrades existing volumes
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d search"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    ports:
+      - "9090:9090"   # http://localhost:9090/alerts
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/alerts.yml:/etc/prometheus/alerts.yml:ro
+
+  files-proxy:
+    image: nginx:1.27-alpine
+    ports:
+      - "8334:8334"   # download origin: attachment-only, nosniff, CSP sandbox
+    volumes:
+      - ./files-proxy/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - seaweedfs
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb",
+              "--maxmemory-policy", "volatile-ttl"]   # limiter keys all carry TTLs
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  clamav:
+    image: clamav/clamav:stable
+    ports:
+      - "3310:3310"   # clamd; first start takes a few minutes to load signatures
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.0
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: -Xms1g -Xmx1g
+    ports:
+      - "9200:9200"
+    volumes:
+      - es-data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  init-es:
+    image: curlimages/curl:latest
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    volumes:
+      - ./es/chunks-index.json:/chunks-index.json:ro
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        curl -sf -X PUT http://elasticsearch:9200/chunks-v1 -H 'Content-Type: application/json' -d @/chunks-index.json || true
+        curl -sf -X POST http://elasticsearch:9200/_aliases -H 'Content-Type: application/json' \
+          -d '{"actions":[{"add":{"index":"chunks-v1","alias":"chunks"}}]}' || true
+
+  # Applies pending migrations, then exits; everything else waits for it.
+  # Volumes created by the old initdb setup: `docker compose run --rm migrate
+  # python -m searchsvc migrate --baseline 7` once (or `docker compose down -v`).
+  migrate:
+    <<: *app
+    restart: "no"
+    command: ["python", "-m", "searchsvc", "migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *app
+    command: ["python", "-m", "searchsvc", "api", "--port", "8000"]
+    ports:
+      - "8000:8000"
+
+  # Internal API instance: same image, also serves /v1/platform/* (cross-tenant
+  # operator routes). In production keep it off the public internet.
+  api-internal:
+    <<: *app
+    command: ["python", "-m", "searchsvc", "api", "--port", "8000"]
+    environment:
+      <<: *app-env
+      PLATFORM_API_ENABLED: "true"
+    ports:
+      - "8001:8000"
+
+  admin-web:
+    build:
+      context: .                       # npm workspaces: needs packages/shared
+      dockerfile: apps/admin-web/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - api-internal
+    ports:
+      - "3000:3000"
+    environment:
+      API_URL: http://api-internal:8000
+      AUTH_SECRET: dev-only-auth-secret-change-me-0123456789
+      AUTH_TRUST_HOST: "true"
+      AUTH_URL: http://localhost:3000
+      # dev login form (mints tokens with the API's dev secret); production: set OIDC_* instead
+      ALLOW_DEV_LOGIN: "true"
+      DEV_LOGIN_IN_PRODUCTION_BUILD: "true"   # the image is a production build; local stack only
+      DEV_JWT_SECRET: dev-only-secret-change-me-0123456789abcdef
+      DEV_JWT_ISSUER: searchsvc-dev
+      DEV_JWT_AUDIENCE: searchsvc
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        # baked in at build time (client bundle + CSP); must match the API's MAX_FILE_BYTES
+        NEXT_PUBLIC_MAX_UPLOAD_BYTES: "104857600"
+        STORAGE_ORIGIN: http://localhost:8333
+        DOWNLOAD_ORIGIN: http://localhost:8334
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "3001:3001"
+    environment:
+      API_URL: http://api:8000         # public API (platform routes disabled)
+      AUTH_SECRET: dev-only-web-auth-secret-change-me-0123456789
+      AUTH_TRUST_HOST: "true"
+      AUTH_URL: http://localhost:3001
+      ALLOW_DEV_LOGIN: "true"
+      DEV_LOGIN_IN_PRODUCTION_BUILD: "true"   # local stack only
+      DEV_JWT_SECRET: dev-only-secret-change-me-0123456789abcdef
+      DEV_JWT_ISSUER: searchsvc-dev
+      DEV_JWT_AUDIENCE: searchsvc
+
+  worker-finalizer:
+    <<: *app
+    command: ["python", "-m", "searchsvc", "worker", "finalizer"]
+
+  worker-relay:
+    <<: *app
+    command: ["python", "-m", "searchsvc", "relay"]
+
+  worker-retrier:
+    <<: *app
+    command: ["python", "-m", "searchsvc", "retrier"]  # sends retry-tier messages back when due
+
+  worker-reconciler:
+    <<: *app
+    command: ["python", "-m", "searchsvc", "reconciler", "--interval", "15"]
+
+  worker-acl:
+    <<: *app
+    command: ["python", "-m", "searchsvc", "worker", "acl"]
+
+  worker-housekeeping:
+    <<: *app
+    command: ["python", "-m", "searchsvc", "housekeeping", "--interval", "3600"]
+
+  worker-scan:
+    <<: *app
+    command: ["python", "-m", "searchsvc", "worker", "scan"]
+    depends_on:
+      <<: *app-deps
+      clamav:
+        condition: service_healthy   # uses the image's built-in healthcheck
+
+  worker-extract:
+    <<: *app
+    command: ["python", "-m", "searchsvc", "worker", "extract"]
+    environment:
+      <<: *app-env
+      OCR: tesseract
+    # NOTE: in production run extraction with no network + gVisor/Firecracker
+
+  worker-index:
+    <<: *app
+    command: ["python", "-m", "searchsvc", "worker", "index"]
+
+  worker-deleter:
+    <<: *app
+    command: ["python", "-m", "searchsvc", "worker", "deleter"]
+
+volumes:
+  kafka-data:
+  seaweed-data:
+  pg-data:
+  es-data:

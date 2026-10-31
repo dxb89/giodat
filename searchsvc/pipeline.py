@@ -1,0 +1,249 @@
+"""Pipeline stages: scan -> extract (+OCR, chunk) -> index, plus delete handling.
+
+Every stage is idempotent: it checks the record's status before doing work and
+moves it forward with a conditional transition, so redelivered messages are no-ops.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import time
+from datetime import datetime, timezone
+from typing import Callable, Optional
+
+from .config import Settings
+from .domain import (
+    MIME_DOCX, MIME_PDF, Chunk, FileRecord, FileStatus, PermanentError, ReasonCode,
+    check_zip_limits, mime_compatible, sniff_mime,
+)
+from .ports import Embedder, Extractor, FileRepo, ObjectStore, OcrEngine, OutboxMessage, Scanner, SearchIndex
+
+log = logging.getLogger(__name__)
+
+
+def chunk_pages(pages: list[str], size: int, overlap: int) -> list[Chunk]:
+    """Sliding window over words; each chunk records the page it starts on (1-based)."""
+    if size <= 0 or not 0 <= overlap < size:
+        raise ValueError("require size > 0 and 0 <= overlap < size")
+    words: list[tuple[str, int]] = []
+    for page_no, text in enumerate(pages, start=1):
+        words.extend((w, page_no) for w in text.split())
+    chunks: list[Chunk] = []
+    step = size - overlap
+    start = 0
+    while start < len(words):
+        window = words[start:start + size]
+        chunks.append(Chunk(chunk_no=len(chunks), page=window[0][1],
+                            text=" ".join(w for w, _ in window)))
+        if start + size >= len(words):
+            break
+        start += step
+    return chunks
+
+
+def _iter_slices(data: bytes, size: int = 1 << 20):
+    for i in range(0, len(data), size):
+        yield data[i:i + size]
+
+
+class _Stage:
+    def __init__(self, settings: Settings, repo: FileRepo, store: ObjectStore,
+                 clock: Callable[[], float] = time.time):
+        self.s = settings
+        self.repo = repo
+        self.store = store
+        self.clock = clock
+
+    def _load(self, payload: dict, expected: FileStatus) -> Optional[FileRecord]:
+        rec = self.repo.get(payload["file_id"], payload.get("version"))
+        if rec is None or rec.deleted or rec.status != expected:
+            log.info("skip %s: status=%s expected=%s", payload.get("file_id"),
+                     rec.status.value if rec else None, expected.value)
+            return None
+        return rec
+
+    def _was_deleted(self, rec: FileRecord) -> bool:
+        latest = self.repo.get(rec.file_id, rec.version)
+        return latest is not None and (latest.deleted or latest.status == FileStatus.DELETED)
+
+    def _fail(self, rec: FileRecord, from_status: FileStatus, reason: str, code: str) -> None:
+        log.warning("file %s v%s failed: %s", rec.file_id, rec.version, reason)
+        self.repo.transition(rec.file_id, [from_status], FileStatus.FAILED, version=rec.version,
+                             reason=reason, reason_code=code, updated_at=self.clock())
+
+
+class ScanStage(_Stage):
+    def __init__(self, settings, repo, store, scanner: Scanner, clock=time.time):
+        super().__init__(settings, repo, store, clock)
+        self.scanner = scanner
+
+    def handle(self, payload: dict) -> None:
+        rec = self._load(payload, FileStatus.UPLOADED)
+        if rec is None:
+            return
+        key = rec.object_key
+        data = self.store.get_bytes(self.s.untrusted_bucket, key)
+
+        problem = self._content_problem(rec, data)
+        if problem is None:
+            result = self.scanner.scan(_iter_slices(data))
+            if not result.clean:
+                problem = (ReasonCode.MALWARE, f"malware detected: {result.signature or 'unknown'}")
+        if problem:
+            self._quarantine(rec, *problem)
+            return
+
+        self.store.copy(self.s.untrusted_bucket, key, self.s.clean_bucket, key)
+        msg = OutboxMessage(self.s.topics.scanned, rec.file_id,
+                            {"file_id": rec.file_id, "version": rec.version})
+        ok = self.repo.transition(rec.file_id, [FileStatus.UPLOADED], FileStatus.SCANNED,
+                                  outbox=[msg], version=rec.version, updated_at=self.clock())
+        # nothing downstream ever reads the untrusted bucket again
+        self.store.delete(self.s.untrusted_bucket, key)
+        if not ok and self._was_deleted(rec):
+            self.store.delete(self.s.clean_bucket, key)  # deleted mid-scan: don't leave a copy
+
+    def _content_problem(self, rec: FileRecord, data: bytes) -> Optional[tuple[str, str]]:
+        """(reason_code, reason) or None."""
+        if len(data) != rec.size:
+            return ReasonCode.SIZE_MISMATCH, "size changed after upload"
+        if len(data) > self.s.max_file_bytes:
+            return ReasonCode.TOO_LARGE, "file too large"
+        sniffed = sniff_mime(data[:8192], data)
+        if not mime_compatible(rec.mime, sniffed):
+            return ReasonCode.TYPE_MISMATCH, f"content does not match declared type (detected {sniffed or 'unknown'})"
+        if rec.mime == MIME_DOCX:
+            problem = check_zip_limits(data)
+            if problem:
+                return ReasonCode.ARCHIVE_REJECTED, problem
+        return None
+
+    def _quarantine(self, rec: FileRecord, code: str, reason: str) -> None:
+        key = rec.object_key
+        self.store.copy(self.s.untrusted_bucket, key, self.s.quarantine_bucket, key)
+        self.store.delete(self.s.untrusted_bucket, key)
+        self.repo.transition(rec.file_id, [FileStatus.UPLOADED], FileStatus.REJECTED,
+                             version=rec.version, reason=reason, reason_code=code, updated_at=self.clock())
+
+
+class ExtractStage(_Stage):
+    def __init__(self, settings, repo, store, extractor: Extractor, ocr: OcrEngine, clock=time.time):
+        super().__init__(settings, repo, store, clock)
+        self.extractor = extractor
+        self.ocr = ocr
+
+    def handle(self, payload: dict) -> None:
+        rec = self._load(payload, FileStatus.SCANNED)
+        if rec is None:
+            return
+        data = self.store.get_bytes(self.s.clean_bucket, rec.object_key)
+        try:
+            result = self.extractor.extract(data, rec.mime)
+        except PermanentError as exc:
+            self._fail(rec, FileStatus.SCANNED, f"extraction failed: {exc}", ReasonCode.EXTRACTION_FAILED)
+            return
+
+        pages = list(result.pages)
+        if len(pages) > self.s.max_pages:
+            self._fail(rec, FileStatus.SCANNED, f"too many pages ({len(pages)})", ReasonCode.TOO_MANY_PAGES)
+            return
+
+        ocr_pages = [i for i, t in enumerate(pages) if len(t.strip()) < self.s.ocr_min_chars_per_page]
+        if ocr_pages and rec.mime == MIME_PDF:
+            for i, text in self.ocr.ocr(data, rec.mime, ocr_pages).items():
+                if text.strip():
+                    pages[i] = text
+
+        chunks = chunk_pages(pages, self.s.chunk_words, self.s.chunk_overlap)
+        if not chunks:
+            self._fail(rec, FileStatus.SCANNED, "no extractable text", ReasonCode.NO_TEXT)
+            return
+
+        artifact = {
+            "file_id": rec.file_id, "version": rec.version, "metadata": result.metadata,
+            "pages": len(pages), "ocr_pages": len(ocr_pages) if rec.mime == MIME_PDF else 0,
+            "chunks": [{"chunk_no": c.chunk_no, "page": c.page, "text": c.text} for c in chunks],
+        }
+        self.store.put_bytes(self.s.clean_bucket, rec.artifact_key,
+                             json.dumps(artifact).encode(), "application/json")
+        msg = OutboxMessage(self.s.topics.extracted, rec.file_id,
+                            {"file_id": rec.file_id, "version": rec.version})
+        ok = self.repo.transition(rec.file_id, [FileStatus.SCANNED], FileStatus.EXTRACTED,
+                                  outbox=[msg], version=rec.version, updated_at=self.clock())
+        if not ok and self._was_deleted(rec):
+            self.store.delete(self.s.clean_bucket, rec.artifact_key)
+
+
+class IndexStage(_Stage):
+    BATCH = 64
+
+    def __init__(self, settings, repo, store, embedder: Embedder, index: SearchIndex, clock=time.time):
+        super().__init__(settings, repo, store, clock)
+        self.embedder = embedder
+        self.index = index
+
+    def handle(self, payload: dict) -> None:
+        rec = self._load(payload, FileStatus.EXTRACTED)
+        if rec is None:
+            return
+        artifact = json.loads(self.store.get_bytes(self.s.clean_bucket, rec.artifact_key))
+        chunks = artifact["chunks"]
+        created = datetime.fromtimestamp(rec.created_at, tz=timezone.utc).isoformat()
+
+        docs = []
+        for i in range(0, len(chunks), self.BATCH):
+            batch = chunks[i:i + self.BATCH]
+            vectors = self.embedder.embed([c["text"] for c in batch])
+            for c, vec in zip(batch, vectors):
+                docs.append({
+                    "_id": f"{rec.file_id}:{rec.version}:{c['chunk_no']}",
+                    "file_id": rec.file_id, "version": rec.version, "chunk_no": c["chunk_no"],
+                    "owner_id": rec.owner_id, "tenant_id": rec.tenant_id, "acl": list(rec.acl),
+                    "filename": rec.filename, "mime": rec.mime, "page": c["page"], "text": c["text"],
+                    "embedding": vec, "created_at": created,
+                })
+        self.index.bulk_index(docs)  # deterministic _ids: re-running overwrites
+
+        # INDEXED advances files.current_version to max(current, this version)
+        # in the same transaction: search switches to this version atomically
+        ok = self.repo.transition(rec.file_id, [FileStatus.EXTRACTED], FileStatus.INDEXED,
+                                  version=rec.version, updated_at=self.clock())
+        if not ok and self._was_deleted(rec):
+            self.index.delete_file(rec.file_id, version=rec.version)  # deleted while we were indexing
+            return
+        latest = self.repo.get(rec.file_id, rec.version)
+        if latest is None:
+            return
+        # drop every older version's chunks; if a newer version already won
+        # (this one finished late), that includes this version's own chunks
+        if latest.current_version:
+            self.index.delete_file(rec.file_id, below_version=latest.current_version)
+        if sorted(latest.acl) != sorted(rec.acl):
+            # shares changed while we were indexing; the files.acl event may
+            # have been skipped because the file wasn't indexed yet
+            self.index.set_acl(rec.file_id, latest.acl)
+
+    def handle_acl(self, payload: dict) -> None:
+        """Apply the file's *current* ACL to its chunks (idempotent, order-proof)."""
+        rec = self.repo.get(payload["file_id"])
+        if rec is None or rec.deleted or rec.current_version is None:
+            return  # nothing searchable yet: IndexStage.handle picks up the latest ACL
+        self.index.set_acl(rec.file_id, rec.acl)
+
+    def handle_deleted(self, payload: dict) -> None:
+        """Idempotent purge: a whole file (scope=file) or specific versions."""
+        file_id = payload["file_id"]
+        versions = payload.get("versions")
+        if versions is None:  # legacy single-version payload
+            versions = [{"version": None, "key": payload["key"], "upload_id": payload.get("upload_id")}]
+        if payload.get("scope", "file") == "file":
+            self.index.delete_file(file_id)
+        for v in versions:
+            if payload.get("scope") == "version" and v.get("version") is not None:
+                self.index.delete_file(file_id, version=v["version"])
+            key = v["key"]
+            if v.get("upload_id"):
+                self.store.abort_multipart(self.s.untrusted_bucket, key, v["upload_id"])
+            for bucket in (self.s.untrusted_bucket, self.s.clean_bucket, self.s.quarantine_bucket):
+                self.store.delete(bucket, key)
+            self.store.delete(self.s.clean_bucket, f"artifacts/{key}/chunks.json")

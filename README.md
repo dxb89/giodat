@@ -1,0 +1,401 @@
+# searchsvc: file upload → ingestion pipeline → hybrid search
+
+Local-dev implementation of the design: direct-to-storage uploads, verified completion with a transactional outbox, scan → extract → index workers on Kafka, and BM25 + kNN search in Elasticsearch.
+
+## Architecture
+
+```
+client ──POST /v1/uploads──► API ──presigned URL──► client ──PUT──► SeaweedFS (uploads-untrusted)
+                                                                        │ filer notification
+                                                                        ▼
+                                              Kafka seaweedfs_filer ─► s3-event-adapter ─► s3-events
+                                                                                              │
+ complete call ─(queues {"finalize": id} via outbox)──────────────────────────────────────► s3-events
+ reconciler ────┐                                                                             ▼
+                └──► finalizer worker: HEAD + size + sha256 ─► Postgres (status=uploaded + outbox row, one txn)
+                                                                        │ outbox relay
+                                                                        ▼
+   files.uploaded ─► scan (magic bytes, zip-bomb guard, ClamAV) ─► uploads-clean | uploads-quarantine
+   files.scanned  ─► extract (sandboxed subprocess, OCR for empty PDF pages, chunking) ─► artifact JSON
+   files.extracted─► index (embed + bulk into ES alias `chunks`) ─► status=indexed
+   files.deleted  ─► deleter (purge ES docs + all objects)
+   files.acl      ─► acl worker (rewrite chunk ACLs after share/unshare)
+   failures       ─► files.dlq
+```
+
+`POST /complete` never reads the object: it finalizes multipart if needed, does a `HEAD`, queues a finalize request and returns `202` with `"verification": "queued"`. The finalizer worker verifies size and SHA-256. With `S3_SIGN_CHECKSUM=true` (AWS S3) the store rejects bad bytes on `PUT` and stores the checksum, so verification is a single `HEAD`. Otherwise (SeaweedFS), the worker streams and hashes the object.
+
+Every stage is idempotent: it checks the record's status, does its work, and advances with a conditional `UPDATE ... WHERE status = ANY(...)`. Redelivered messages are no-ops.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `searchsvc/domain.py` | model, statuses, validation, key layout, magic-byte sniffing, zip-bomb guard |
+| `searchsvc/ports.py` | interfaces between services and infrastructure |
+| `searchsvc/uploads.py` | init (idempotency, dedupe, quota, single/multipart presign), status/resume, complete, download, delete |
+| `searchsvc/finalizer.py` | S3-event handling + verification, reconciler, outbox relay |
+| `searchsvc/pipeline.py` | scan / extract / index / delete stages, chunker |
+| `searchsvc/search.py` | hybrid search with RRF fusion and per-file collapsing |
+| `searchsvc/worker.py` | consume → handle → commit loop with retries + DLQ |
+| `searchsvc/adapters/` | S3 (boto3), Postgres (psycopg), Kafka, Elasticsearch (REST), ClamAV (INSTREAM), extractors + sandbox, embedders, in-memory fakes |
+| `searchsvc/api.py` | FastAPI HTTP API (OpenAPI docs at `/docs`) |
+| `adapter/` | SeaweedFS filer events → S3-style events |
+| `migrations/` | Postgres schema (applied on first Postgres start) |
+| `tests/unit`, `tests/integration` | run anywhere, no infrastructure |
+| `tests/e2e` | run against the compose stack |
+| `packages/shared` | TypeScript shared by the web apps: API client, formatting, types, the upload engine |
+| `apps/web` | end-user Next.js app (http://localhost:3001) |
+| `apps/admin-web` | admin console (http://localhost:3000) |
+
+## Run
+
+```bash
+make up                             # generates lock files if missing, then docker compose up --build
+                                    # first start: ClamAV needs a few minutes to load signatures
+curl localhost:8000/healthz
+open http://localhost:3001          # user app: dev login, upload, search, ask
+```
+
+### Migrations
+
+The schema lives in `migrations/NNN_name.sql`, and `python -m searchsvc migrate` applies it. In compose, the one-shot `migrate` service runs first and everything else waits for it.
+
+- **One transaction per file:** a migration applies completely or not at all. Each is recorded in `schema_migrations` with a checksum.
+- **Safe to start many at once:** an advisory lock makes concurrent runs queue rather than collide.
+- **Applied migrations can't be edited:** the checksum check refuses it. Add a new file instead.
+- **No transaction when you need it:** `-- migrate: no-transaction` as the first line, for `CREATE INDEX CONCURRENTLY`.
+- **`--status` / `--check`:** list the state, or exit 1 if anything is pending (use it as a deploy gate).
+- **Deploy order:** migrate, then roll out code. So migrations must work with the release that's already running (add columns now, drop old ones in a later release).
+- **Databases created by the old setup** (schema applied by Postgres initdb): adopt them once with `docker compose run --rm migrate python -m searchsvc migrate --baseline 7`, or recreate with `docker compose down -v`.
+
+### Reproducible builds
+
+Builds install exact, hashed versions from lock files:
+
+- `uv.lock` (from `pyproject.toml`)
+- `package-lock.json` (npm workspaces)
+- `adapter/requirements.txt` (from `requirements.in`)
+
+`make lock` creates or refreshes them using the uv and node container images, so nothing needs installing locally. Commit the results.
+
+- **CI** (`.github/workflows/ci.yml`) fails if a lock is missing or out of date.
+- **Renovate** (`renovate.json`) proposes weekly grouped updates, refreshes the locks, and pins Docker images and GitHub Actions to digests.
+
+## API
+
+Interactive docs: http://localhost:8000/docs (compose sets `API_DOCS_ENABLED=true`; they're off by default, so production serves no `/docs`, `/redoc` or `/openapi.json`).
+
+### Health and readiness
+
+| Endpoint | Meaning | Use for |
+|---|---|---|
+| `GET /healthz` | the process is up | liveness probe (restart when failing) |
+| `GET /readyz` | this instance can serve traffic; per-dependency status | readiness probe / load balancer health check |
+
+`/readyz` checks Postgres, Elasticsearch, Kafka, object storage and Redis (when it's the rate-limit backend). The checks run in parallel with a timeout (`READY_TIMEOUT_S`, 1 s), and results are cached for `READY_CACHE_S` (2 s) so frequent probes don't load the dependencies.
+
+- **503 only when a required dependency is down.** `READY_REQUIRED` defaults to `postgres`, because nothing works without it.
+- **Other failures give 200 with `"status": "degraded"`**, so the instance stays in rotation. Elasticsearch, Kafka, storage and Redis are shared by every instance. If they made instances unready, an Elasticsearch outage would take down uploads and downloads too, instead of only search.
+- The response has names, `ok`, `required` and timings only. Error details go to the logs, not to callers.
+- The `searchsvc_dependency_up{dependency}` metric tracks each dependency.
+
+### Auth
+
+`AUTH_MODE=jwt` (default): every request needs `Authorization: Bearer <JWT>`. The token's signature, `exp`, `iss` and `aud` are verified, and the algorithm is pinned (`none` and HS/RS confusion are rejected). `sub` becomes the user; the `tenant_id` claim (`JWT_TENANT_CLAIM`) becomes the tenant.
+
+- **Production:** `JWT_JWKS_URL=https://<your-idp>/.well-known/jwks.json` with `JWT_ALGORITHMS=RS256`. Keys are cached and re-fetched on rotation.
+- **Compose:** HS256 with a dev secret. Mint a token with:
+
+```bash
+TOKEN=$(docker compose exec -T api python -m searchsvc token --user alice --tenant acme)
+```
+
+`AUTH_MODE=dev-headers` trusts `X-User-Id` / `X-Tenant-Id` and exists only for local experiments.
+
+### Tenants and users
+
+There are three tables: `tenants`, `users` and `file_shares` (`migrations/003_*`). The IdP stays the source of truth for credentials, so there's no signup flow.
+
+- **Just-in-time provisioning:** the first valid token for an unknown tenant or user creates the row. `email` and `name` claims keep the profile in sync.
+- **Enforcement:** suspended tenants and deactivated users get `403` while their token is still valid. Lookups are cached per process for `IDENTITY_CACHE_TTL_S` (30 s), so a change takes effect within that window.
+- **Per tenant:** `quota_bytes` (atomic quota check) and `rate_multiplier`, which scales every rate limit for that tenant's plan.
+- `GET /v1/me` returns the user, plan, quota and usage.
+
+Admin CLI (run inside any app container, e.g. `docker compose exec api ...`):
+
+```bash
+python -m searchsvc admin tenant-update acme --quota-gb 50 --plan pro --rate-multiplier 5
+python -m searchsvc admin tenant-suspend acme        # / tenant-activate
+python -m searchsvc admin user-deactivate <user_id>  # / user-activate
+python -m searchsvc admin user-purge <user_id>       # deactivate + delete owned files + revoke received shares
+```
+
+### Versions
+
+Each file has a history. `files` holds identity (owner, ACL, `current_version`); `file_versions` holds each upload's bytes and pipeline status.
+
+| Route | Who | What |
+|---|---|---|
+| `POST /v1/files/{id}/versions` (+ `If-Match: <latest>`, `Idempotency-Key`) | owner, editor | upload a new version (same body/flow as a new upload, optional `comment`) |
+| `GET /v1/files/{id}/versions` | owner, editor | history: who, when, comment, status, which is current |
+| `GET /v1/files/{id}/download?version=N` | owner, editor (viewers: current only) | download a specific version |
+| `POST /v1/files/{id}/versions/{v}/restore` | owner, editor | make an old version current again, as a new version |
+| `DELETE /v1/files/{id}/versions/{v}` | owner | delete one non-current version |
+
+How versions behave:
+
+- **Swap only on success.** `current_version` advances only when a version reaches `indexed`, in the same transaction. Until then, search, ask and downloads keep serving the previous version. A rejected or failed upload never replaces a good one.
+- **Newer always wins.** The pointer only moves forward, so a late v2 can't override v3. Older versions' chunks are removed from the index after each swap, and search also drops chunks of non-current versions during the swap window.
+- **No lost updates.** If `If-Match` doesn't name the latest version, the response is 409 `version_conflict`. Identical bytes return the current version unchanged.
+- **Cheap restores.** A restore copies the version's bytes and stored chunks server-side and goes straight to indexing, with no rescan or re-extraction.
+- **Quota and retention.** Every kept version counts against the tenant quota. Housekeeping prunes indexed, non-current versions beyond the tenant's `keep_versions` (default 20; `admin tenant-update --keep-versions N`).
+
+### Sharing
+
+| Route | Who | What |
+|---|---|---|
+| `POST /v1/files/{id}/shares` `{"email": "bob@acme.com", "role": "viewer"\|"editor"}` | owner | share (or change the role) with a user **in the same tenant** who has signed in at least once |
+| `GET /v1/files/{id}/shares` | owner | list recipients |
+| `DELETE /v1/files/{id}/shares/{user_id}` | owner | revoke |
+
+- **What recipients can do:**
+  - **Viewers:** see the file in search and ask (with `owner_name`, `shared: true`), check its status, and download the current version.
+  - **Editors:** additionally upload new versions, restore old ones, see the history and activity, and download any version.
+  - **Owner only:** deleting the file or a version, and managing shares.
+- **Error codes:** people who can see a file but lack the permission get `403`; everyone else gets `404`.
+- **How it propagates:** a share is written to `file_shares` and `files.acl`, and a `files.acl` event goes out in the same transaction. The acl worker then rewrites the ACL on every Elasticsearch chunk.
+- **Ordering:** the event carries only the file id, and the worker always applies the *current* ACL. Out-of-order events can't resurrect a revoked share.
+
+### Downloads
+
+Download URLs are signed for a **separate origin** (`S3_DOWNLOAD_ENDPOINT`; `files-proxy` on `:8334` in compose) and force `Content-Disposition: attachment` plus a safe `Content-Type` (markdown and text are served as `text/plain`). The proxy also sets:
+
+- `X-Content-Type-Options: nosniff`
+- `Content-Security-Policy: default-src 'none'; sandbox`
+- `Referrer-Policy: no-referrer`
+- forces `attachment` even if the store ignored the override
+- serves only the clean bucket, and only `GET`/`HEAD`
+
+An uploaded HTML, SVG or script file therefore can't render or run in your app's origin. In production, use a **separate registrable domain** (e.g. `files.example-usercontent.com`, not a subdomain of your app), so browsers never send it your app's cookies. A CDN in front of the clean bucket with a response-headers policy does the same job as `files-proxy`.
+
+### Search filters and facets
+
+`GET /v1/search` accepts:
+
+- `types=pdf,docx,text,markdown`
+- `scope=all|mine|shared`
+- `owner=<user_id>`
+- `after=YYYY-MM-DD` / `before=YYYY-MM-DD` (upload date)
+
+With `facets=true`, the response adds per-type and per-owner counts of matching **files** (not chunks). Each facet ignores its own selection, so the UI can still offer the other options. Counts come from keyword matches and are **access-checked like the results**: each facet bucket returns its file ids (up to `FACET_FILES_PER_BUCKET`, 200), and only files Postgres says the user can still see are counted. So deletions and revoked shares are reflected before the index catches up. When a bucket has more files than that, the count is scaled from the sample and marked `"approximate": true`; the web app shows it as `~N`.
+
+The slow steps of one search run in parallel on a bounded pool (`SEARCH_PARALLELISM`, 16): the keyword query, embedding the query followed by the vector query, and the two facet queries. Latency is roughly the slowest of these, not their sum.
+
+### Ask your documents
+
+`POST /v1/ask {"question": "...", "types"?, "scope"?, "owner"?, "after"?, "before"?}` returns `{answer, citations[{n, file_id, filename, page, version, snippet}], grounded, model}`.
+
+- **Retrieval:** reuses search (hybrid ranking, the Postgres access check, current versions only), so answers can only draw on documents the asker may see. It takes at most 3 chunks per file and stays within `ASK_MAX_CHUNKS` / `ASK_MAX_CONTEXT_CHARS`.
+- **Document text is untrusted:**
+  - It's fenced in `<source>` blocks, and anything that could close a block is neutralised.
+  - The model is told never to follow instructions inside sources.
+  - Citations pointing at sources that weren't sent are stripped.
+  - `answer` is plain text: render it as text, never as HTML.
+- **Backends:** `LLM_BACKEND=anthropic` (Claude via the Messages API; set `ANTHROPIC_API_KEY`, optionally `ANTHROPIC_MODEL`), or `extractive` (default without a key; quotes the best-matching source sentences with citations, no LLM).
+- **Cost control:** its own rate-limit group (`ask`: 10/min per user, 300/min per tenant by default). Upstream overload or timeouts return `503 llm_unavailable`. Metrics: `searchsvc_ask_requests_total`, `searchsvc_llm_duration_seconds`, `searchsvc_llm_tokens_total`.
+
+### Audit log
+
+`audit_events` is append-only (a trigger blocks `UPDATE`; only the retention job deletes, after `AUDIT_RETENTION_S`, default ~13 months). Each event has an actor, action, file, details, the request's `trace_id`, and a timestamp.
+
+- **Recorded:** uploads and new versions, restores, downloads, version and file deletes, share grants and revocations, searches and questions (`AUDIT_RECORD_SEARCHES=false` to stop), and admin CLI actions (actor `system`).
+- **`GET /v1/audit`** (filters: `file_id`, `actor`, `action`, `since`, `until`; cursor-paginated) needs the tenant admin role: `"roles": ["tenant_admin"]` in the token (`JWT_ADMIN_ROLE`).
+- **`GET /v1/files/{id}/activity`** shows one file's events to its owner and editors.
+- **Write policy:** downloads, searches and questions **fail closed**: no audit row, no data. Mutations are recorded after they commit; a failed audit write there is logged and counted (`searchsvc_audit_write_errors_total`) rather than reporting a change that did happen as failed.
+
+### Files, batch status, cancel
+
+Endpoints the web app's upload widget and file lists use:
+
+| Route | What |
+|---|---|
+| `GET /v1/files?scope=mine\|shared\|all&status=processing\|ready\|failed&q=&sort=updated\|name&limit=&cursor=` | latest version of each file you can see; cursor pagination |
+| `GET /v1/uploads?ids=a,b,c` | status of up to 100 files in one call: `{"files": [...], "missing": [...]}` |
+| `POST /v1/uploads/{id}/cancel` | uploader only, while `pending`. A new file disappears and its quota is released; a pending new version is dropped and the current one stays. Otherwise `409 not_pending` |
+
+**Rejection reasons are machine-readable.** A failed, rejected, expired or deleted version has a `reason_code` next to the human `reason`:
+
+`malware`, `type_mismatch`, `size_mismatch`, `checksum_mismatch`, `too_large`, `archive_rejected`, `part_sizes`, `extraction_failed`, `too_many_pages`, `no_text`, `expired`, `canceled`, `stuck`, `pruned`, `deleted`.
+
+Clients should key on `reason_code`; the wording of `reason` may change.
+
+### Web app
+
+`apps/web` (http://localhost:3001 in compose; see its README) is the end-user app: upload, my files, shared with me, file detail (versions, sharing, activity), search with facets, and ask with citations.
+
+- Tokens stay on the Next.js server.
+- File bytes go straight from the browser to storage on presigned URLs, so `seaweedfs/cors.json` must allow the app's origin.
+- The upload engine (`packages/shared/src/upload`) hashes in a Web Worker, keeps one idempotency key per file across retries, lets the server dedupe by hash, and uploads multipart parts in parallel with retries.
+- Interrupted uploads resume: after a reload, re-adding the same file continues it.
+- If the login expires mid-upload, uploads pause and the user signs in again in a popup without leaving the page. SSO tokens are refreshed automatically; set `OIDC_SCOPE` to include `offline_access` if your IdP needs it for refresh tokens.
+- Status polling is batched into one call.
+
+### Admin console and admin API
+
+`apps/admin-web` is a Next.js admin console (http://localhost:3000 in compose; see its README). It's backed by two API surfaces:
+
+| Routes | Role | What |
+|---|---|---|
+| `GET /v1/admin/overview`, `/v1/admin/usage?days=`, `/v1/admin/users` | `tenant_admin` | own tenant: plan, quota, counts, daily usage, users (search, paginate) |
+| `POST /v1/admin/users/{id}/deactivate\|activate`, `/purge` `{"confirm": "<id>"}` | `tenant_admin` | own tenant's users only; can't target yourself |
+| `GET/PATCH /v1/platform/tenants[/{id}]`, `POST .../suspend\|activate`, `GET .../usage`, `GET /v1/platform/usage` | `platform_admin` | every tenant |
+
+- **Platform routes are only mounted with `PLATFORM_API_ENABLED=true`.** Compose runs that as `api-internal` on `:8001`, which the console uses. The public API on `:8000` doesn't have them, so keep the internal instance off the internet.
+- **Every admin action is audited in the target tenant's log.** The actor is the admin's id, `platform:<id>` for operators, or `system` for the CLI.
+
+**Usage history:** `tenant_usage_daily` (migration `006`) has one row per tenant per UTC day.
+
+- **Snapshots:** storage, files, versions, active users.
+- **Counters from the audit log:** uploads, downloads, searches, questions, LLM tokens.
+- The housekeeping worker re-rolls today and yesterday every run, so it's idempotent and late events still count.
+- Series are zero-filled, and snapshot values carry forward over days without a rollup.
+
+### Rate limits
+
+Token buckets in Redis (one atomic Lua script per check, using Redis server time), applied **per user and per tenant** for each route group:
+
+| Group | Routes | Per user (per min / burst) | Per tenant |
+|---|---|---|---|
+| `upload` | `POST /uploads`, `POST /uploads/{id}/complete` | 30 / 10 | 600 / 100 |
+| `search` | `GET /search` | 120 / 30 | 3000 / 300 |
+| `read` | status, download, delete, history, activity, audit | 600 / 100 | 10000 / 1000 |
+| `ask` | `POST /ask` | 10 / 5 | 300 / 50 |
+
+**Per client IP, before authentication**, so a flood of bad tokens costs almost nothing:
+
+- Every request spends from a per-IP bucket (`RATE_IP`, 1200/min, burst 200).
+- Each `401` spends from a small per-IP auth-failure bucket (`RATE_IP_AUTH_FAIL`, 10/min, burst 20). When that's empty, requests carrying credentials get `429` without their token being checked.
+- `/healthz` and `/readyz` are exempt.
+- IPv6 clients are limited per /64.
+- `X-Forwarded-For` is only believed from `TRUSTED_PROXIES` (CIDRs); the client is the rightmost address that isn't a trusted proxy.
+- The web apps call the API from their own servers and forward the browser's address. **List them in `TRUSTED_PROXIES`.** Otherwise all their users share one bucket. Use `IP_LIMIT_EXEMPT` for internal callers that can't forward one.
+- The cheapest place to drop floods is still the edge. `deploy/edge-nginx.conf` has an nginx example with `limit_req`, real-IP handling, and blocking `/metrics` and `/docs`.
+
+Override with `RATE_<GROUP>_<USER|TENANT>="per_minute/burst"`, e.g. `RATE_SEARCH_USER=60/20`. Responses carry `X-RateLimit-Limit` / `X-RateLimit-Remaining`; rejections are `429` with `Retry-After`. If Redis is unreachable the limiter fails open by default (`RATE_LIMIT_FAIL_OPEN`), so a Redis outage doesn't take the API down.
+
+### Example
+
+```bash
+H="Authorization: Bearer $TOKEN"
+SHA=$(sha256sum notes.txt | cut -d' ' -f1); SIZE=$(stat -c%s notes.txt)
+
+# 1. init -> presigned URL
+curl -s -H "$H" -H 'Idempotency-Key: 1' -H 'Content-Type: application/json' localhost:8000/v1/uploads \
+  -d "{\"filename\":\"notes.txt\",\"size\":$SIZE,\"mime\":\"text/plain\",\"sha256\":\"$SHA\"}"
+# 2. upload: multipart/form-data POST to upload.url with every upload.fields entry, file last
+#    curl -F key=... -F Content-Type=... -F policy=... (all fields) -F file=@notes.txt <upload.url>
+# 3. complete (optional: the storage event does the same)
+curl -s -H "$H" -X POST localhost:8000/v1/uploads/<file_id>/complete
+# 4. status / search / download / delete
+curl -s -H "$H" localhost:8000/v1/uploads/<file_id>
+curl -s -H "$H" 'localhost:8000/v1/search?q=kafka&mode=hybrid&k=10'
+curl -s -H "$H" localhost:8000/v1/files/<file_id>/download
+curl -s -H "$H" -X DELETE localhost:8000/v1/files/<file_id>
+```
+
+Files larger than `MULTIPART_THRESHOLD` get `upload.type = "multipart"` with one presigned URL per part. `GET /v1/uploads/{id}` reports `uploaded_parts` and re-signs only the missing parts (resume).
+
+## Tests
+
+```bash
+uv sync
+uv run pytest tests/unit tests/integration # memory + Postgres backends
+SEARCHSVC_TEST_BACKENDS=memory uv run pytest   # in-memory only (fast, nothing else needed)
+docker compose up -d --build
+E2E_API_URL=http://localhost:8000 pytest tests/e2e -m e2e
+make web-e2e                               # Playwright: the web app in a real browser
+```
+
+Run e2e from the host: presigned URLs are signed for `localhost:8333`.
+
+**Both repository backends, one suite.** Every service test runs against the in-memory repository and the real Postgres adapter. The Postgres side uses a temporary database migrated with the real migration tool, found in this order:
+
+1. `TEST_DATABASE_URL`: an existing server; a fresh database is created and dropped.
+2. Local Postgres binaries: a throwaway cluster.
+3. `testcontainers` with Docker: a `postgres:16` container.
+
+With none of them available, the Postgres variants are skipped. CI sets `SEARCHSVC_REQUIRE_POSTGRES=1` so they can't be.
+
+**Browser tests** (`apps/web/e2e`, see its README) drive the web app through the whole stack. They cover upload → ready → search → download → ask → delete, rejections, malware, duplicates, retry and cancel, versions and conflicts, and sharing between two users. CI (`.github/workflows/e2e.yml`) runs both e2e suites on every PR and keeps Playwright traces and videos of failures.
+
+## Production swaps
+
+| Dev | Production |
+|---|---|
+| HS256 dev secret | `JWT_JWKS_URL` from your IdP, RS256 |
+| SeaweedFS + `adapter/` | S3 with bucket notifications → SQS/Kafka (finalizer code unchanged) |
+| `HashingEmbedder` (lexical-only vectors) | `EMBEDDER=sentence-transformers` or a GPU embedding service |
+| Subprocess sandbox (rlimits) | No-network container + gVisor/Firecracker for the extract worker |
+| Single Redis | Managed Redis with a replica (the limiter fails open meanwhile) |
+| `files-proxy` nginx on `:8334` | CDN on a separate registrable domain with a response-headers policy |
+| Admin CLI | An admin API behind an operator role claim, with an audit log |
+| Single-node ES / Kafka | Replicated clusters, index aliases per tenant tier |
+
+## Upload size enforcement
+
+- **Single uploads:** these are a presigned **POST** whose signed policy pins the key, the `Content-Type` and the **exact byte size**, so the store refuses anything else before storing it. Set `UPLOAD_METHOD=put` only for stores without POST-policy support; the finalizer still verifies size and checksum afterwards.
+- **Multipart:** presigned part URLs can't pin a size, so `complete` checks every part's size against the declared size before assembling. On a mismatch it aborts the upload, which frees the parts immediately, and the file is `rejected`.
+
+## Search access check
+
+The index is eventually consistent: deletes and share revocations reach Elasticsearch through workers. Every search therefore re-checks its candidate files against Postgres in one query (indexed, same tenant, owned by or shared with the caller) before returning anything. `searchsvc_search_results_filtered_total` counts how often the index was behind.
+
+## Observability
+
+- **Metrics (Prometheus):**
+  - Every process, the API included, serves `/metrics` on `METRICS_PORT` (9100), an internal port that isn't published. The API's public port has no `/metrics` unless `METRICS_ON_API_PORT=true`. Compose runs Prometheus at http://localhost:9090 with the alert rules from `observability/alerts.yml`.
+  - HTTP metrics: requests and latency by route template.
+  - Pipeline: per-stage outcomes (ok/dlq), latency and retries, outbox publish rate and oldest-unsent age, reconciler actions.
+  - Also: file status transitions, upload rejections, rate-limit rejections and backend errors, and the search access-check drops.
+- **Alerts:** outbox backlog, dead letters, files failing after retries, lost storage events, 5xx rate, search p99, rate limiter down, slow stages.
+- **Logs:** JSON lines (`LOG_FORMAT=json`) with a `trace_id`.
+- **Tracing:** the trace id comes from `X-Request-Id` (or is generated) and is echoed back in the response. It's stamped into every outbox message, travels through Kafka, and is restored by each worker. Search the logs for one id to see a file's whole journey from upload to indexed.
+- **Kafka consumer lag:** not covered yet; add a Kafka exporter.
+
+Don't expose port 9100 publicly.
+
+## Self-healing and housekeeping
+
+- **Reconciler** (`worker-reconciler`):
+  - `pending` uploads with a lost storage event are finalized, or expired after `PENDING_TTL_S`.
+  - Files stuck in `uploaded`, `scanned` or `extracted` for `STUCK_AFTER_S` (message lost or dead-lettered) get their stage message re-published, up to `MAX_STAGE_ATTEMPTS` times. After that they're marked `failed` with a reason, so users are never left waiting.
+- **Retries without blocking** (`worker-retrier`): when a stage handler fails with a transient error, it gets `QUICK_RETRIES` (2) immediate retries, about half a second in total. After that, the message moves to a delayed retry topic and the offset is committed, so the rest of the partition keeps flowing. The tiers are `RETRY_TIERS`, default `30s,2m,10m`, giving topics `files.retry.30s`, `files.retry.2m` and `files.retry.10m`. The retrier sends each message back to its stage when due. It pauses a partition instead of sleeping, so a long tier never holds up a short one. After the last tier the message goes to `files.dlq`, and the reconciler takes over as before.
+  - The tiers must add up to less than `STUCK_AFTER_S`, which is checked at startup. Otherwise the reconciler would start a second retry chain for the same file.
+  - Retries can reach a stage after newer messages for the same file. That's safe because every handler re-reads the file's state first.
+  - Metrics: `searchsvc_stage_retries_total{kind}`, `searchsvc_retry_released_total` and `searchsvc_retry_lateness_seconds`. Alerts: `PipelineRetryStorm` and `RetrierLagging`.
+- **Outbox relay:** claims rows with `FOR UPDATE SKIP LOCKED`, so several relays can run safely. Rows are marked sent only after Kafka acks.
+- **Housekeeping** (`worker-housekeeping`, hourly): deletes sent outbox rows older than 7 days and expires idempotency keys after 24 h. It also aborts multipart uploads older than `MULTIPART_MAX_AGE_S` (26 h; must be longer than `PENDING_TTL_S`). These are orphans, for example when the database write failed right after the upload was created.
+- **Abandoned multipart uploads**:
+  - If setting up an upload fails after the multipart upload was created, it's aborted on the spot.
+  - The upload bucket gets a lifecycle rule (`seaweedfs/lifecycle.json`) that aborts incomplete multipart uploads after a day, on S3 or MinIO. If your storage ignores that rule, the housekeeping sweep does the same job.
+  - If you raise `PENDING_TTL_S` above a day, raise `DaysAfterInitiation` too.
+- **Quota:** `tenants.used_bytes` is reserved with a single conditional `UPDATE` in the insert transaction (O(1), race-free). Bytes are released in the same transaction that moves a file to rejected, failed, expired or deleted. Migration `004` backfills the counter.
+
+## Timeouts and capacity
+
+| Setting | Default | Effect |
+|---|---|---|
+| `API_THREADS` | 64 | AnyIO thread pool for sync endpoints, per process |
+| `DB_POOL_MAX` / `DB_POOL_TIMEOUT_S` | 10 / 5 s | waiting longer for a connection returns `503 Retry-After: 2` |
+| `DB_STATEMENT_TIMEOUT_MS` | 5000 | Postgres cancels slow queries |
+| `S3_CONNECT_TIMEOUT_S` / `S3_READ_TIMEOUT_S` | 5 / 30 | boto3 timeouts |
+| `ES_SEARCH_TIMEOUT_S` | 5 | client timeout for searches; ES is also told to stop at ~4.5 s |
+
+Scale the API with more processes or replicas. Keep `DB_POOL_MAX × processes` under Postgres `max_connections`.
+
+## Known limitations
+
+- OCR (tesseract) runs in the worker process, not inside the extraction sandbox.
+- File versioning exists in the data model and index (`delete_file(below_version=...)`), but the API always creates a new file.
+- Keep `MAX_FILE_BYTES` under ClamAV's `StreamMaxLength` (25 MB default), or raise both.

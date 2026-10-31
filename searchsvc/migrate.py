@@ -1,0 +1,204 @@
+"""Versioned schema migrations for Postgres.
+
+`migrations/NNN_name.sql` files are applied in order, each in its own
+transaction, and recorded in `schema_migrations` with a checksum:
+
+- an advisory lock serialises concurrent runs (several containers starting at once);
+- a migration that was edited after being applied is an error (write a new one);
+- `-- migrate: no-transaction` on the first line runs a file outside a
+  transaction (e.g. `CREATE INDEX CONCURRENTLY`);
+- databases created before this tool existed (schema applied by Postgres
+  initdb) are adopted with `--baseline N`: versions <= N are recorded as
+  already applied, later ones run.
+
+Run: `python -m searchsvc migrate` (`--status`, `--check`, `--baseline N`).
+Deploy order: migrate first, then roll out code. Migrations must stay
+backward compatible with the previous release (expand, then contract later).
+"""
+from __future__ import annotations
+
+import hashlib
+import logging
+import re
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Optional
+
+log = logging.getLogger(__name__)
+
+DEFAULT_DIR = Path(__file__).resolve().parent.parent / "migrations"
+LOCK_KEY = 0x5EA2C5  # pg_advisory_lock key for "searchsvc migrations"
+_NAME = re.compile(r"^(\d{3,})_([a-z0-9_]+)\.sql$")
+NO_TRANSACTION = "-- migrate: no-transaction"
+
+
+class MigrationError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Migration:
+    version: int
+    name: str
+    sql: str
+    checksum: str
+    transactional: bool
+
+
+def checksum(sql: str) -> str:
+    return hashlib.sha256(sql.replace("\r\n", "\n").encode()).hexdigest()
+
+
+def discover(directory: Path = DEFAULT_DIR) -> list[Migration]:
+    found: dict[int, Migration] = {}
+    for path in sorted(Path(directory).glob("*.sql")):
+        m = _NAME.match(path.name)
+        if not m:
+            raise MigrationError(f"{path.name}: expected NNN_name.sql (lowercase, underscores)")
+        version = int(m.group(1))
+        if version in found:
+            raise MigrationError(f"two migrations with version {version}: {found[version].name}, {m.group(2)}")
+        sql = path.read_text()
+        first = sql.lstrip().splitlines()[0].strip().lower() if sql.strip() else ""
+        found[version] = Migration(version, m.group(2), sql, checksum(sql), transactional=first != NO_TRANSACTION)
+    return [found[v] for v in sorted(found)]
+
+
+_CREATE = """
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version     integer PRIMARY KEY,
+    name        text NOT NULL,
+    checksum    text NOT NULL,
+    applied_at  timestamptz NOT NULL DEFAULT now(),
+    duration_ms integer NOT NULL DEFAULT 0,
+    baselined   boolean NOT NULL DEFAULT false
+)"""
+
+
+class Migrator:
+    """`connect()` returns a psycopg connection with autocommit on."""
+
+    def __init__(self, connect: Callable[[], object], migrations: list[Migration],
+                 lock_timeout: str = "60s", clock: Callable[[], float] = time.monotonic):
+        self.connect = connect
+        self.migrations = migrations
+        self.lock_timeout = lock_timeout
+        self.clock = clock
+
+    # ------------------------------------------------------------ inspection
+    @staticmethod
+    def _applied(conn) -> dict[int, tuple[str, str, bool]]:
+        exists = conn.execute("SELECT to_regclass('schema_migrations') IS NOT NULL").fetchone()[0]
+        if not exists:
+            return {}
+        rows = conn.execute("SELECT version, name, checksum, baselined FROM schema_migrations").fetchall()
+        return {v: (n, c, b) for v, n, c, b in rows}
+
+    @staticmethod
+    def _legacy_schema(conn) -> bool:
+        """Tables from an initdb-applied schema, but no migration history."""
+        return bool(conn.execute("SELECT to_regclass('schema_migrations') IS NULL "
+                                 "AND to_regclass('files') IS NOT NULL").fetchone()[0])
+
+    def status(self) -> list[dict]:
+        conn = self.connect()
+        try:
+            applied = self._applied(conn)
+        finally:
+            conn.close()
+        out = []
+        for m in self.migrations:
+            row = applied.get(m.version)
+            state = "pending" if row is None else ("changed" if row[1] != m.checksum else
+                                                   "baselined" if row[2] else "applied")
+            out.append({"version": m.version, "name": m.name, "state": state})
+        known = {m.version for m in self.migrations}
+        out += [{"version": v, "name": n, "state": "unknown"} for v, (n, _, _) in sorted(applied.items())
+                if v not in known]  # applied by a newer release
+        return out
+
+    def pending(self) -> list[Migration]:
+        states = {s["version"]: s["state"] for s in self.status()}
+        return [m for m in self.migrations if states.get(m.version) == "pending"]
+
+    # ------------------------------------------------------------ migrate
+    def migrate(self, baseline: Optional[int] = None) -> list[str]:
+        """Apply pending migrations; returns the names applied."""
+        conn = self.connect()
+        done: list[str] = []
+        try:
+            conn.execute(f"SET lock_timeout = '{self.lock_timeout}'")  # don't queue behind app locks forever
+            conn.execute("SELECT pg_advisory_lock(%s)", (LOCK_KEY,))
+            try:
+                if baseline is None and self._legacy_schema(conn):
+                    raise MigrationError(
+                        "this database has tables but no migration history (it was created by Postgres initdb "
+                        "from migrations/). Record what it already has, then migrate: "
+                        "`python -m searchsvc migrate --baseline N`, N = the last migration that was in "
+                        "migrations/ when the database was created (or recreate it: docker compose down -v).")
+                conn.execute(_CREATE)
+                applied = self._applied(conn)
+                self._verify(applied)
+                if baseline is not None:
+                    self._baseline(conn, applied, baseline)
+                    applied = self._applied(conn)
+                for m in self.migrations:
+                    if m.version in applied:
+                        continue
+                    done.append(self._apply(conn, m))
+            finally:
+                conn.execute("SELECT pg_advisory_unlock(%s)", (LOCK_KEY,))
+        finally:
+            conn.close()
+        return done
+
+    def _verify(self, applied: dict) -> None:
+        by_version = {m.version: m for m in self.migrations}
+        for v, (name, recorded, _) in sorted(applied.items()):
+            m = by_version.get(v)
+            if m is None:
+                continue  # applied by a newer release: fine, nothing to do
+            if m.checksum != recorded:
+                raise MigrationError(f"migration {v:03d}_{m.name} was changed after it was applied; "
+                                     "revert the edit and add a new migration instead")
+        # no gaps: a pending migration older than an applied one means branches crossed
+        newest = max(applied, default=0)
+        missing = [m for m in self.migrations if m.version < newest and m.version not in applied]
+        if missing:
+            raise MigrationError(f"migration {missing[0].version:03d}_{missing[0].name} is older than the newest "
+                                 f"applied one ({newest:03d}) but was never applied; renumber it")
+
+    def _baseline(self, conn, applied: dict, upto: int) -> None:
+        known = [m for m in self.migrations if m.version <= upto]
+        if not known or known[-1].version != upto:
+            raise MigrationError(f"--baseline {upto}: no migration with that version")
+        for m in known:
+            if m.version not in applied:
+                conn.execute("INSERT INTO schema_migrations (version, name, checksum, baselined) "
+                             "VALUES (%s, %s, %s, true)", (m.version, m.name, m.checksum))
+        log.info("baselined migrations up to %03d", upto)
+
+    def _apply(self, conn, m: Migration) -> str:
+        label = f"{m.version:03d}_{m.name}"
+        log.info("applying %s", label)
+        start = self.clock()
+        record = ("INSERT INTO schema_migrations (version, name, checksum, duration_ms) VALUES (%s, %s, %s, %s)")
+        try:
+            if m.transactional:
+                with conn.transaction():
+                    conn.execute(m.sql)
+                    conn.execute(record, (m.version, m.name, m.checksum, int((self.clock() - start) * 1000)))
+            else:
+                conn.execute(m.sql)  # outside a transaction: make it idempotent (IF NOT EXISTS)
+                conn.execute(record, (m.version, m.name, m.checksum, int((self.clock() - start) * 1000)))
+        except Exception as exc:
+            raise MigrationError(f"{label} failed: {exc}") from exc
+        return label
+
+
+def connect_factory(dsn: str) -> Callable[[], object]:
+    def connect():
+        import psycopg
+        return psycopg.connect(dsn, autocommit=True)
+    return connect

@@ -1,0 +1,24 @@
+{
+  "name": "@searchsvc/shared",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./http": "./src/http.ts",
+    "./format": "./src/format.ts",
+    "./types": "./src/types.ts",
+    "./upload": "./src/upload/index.ts",
+    "./oidc": "./src/oidc.ts"
+  },
+  "scripts": {
+    "test": "tsx --test src/*.test.ts src/upload/*.test.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  },
+  "optionalDependencies": {
+    "hash-wasm": "^4.12.0"
+  }
+}

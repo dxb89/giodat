@@ -1,0 +1,168 @@
+# Design log
+
+Decisions made while designing and building searchsvc, in order, with the reasoning.
+Read this before changing architecture.
+
+## 1. Core search architecture
+- **Document-sharded inverted index** (each shard holds full docs) over term sharding: simpler,
+  even load, writes touch one shard; cost is scatter-gather on every query → mitigated by
+  replicas, caching, hedged requests, partial results.
+- **Capacity reference** (1B docs, 5k QPS): ~100 × 30 GB shards, ~75 × 16-core nodes; size is
+  driven by CPU from fan-out, not storage. Tail latency: with 100 shards, query p50 ≈ shard p99.
+- **Hybrid search**: BM25 + vectors fused with **reciprocal rank fusion in the app** (works on
+  any ES license, testable in memory). Vectors: 384-dim, **int8_hnsw pinned in the mapping**
+  (newer ES defaults ≥384 dims to bbq_hnsw). Default embedder is a hashing embedder (no
+  model download; lexical-ish); `EMBEDDER=sentence-transformers` for real semantics.
+- **Index chunks, not files** (~300 words, 50 overlap, page metadata); collapse to best chunk per file.
+
+## 2. Upload path
+- **Direct-to-storage via presigned URLs**; API never proxies bytes.
+- **Presigned POST with exact `content-length-range`** for single uploads (PUT can't limit size);
+  multipart part sizes validated at `complete`, upload aborted on mismatch.
+- **Completion is a trust boundary**: `complete` only HEADs and enqueues a finalize request; the
+  finalizer worker verifies size + SHA-256 (storage-side checksum fast path when available).
+  Hashing never runs on API threads.
+- Storage events are hints (at-least-once, unordered); **reconciler** backstops lost events.
+- **Untrusted bucket → scan → copy to clean bucket**; nothing downstream reads untrusted.
+- Local dev: SeaweedFS has no S3 bucket notifications → `adapter/` turns filer events (Kafka,
+  protobuf) into S3-shaped events so production finalizer code is unchanged.
+
+## 3. Pipeline
+- **Chained Kafka topics + transactional outbox + idempotent stages** (choreography). Considered
+  Temporal/Step Functions: better for branching/fan-out (per-page OCR), not worth another
+  stateful system for a linear flow yet. Hybrid (Kafka ingress → workflow per file) is the upgrade path.
+- Status per version; conditional transitions; reconciler re-kicks stuck stages up to
+  `MAX_STAGE_ATTEMPTS` then marks FAILED (so DLQ'd files never hang).
+- Extraction in a resource-limited subprocess (prod: no-network gVisor/Firecracker container).
+
+## 4. API & runtime
+- FastAPI with **sync `def` endpoints** (thread pool) — chosen over asyncio: I/O is short and
+  bounded, sync libs throughout, workers share services. Tune `API_THREADS` with `DB_POOL_MAX`.
+- Timeouts everywhere; dependency timeouts → 503 + Retry-After.
+
+## 5. Identity, tenancy, security
+- **JWT** (JWKS/RS256 in prod; HS256 dev secret in compose); algorithms pinned. Dev header auth
+  only with `AUTH_MODE=dev-headers`.
+- **JIT-provisioned `tenants`/`users`** mirror (IdP stays source of truth); suspension/deactivation
+  enforced per request with a 30 s cache.
+- **Redis token-bucket rate limiting** (atomic Lua, Redis server time), per user and per tenant,
+  per route group, scaled by tenant `rate_multiplier`; fails open by default.
+- **Downloads from a separate origin** (`files-proxy` / CDN on a separate registrable domain)
+  with `Content-Disposition: attachment`, nosniff, CSP sandbox.
+- **Postgres access re-check on every search/ask result** (index lag can't leak deleted/revoked files).
+- Quota as an O(1) counter on the tenant row.
+
+## 6. Collaboration features
+- **Versioning**: `files` (identity) + `file_versions` (per upload). Swap on INDEXED only,
+  pointer only moves forward, `If-Match` for lost updates, restore copies bytes + chunks
+  (skips scan/extract), retention via `keep_versions`.
+- **Roles**: owner / editor (versions, restore, history) / viewer (read current). 404 vs 403 rule.
+- **Sharing** within a tenant by email (recipient must have signed in once — SCIM would fix);
+  ACL mirrored to ES via `files.acl` events that always apply the *current* ACL.
+- **Audit log**: append-only table, tenant-admin read API, per-file activity, fail-closed for reads.
+- **Filters & facets**: type/scope/owner/date; facets count files via cardinality aggs, each facet
+  ignores its own selection.
+- **Ask your documents**: retrieval through the same access-checked path; untrusted text fenced;
+  citations validated; Claude via Messages API or extractive fallback; own rate-limit group.
+
+## 7. Observability
+- Dependency-free Prometheus metrics (API `/metrics`, workers `:9100`), Prometheus + alert rules
+  in compose, JSON logs, trace ids from `X-Request-Id` propagated through outbox → Kafka → workers.
+
+## 8. Admin console
+- **Monorepo app** (`apps/admin-web`) rather than a separate repo: tightly coupled to the admin API;
+  one PR can change endpoint + client + UI. Split later if a separate team owns it.
+- **Next.js (App Router) + Auth.js v5**: server components and server actions call the API
+  server-side, so access tokens never reach browser JS (BFF pattern; no CORS).
+- **Two admin audiences**: tenant admins (own tenant, public API) vs platform operators
+  (cross-tenant routes mounted only on an internal API instance).
+- **Usage history in Postgres** (`tenant_usage_daily`), rolled up from the audit log + snapshots,
+  not Prometheus (per-tenant labels = cardinality explosion; not a system of record).
+
+## 9. End-user web app
+- **Separate app from the admin console** (`apps/web`, :3001), with shared code in an npm workspace
+  package (`packages/shared`) rather than copy-paste. Different audiences, auth scopes and
+  release cadence. Both Next apps build from the repo root context.
+- **Upload engine is framework-free TypeScript** (`UploadQueue`), so the state machine (retries,
+  re-sign on 403, resume, conflicts) is unit-tested without a browser; React only subscribes.
+- **Bytes bypass Next.js**: browser → storage on presigned POST/PUT. Next.js server actions only
+  sign and complete. Storage CORS and the CSP `connect-src` must name the storage origin.
+- **Hash first (Web Worker)**: the SHA-256 gives dedupe ("already uploaded" before sending a byte)
+  and the server-side checksum check. Idempotency uses a separate per-item key, reused on retries.
+- **Batched polling over SSE/websockets** for status: one `GET /v1/uploads?ids=` per tick with
+  back-off. Simple, cacheable and stateless; push can come later.
+- **`reason_code`** added to versions so UI messages don't parse English `reason` strings.
+- **Cancel** is explicit (abort multipart + delete object + release quota) rather than waiting for
+  the expiry sweep, so quota frees immediately.
+
+## 10. Upload robustness fixes (from a code review)
+- **Dedupe vs resume**: a pending version has no bytes yet, so it must never count as "already
+  uploaded". Re-adding your own unfinished upload (same name + hash) resumes it; anything else
+  pending is ignored (it expires on its own).
+- **Login expiry pauses, never redirects**: a redirect from a server action navigates the page and
+  destroys the in-memory File objects. Upload actions return `session_expired`, the queue pauses,
+  and the user re-authenticates in a popup. Presigned storage URLs keep working meanwhile, so bytes
+  in flight still land; only API calls wait.
+- **OIDC refresh with dedupe**: the jwt callback runs twice per request (middleware + handler, the
+  handler still seeing the old cookie) and uploads run in parallel. Refreshes are shared per refresh
+  token and kept 60 s, because rotating refresh tokens trip reuse detection if presented twice.
+- **Status polling covers every file** each tick, in batches of the API's 100-id limit.
+
+## 11. Delayed retry topics instead of in-process backoff
+- **Problem**: workers retried with sleeps (0.5 s → 8 s, about 15 s per message) while holding
+  the partition, so one file whose dependency was down stalled every file behind it.
+- **Choice**: a couple of sub-second in-process retries for blips, then hand off to shared
+  delay tiers (`files.retry.30s|2m|10m`), then the DLQ. Shared tiers (with `source_topic` in the
+  envelope) instead of per-stage ones: 3 topics instead of 18, and the retrier never runs handlers.
+- **Retrier never sleeps on a head**: every message in a tier has the same delay, so a
+  partition's head is always the next one due. If it isn't due yet, pause that partition and seek
+  back (`Consumer.hold`), and keep polling the others. This also stays within max.poll.interval.
+- **Ordering**: retries may overtake newer messages for the same file. That's acceptable because
+  handlers already re-check Postgres state (conditional transitions, version checks).
+- **Reconciler interplay**: the retry window must end before `STUCK_AFTER_S`, otherwise a stuck
+  file gets a second, parallel chain. Enforced at startup. The DLQ → reconciler requeue path is
+  unchanged.
+- **Alternatives**: Kafka has no native delayed delivery. A DB-backed delay table would work but
+  adds polling load on Postgres. An orchestrator (Temporal) is the bigger version of this, worth
+  it only if workflows get much more branching.
+
+## 12. Ops hardening (readiness, facets, fan-out, metrics/docs, per-IP limits)
+- **Readiness fails only on instance-breaking dependencies.** Postgres is required by default.
+  Elasticsearch, Kafka, storage and Redis report "degraded". A shared dependency failing readiness
+  would pull every instance out of the load balancer: one broken feature becomes a full outage.
+  Checks run in parallel with a timeout and are cached for 2 s; there's no error text, because
+  the endpoint is public.
+- **Facets recounted against Postgres**: buckets return up to N file ids (terms sub-aggregation),
+  and the same visibility check as the results applies. Larger buckets are scaled from the sample
+  and flagged approximate. The alternative, computing facets from the access-checked result set,
+  would need extra full retrievals per facet (multi-select semantics), so it costs more.
+- **Search fan-out on a bounded pool** rather than asyncio. The services are sync (thread pool
+  endpoints), so a small executor gives the same latency win without an async rewrite. Bounded so
+  a traffic spike queues rather than opening unbounded ES connections.
+- **Metrics on an internal port, docs off by default**: secure defaults beat remembering to block
+  paths at every edge.
+- **Per-IP limits before auth, in the app and at the edge.** The edge (`limit_req`) is cheapest. The
+  app guard also covers direct access and is the only place that knows about 401s. The BFF trap:
+  web apps call the API from their own servers, so they forward the browser IP and are trusted
+  proxies. Otherwise one user's expired tokens would lock out everyone using the web app.
+
+## 13. Test parity, migrations, locks, multipart cleanup
+- **One suite, two repositories**: the `c` fixture is parametrised over MemoryRepo and
+  PostgresRepo, so every service test checks both, instead of a separate repository-only contract
+  suite that would test less and drift. The temporary Postgres comes from TEST_DATABASE_URL (CI
+  service container), local binaries, or testcontainers.
+- **Own migration runner, not Alembic or Flyway**:
+  - Alembic's value is SQLAlchemy models and autogenerate, and this codebase has no ORM, so it would
+    only add SQLAlchemy as a dependency to run raw SQL files.
+  - Flyway fits raw SQL well but adds a JVM image to the stack.
+  - The runner is about 150 lines, keeps the existing file names, and does the essentials (history
+    table, checksums, advisory lock, transactional files, baseline for initdb-created databases).
+    It is tested against real Postgres.
+  - Moving to Flyway later is mechanical: rename the files to `V{N}__name.sql` and baseline.
+- **Locks generated in containers** (`make lock`) so contributors don't need uv installed. Builds
+  refuse to run without locks rather than silently resolving fresh versions.
+- **Multipart orphans, three layers**: abort on failure in the code path, a bucket lifecycle rule,
+  and a housekeeping sweep (storage-agnostic, since SeaweedFS lifecycle support for this rule is
+  uncertain). The sweep's age limit must exceed the pending TTL so resumable uploads survive.
+
+## Known gaps (see CLAUDE.md "Unverified" and "Open items")

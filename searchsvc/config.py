@@ -1,0 +1,363 @@
+"""Settings loaded from environment variables (12-factor style)."""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+
+
+def _env(name: str, default: str) -> str:
+    return os.environ.get(name, default)
+
+
+def _env_int(name: str, default: int) -> int:
+    return int(os.environ.get(name, str(default)))
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    return default if raw is None else raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _env_list(name: str, default: tuple[str, ...]) -> tuple[str, ...]:
+    raw = os.environ.get(name)
+    return default if raw is None else tuple(p.strip() for p in raw.split(",") if p.strip())
+
+
+@dataclass(frozen=True)
+class Topics:
+    s3_events: str = "s3-events"  # storage events + explicit finalize requests
+    uploaded: str = "files.uploaded"
+    scanned: str = "files.scanned"
+    extracted: str = "files.extracted"
+    deleted: str = "files.deleted"
+    acl: str = "files.acl"
+    dlq: str = "files.dlq"
+
+
+_UNITS = {"s": 1, "m": 60, "h": 3600}
+
+
+def parse_duration(value: str) -> float:
+    """'30s' / '2m' / '1h' / '45' (seconds) -> seconds."""
+    v = value.strip().lower()
+    if v and v[-1] in _UNITS:
+        return float(v[:-1]) * _UNITS[v[-1]]
+    return float(v)
+
+
+# what /readyz can check
+DEPENDENCIES = frozenset({"postgres", "elasticsearch", "redis", "kafka", "storage"})
+
+
+@dataclass(frozen=True)
+class RetryTier:
+    """A delayed-retry topic: messages wait `delay_s` there, then go back to their stage."""
+    label: str  # "30s"
+    delay_s: float
+
+    @property
+    def topic(self) -> str:
+        return f"files.retry.{self.label}"
+
+
+def parse_retry_tiers(value: str) -> tuple[RetryTier, ...]:
+    """'30s,2m,10m' -> tiers in order. Empty -> no delayed retries (straight to DLQ)."""
+    tiers = []
+    for label in (p.strip() for p in value.split(",")):
+        if not label:
+            continue
+        if not all(ch.isalnum() for ch in label):
+            raise ValueError(f"retry tier {label!r}: use durations like 30s, 2m, 1h")
+        tiers.append(RetryTier(label, parse_duration(label)))
+    if any(b.delay_s < a.delay_s for a, b in zip(tiers, tiers[1:])):
+        raise ValueError("retry tiers must not get shorter: " + value)
+    return tuple(tiers)
+
+
+@dataclass(frozen=True)
+class RateLimit:
+    """Token bucket: `burst` tokens, refilled at `per_minute`/60 tokens per second."""
+    per_minute: float
+    burst: int
+
+    @property
+    def refill_per_s(self) -> float:
+        return self.per_minute / 60.0
+
+
+def _parse_limit(value: str) -> RateLimit:
+    """'30/10' -> 30 per minute, burst 10."""
+    rate, _, burst = value.partition("/")
+    return RateLimit(per_minute=float(rate), burst=int(burst or rate))
+
+
+@dataclass(frozen=True)
+class RateLimits:
+    # per user
+    upload_user: RateLimit = RateLimit(per_minute=30, burst=10)
+    search_user: RateLimit = RateLimit(per_minute=120, burst=30)
+    read_user: RateLimit = RateLimit(per_minute=600, burst=100)  # status / download / delete
+    ask_user: RateLimit = RateLimit(per_minute=10, burst=5)  # LLM calls cost money
+    # per tenant (caps a tenant with many users)
+    upload_tenant: RateLimit = RateLimit(per_minute=600, burst=100)
+    search_tenant: RateLimit = RateLimit(per_minute=3000, burst=300)
+    read_tenant: RateLimit = RateLimit(per_minute=10000, burst=1000)
+    ask_tenant: RateLimit = RateLimit(per_minute=300, burst=50)
+    # per client IP, checked *before* the token is verified (see api.ip_guard)
+    ip: RateLimit = RateLimit(per_minute=1200, burst=200)  # everything from one address
+    ip_auth_fail: RateLimit = RateLimit(per_minute=10, burst=20)  # 401s: bad/expired/forged tokens
+
+    def for_route(self, name: str) -> tuple[RateLimit, RateLimit]:
+        return getattr(self, f"{name}_user"), getattr(self, f"{name}_tenant")
+
+    @classmethod
+    def from_env(cls) -> "RateLimits":
+        d = cls()
+        kw = {}
+        for f in ("upload_user", "search_user", "read_user", "ask_user",
+                  "upload_tenant", "search_tenant", "read_tenant", "ask_tenant", "ip", "ip_auth_fail"):
+            raw = os.environ.get(f"RATE_{f.upper()}")
+            kw[f] = _parse_limit(raw) if raw else getattr(d, f)
+        return cls(**kw)
+
+
+@dataclass(frozen=True)
+class Settings:
+    # buckets
+    untrusted_bucket: str = "uploads-untrusted"
+    clean_bucket: str = "uploads-clean"
+    quarantine_bucket: str = "uploads-quarantine"
+
+    # upload limits
+    max_file_bytes: int = 100 * 1024 * 1024
+    multipart_threshold: int = 16 * 1024 * 1024
+    part_size: int = 16 * 1024 * 1024
+    presign_ttl_s: int = 900
+    pending_ttl_s: int = 24 * 3600
+    # housekeeping aborts multipart uploads older than this (orphans: e.g. the
+    # database write failed after the upload was created). Longer than
+    # pending_ttl_s, so an upload that can still be resumed is never cut off.
+    multipart_max_age_s: int = 26 * 3600
+    tenant_quota_bytes: int = 10 * 1024 * 1024 * 1024
+    max_pages: int = 2000
+
+    # chunking
+    chunk_words: int = 300
+    chunk_overlap: int = 50
+    ocr_min_chars_per_page: int = 50
+
+    # worker behaviour: a failing message gets `quick_retries` immediate retries
+    # (blips; keep under a second or two: the partition waits), then goes through
+    # the delayed retry tiers (other topics; the partition moves on), then DLQ.
+    quick_retries: int = 2
+    quick_backoff_s: float = 0.2
+    retry_tiers: tuple[RetryTier, ...] = field(default_factory=lambda: parse_retry_tiers("30s,2m,10m"))
+    reconcile_after_s: int = 600
+
+    # extraction sandbox
+    extract_timeout_s: int = 60
+    extract_mem_bytes: int = 1024 * 1024 * 1024
+
+    # infra endpoints
+    s3_endpoint: str = "http://localhost:8333"
+    s3_public_endpoint: str = "http://localhost:8333"
+    s3_download_endpoint: str = ""  # separate origin for downloads; empty -> s3_public_endpoint
+    s3_access_key: str = "devkey"
+    s3_secret_key: str = "devsecret"
+    s3_region: str = "us-east-1"
+    kafka_bootstrap: str = "localhost:19092"
+    database_url: str = "postgresql://postgres:dev@localhost:5432/search"
+    es_url: str = "http://localhost:9200"
+    es_index_alias: str = "chunks"
+    clamd_host: str = "localhost"
+    clamd_port: int = 3310
+    upload_method: str = "post"  # "post" (size-enforcing policy) | "put" (stores without POST policy)
+    s3_sign_checksum: bool = False  # True on AWS S3; SeaweedFS support varies
+    s3_connect_timeout_s: int = 5
+    s3_read_timeout_s: int = 30
+    db_pool_max: int = 10
+    db_pool_timeout_s: float = 5.0
+    db_statement_timeout_ms: int = 5000
+    es_timeout_s: float = 30.0
+    es_search_timeout_s: float = 5.0
+    api_threads: int = 64
+    # API surface: interactive docs + OpenAPI JSON only where wanted (dev);
+    # Prometheus metrics on a separate, internal port (METRICS_PORT)
+    api_docs_enabled: bool = False
+    metrics_on_api_port: bool = False
+    # readiness (/readyz): dependencies that make this instance unready when down.
+    # Others are reported as "degraded" but keep it in the load balancer: they're
+    # shared by every instance, so failing on them turns e.g. an Elasticsearch
+    # outage (search down) into a whole-API outage (uploads, downloads down too).
+    ready_required: tuple[str, ...] = ("postgres",)
+    ready_timeout_s: float = 1.0
+    ready_cache_s: float = 2.0
+    # search fan-out: keyword query, embedding + vector query, facet queries in parallel
+    search_parallelism: int = 16
+    facet_files_per_bucket: int = 200
+    # proxies/load balancers whose X-Forwarded-For we trust for the client IP (CIDRs).
+    # Include the web apps (they forward the browser's IP), or every user behind
+    # them shares one per-IP bucket.
+    trusted_proxies: tuple[str, ...] = ()
+    # callers never limited per IP (internal jobs, a BFF that can't forward client IPs);
+    # per-user/tenant limits still apply to them after authentication
+    ip_limit_exempt: tuple[str, ...] = ()
+
+    # auth
+    auth_mode: str = "jwt"  # "jwt" | "dev-headers" (local only)
+    jwt_jwks_url: str = ""
+    jwt_secret: str = ""
+    jwt_algorithms: str = "RS256"
+    jwt_issuer: str = ""
+    jwt_audience: str = ""
+    jwt_tenant_claim: str = "tenant_id"
+    jwt_leeway_s: int = 30
+
+    # rate limiting
+    redis_url: str = "redis://localhost:6379/0"
+    rate_limit_backend: str = "redis"  # "redis" | "memory" | "off"
+    rate_limit_fail_open: bool = True
+    rate_limits: RateLimits = field(default_factory=RateLimits)
+
+    # reconciliation / housekeeping
+    stuck_after_s: int = 900
+    max_stage_attempts: int = 3
+    outbox_retention_s: int = 7 * 24 * 3600
+    idempotency_ttl_s: int = 24 * 3600
+
+    # ask your documents
+    llm_backend: str = "extractive"  # "anthropic" | "extractive" (no API key needed)
+    anthropic_api_key: str = ""
+    anthropic_model: str = "claude-sonnet-5-5"
+    llm_max_tokens: int = 800
+    llm_timeout_s: float = 30.0
+    ask_max_chunks: int = 8
+    ask_max_context_chars: int = 12_000
+
+    # audit
+    audit_retention_s: int = 400 * 24 * 3600  # ~13 months
+    audit_record_searches: bool = True
+    jwt_admin_role: str = "tenant_admin"  # value in the token's `roles` claim
+    jwt_platform_admin_role: str = "platform_admin"
+    # serve /v1/platform/* (cross-tenant operator API) only from an internal instance
+    platform_api_enabled: bool = False
+
+    # identity cache: suspensions/deactivations take effect within this window
+    identity_cache_ttl_s: float = 30.0
+    last_seen_resolution_s: float = 300.0
+    embedder: str = "hashing"  # "hashing" | "sentence-transformers"
+    embedding_dims: int = 384
+
+    topics: Topics = field(default_factory=Topics)
+
+    def __post_init__(self):
+        # The reconciler re-publishes files stuck for stuck_after_s. If a retry
+        # could still be waiting in a tier by then, the file would get a second,
+        # parallel retry chain. Keep the whole retry window inside it.
+        window = sum(t.delay_s for t in self.retry_tiers)
+        if window >= self.stuck_after_s:
+            raise ValueError(f"retry tiers add up to {window:.0f}s, which must be less than "
+                             f"STUCK_AFTER_S ({self.stuck_after_s}s): shorten RETRY_TIERS or raise STUCK_AFTER_S")
+        quick_wait = self.quick_backoff_s * (2 ** self.quick_retries - 1)
+        if quick_wait > 5:
+            raise ValueError(f"quick retries would hold a partition for {quick_wait:.1f}s; "
+                             "keep QUICK_RETRIES/QUICK_BACKOFF_S small and rely on RETRY_TIERS")
+        if len({t.topic for t in self.retry_tiers}) != len(self.retry_tiers):
+            raise ValueError("retry tiers must be distinct")
+        if self.multipart_max_age_s <= self.pending_ttl_s:
+            raise ValueError("MULTIPART_MAX_AGE_S must be longer than PENDING_TTL_S, or the sweep would abort "
+                             "uploads that can still be resumed")
+        unknown = set(self.ready_required) - DEPENDENCIES
+        if unknown:
+            raise ValueError(f"READY_REQUIRED: unknown {sorted(unknown)}; choose from {sorted(DEPENDENCIES)}")
+        import ipaddress
+        for cidr in (*self.trusted_proxies, *self.ip_limit_exempt):
+            ipaddress.ip_network(cidr, strict=False)  # ValueError on typos
+
+    @property
+    def stage_topics(self) -> frozenset[str]:
+        """Topics the retrier may send messages back to."""
+        t = self.topics
+        return frozenset({t.s3_events, t.uploaded, t.scanned, t.extracted, t.deleted, t.acl})
+
+    @classmethod
+    def from_env(cls) -> "Settings":
+        d = cls()
+        return cls(
+            untrusted_bucket=_env("UNTRUSTED_BUCKET", d.untrusted_bucket),
+            clean_bucket=_env("CLEAN_BUCKET", d.clean_bucket),
+            quarantine_bucket=_env("QUARANTINE_BUCKET", d.quarantine_bucket),
+            max_file_bytes=_env_int("MAX_FILE_BYTES", d.max_file_bytes),
+            multipart_threshold=_env_int("MULTIPART_THRESHOLD", d.multipart_threshold),
+            part_size=_env_int("PART_SIZE", d.part_size),
+            presign_ttl_s=_env_int("PRESIGN_TTL_S", d.presign_ttl_s),
+            pending_ttl_s=_env_int("PENDING_TTL_S", d.pending_ttl_s),
+            multipart_max_age_s=_env_int("MULTIPART_MAX_AGE_S", d.multipart_max_age_s),
+            tenant_quota_bytes=_env_int("TENANT_QUOTA_BYTES", d.tenant_quota_bytes),
+            chunk_words=_env_int("CHUNK_WORDS", d.chunk_words),
+            chunk_overlap=_env_int("CHUNK_OVERLAP", d.chunk_overlap),
+            quick_retries=_env_int("QUICK_RETRIES", d.quick_retries),
+            quick_backoff_s=float(_env("QUICK_BACKOFF_S", str(d.quick_backoff_s))),
+            retry_tiers=parse_retry_tiers(os.environ["RETRY_TIERS"]) if "RETRY_TIERS" in os.environ
+            else d.retry_tiers,
+            reconcile_after_s=_env_int("RECONCILE_AFTER_S", d.reconcile_after_s),
+            extract_timeout_s=_env_int("EXTRACT_TIMEOUT_S", d.extract_timeout_s),
+            s3_endpoint=_env("S3_ENDPOINT", d.s3_endpoint),
+            s3_public_endpoint=_env("S3_PUBLIC_ENDPOINT", d.s3_public_endpoint),
+            s3_download_endpoint=_env("S3_DOWNLOAD_ENDPOINT", d.s3_download_endpoint),
+            s3_access_key=_env("S3_ACCESS_KEY", d.s3_access_key),
+            s3_secret_key=_env("S3_SECRET_KEY", d.s3_secret_key),
+            s3_region=_env("S3_REGION", d.s3_region),
+            kafka_bootstrap=_env("KAFKA_BOOTSTRAP", d.kafka_bootstrap),
+            database_url=_env("DATABASE_URL", d.database_url),
+            es_url=_env("ES_URL", d.es_url),
+            es_index_alias=_env("ES_INDEX_ALIAS", d.es_index_alias),
+            clamd_host=_env("CLAMD_HOST", d.clamd_host),
+            clamd_port=_env_int("CLAMD_PORT", d.clamd_port),
+            upload_method=_env("UPLOAD_METHOD", d.upload_method),
+            s3_sign_checksum=_env("S3_SIGN_CHECKSUM", "false").lower() in ("1", "true", "yes"),
+            s3_connect_timeout_s=_env_int("S3_CONNECT_TIMEOUT_S", d.s3_connect_timeout_s),
+            s3_read_timeout_s=_env_int("S3_READ_TIMEOUT_S", d.s3_read_timeout_s),
+            db_pool_max=_env_int("DB_POOL_MAX", d.db_pool_max),
+            db_pool_timeout_s=float(_env("DB_POOL_TIMEOUT_S", str(d.db_pool_timeout_s))),
+            db_statement_timeout_ms=_env_int("DB_STATEMENT_TIMEOUT_MS", d.db_statement_timeout_ms),
+            es_timeout_s=float(_env("ES_TIMEOUT_S", str(d.es_timeout_s))),
+            es_search_timeout_s=float(_env("ES_SEARCH_TIMEOUT_S", str(d.es_search_timeout_s))),
+            api_threads=_env_int("API_THREADS", d.api_threads),
+            api_docs_enabled=_env_bool("API_DOCS_ENABLED", d.api_docs_enabled),
+            metrics_on_api_port=_env_bool("METRICS_ON_API_PORT", d.metrics_on_api_port),
+            ready_required=_env_list("READY_REQUIRED", d.ready_required),
+            ready_timeout_s=float(_env("READY_TIMEOUT_S", str(d.ready_timeout_s))),
+            ready_cache_s=float(_env("READY_CACHE_S", str(d.ready_cache_s))),
+            search_parallelism=_env_int("SEARCH_PARALLELISM", d.search_parallelism),
+            facet_files_per_bucket=_env_int("FACET_FILES_PER_BUCKET", d.facet_files_per_bucket),
+            trusted_proxies=_env_list("TRUSTED_PROXIES", d.trusted_proxies),
+            ip_limit_exempt=_env_list("IP_LIMIT_EXEMPT", d.ip_limit_exempt),
+            auth_mode=_env("AUTH_MODE", d.auth_mode),
+            jwt_jwks_url=_env("JWT_JWKS_URL", d.jwt_jwks_url),
+            jwt_secret=_env("JWT_SECRET", d.jwt_secret),
+            jwt_algorithms=_env("JWT_ALGORITHMS", d.jwt_algorithms),
+            jwt_issuer=_env("JWT_ISSUER", d.jwt_issuer),
+            jwt_audience=_env("JWT_AUDIENCE", d.jwt_audience),
+            jwt_tenant_claim=_env("JWT_TENANT_CLAIM", d.jwt_tenant_claim),
+            jwt_leeway_s=_env_int("JWT_LEEWAY_S", d.jwt_leeway_s),
+            redis_url=_env("REDIS_URL", d.redis_url),
+            rate_limit_backend=_env("RATE_LIMIT_BACKEND", d.rate_limit_backend),
+            rate_limit_fail_open=_env("RATE_LIMIT_FAIL_OPEN", "true").lower() in ("1", "true", "yes"),
+            rate_limits=RateLimits.from_env(),
+            stuck_after_s=_env_int("STUCK_AFTER_S", d.stuck_after_s),
+            audit_retention_s=_env_int("AUDIT_RETENTION_S", d.audit_retention_s),
+            llm_backend=_env("LLM_BACKEND", "anthropic" if os.environ.get("ANTHROPIC_API_KEY") else d.llm_backend),
+            anthropic_api_key=_env("ANTHROPIC_API_KEY", d.anthropic_api_key),
+            anthropic_model=_env("ANTHROPIC_MODEL", d.anthropic_model),
+            llm_max_tokens=_env_int("LLM_MAX_TOKENS", d.llm_max_tokens),
+            llm_timeout_s=float(_env("LLM_TIMEOUT_S", str(d.llm_timeout_s))),
+            ask_max_chunks=_env_int("ASK_MAX_CHUNKS", d.ask_max_chunks),
+            ask_max_context_chars=_env_int("ASK_MAX_CONTEXT_CHARS", d.ask_max_context_chars),
+            audit_record_searches=_env("AUDIT_RECORD_SEARCHES", "true").lower() in ("1", "true", "yes"),
+            jwt_admin_role=_env("JWT_ADMIN_ROLE", d.jwt_admin_role),
+            jwt_platform_admin_role=_env("JWT_PLATFORM_ADMIN_ROLE", d.jwt_platform_admin_role),
+            platform_api_enabled=_env("PLATFORM_API_ENABLED", "false").lower() in ("1", "true", "yes"),
+            max_stage_attempts=_env_int("MAX_STAGE_ATTEMPTS", d.max_stage_attempts),
+            embedder=_env("EMBEDDER", d.embedder),
+        )

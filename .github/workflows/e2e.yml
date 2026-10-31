@@ -1,0 +1,68 @@
+# Full-stack tests on every PR: API e2e (pytest) and browser e2e (Playwright).
+name: e2e
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.11.32"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Start the stack
+        run: docker compose up -d --build
+
+      - name: Install test dependencies (while the stack starts)
+        run: |
+          uv sync --frozen
+          npm ci
+          npx --prefix apps/web playwright install --with-deps chromium
+
+      - name: Wait for API, web app and ClamAV
+        run: |
+          wait_for() {  # name, command; up to 10 minutes (ClamAV loads signatures on first start)
+            for i in $(seq 1 120); do eval "$2" >/dev/null 2>&1 && { echo "$1 is up"; return 0; }; sleep 5; done
+            echo "$1 never came up"; return 1
+          }
+          wait_for api    "curl -fsS http://localhost:8000/readyz"   # 200 once Postgres is reachable
+          wait_for web    "curl -fsS -o /dev/null http://localhost:3001/login"
+          wait_for clamav "printf 'PING\n' | nc -w 2 localhost 3310 | grep -q PONG"
+
+      - name: API e2e (pytest)
+        run: E2E_API_URL=http://localhost:8000 uv run pytest tests/e2e -m e2e
+
+      - name: Browser e2e (Playwright, Chromium)
+        run: npm run e2e -w apps/web
+        env:
+          CI: "true"
+
+      - name: Upload Playwright report (traces, videos, screenshots)
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: apps/web/playwright-report/
+          retention-days: 14
+
+      - name: Stack logs on failure
+        if: failure()
+        run: docker compose logs --no-color --timestamps > stack-logs.txt
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: stack-logs
+          path: stack-logs.txt

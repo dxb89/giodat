@@ -1,0 +1,216 @@
+"""The migration tool, and the real migrations on a real Postgres (temporary
+database; see pgfixture.py). Includes upgrading a database that has data in
+the pre-versioning schema (migration 005 moves every file into file_versions)."""
+import shutil
+import threading
+import uuid
+from pathlib import Path
+
+import pytest
+
+from searchsvc.migrate import DEFAULT_DIR, MigrationError, Migrator, connect_factory, discover
+
+REAL = discover(DEFAULT_DIR)
+
+
+# ------------------------------------------------------------------ discovery (no database)
+def write(d: Path, files: dict) -> Path:
+    d.mkdir(parents=True, exist_ok=True)
+    for name, sql in files.items():
+        (d / name).write_text(sql)
+    return d
+
+
+def test_discovers_in_numeric_order(tmp_path):
+    d = write(tmp_path, {"010_b.sql": "SELECT 1;", "002_a.sql": "SELECT 1;",
+                         "011_c.sql": "-- migrate: no-transaction\nCREATE INDEX CONCURRENTLY x ON t (a);"})
+    ms = discover(d)
+    assert [(m.version, m.name, m.transactional) for m in ms] == [(2, "a", True), (10, "b", True), (11, "c", False)]
+    assert ms[0].checksum != ms[1].checksum or ms[0].sql == ms[1].sql
+
+
+@pytest.mark.parametrize("files,match", [
+    ({"1_a.sql": "x"}, "NNN_name"), ({"001-a.sql": "x"}, "NNN_name"), ({"001_A.sql": "x"}, "NNN_name"),
+    ({"001_a.sql": "x", "001_b.sql": "y"}, "two migrations"),
+])
+def test_rejects_bad_names_and_duplicates(tmp_path, files, match):
+    with pytest.raises(MigrationError, match=match):
+        discover(write(tmp_path, files))
+
+
+def test_the_repo_migrations_are_well_formed():
+    assert [m.version for m in REAL] == list(range(1, len(REAL) + 1))  # no gaps
+    assert all(m.transactional for m in REAL)
+
+
+# ------------------------------------------------------------------ against Postgres
+@pytest.fixture
+def fresh_db(pg_dsn):
+    """A brand-new empty database on the test server (not the shared, migrated one)."""
+    import psycopg
+    from urllib.parse import urlparse, urlunparse
+    admin = urlunparse(urlparse(pg_dsn)._replace(path="/postgres"))
+    name = f"mig_{uuid.uuid4().hex[:10]}"
+    with psycopg.connect(admin, autocommit=True) as conn:
+        conn.execute(f'CREATE DATABASE "{name}"')
+    yield urlunparse(urlparse(pg_dsn)._replace(path="/" + name))
+    with psycopg.connect(admin, autocommit=True) as conn:
+        conn.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+
+
+def q(dsn, sql, params=None):
+    import psycopg
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        return conn.execute(sql, params).fetchall()
+
+
+def migrator(dsn, migrations=REAL):
+    return Migrator(connect_factory(dsn), migrations)
+
+
+def test_fresh_database_gets_every_migration_once(fresh_db):
+    m = migrator(fresh_db)
+    assert [s["state"] for s in m.status()] == ["pending"] * len(REAL)
+    applied = m.migrate()
+    assert applied == [f"{x.version:03d}_{x.name}" for x in REAL]
+    assert m.migrate() == []  # idempotent
+    assert {s["state"] for s in m.status()} == {"applied"}
+    assert q(fresh_db, "SELECT count(*) FROM schema_migrations")[0][0] == len(REAL)
+    assert q(fresh_db, "SELECT to_regclass('file_versions') IS NOT NULL")[0][0]
+
+
+def test_concurrent_runs_apply_each_migration_once(fresh_db):
+    results, errors = [], []
+
+    def run():
+        try:
+            results.append(migrator(fresh_db).migrate())
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+    threads = [threading.Thread(target=run) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    assert sorted(len(r) for r in results) == [0, 0, 0, len(REAL)]  # one did the work, the rest found it done
+
+
+def test_failed_migration_rolls_back_completely(fresh_db, tmp_path):
+    d = write(tmp_path, {"001_ok.sql": "CREATE TABLE a (id int);",
+                         "002_bad.sql": "CREATE TABLE b (id int);\nINSERT INTO a VALUES ('not a number');"})
+    with pytest.raises(MigrationError, match="002_bad failed"):
+        migrator(fresh_db, discover(d)).migrate()
+    assert [r[0] for r in q(fresh_db, "SELECT version FROM schema_migrations")] == [1]
+    assert q(fresh_db, "SELECT to_regclass('b') IS NULL")[0][0]  # 002's table is gone too
+    # fixed and re-run: picks up where it stopped
+    write(d, {"002_bad.sql": "CREATE TABLE b (id int);"})
+    assert migrator(fresh_db, discover(d)).migrate() == ["002_bad"]
+
+
+def test_editing_an_applied_migration_is_refused(fresh_db, tmp_path):
+    d = write(tmp_path, {"001_a.sql": "CREATE TABLE a (id int);"})
+    migrator(fresh_db, discover(d)).migrate()
+    write(d, {"001_a.sql": "CREATE TABLE a (id bigint);"})
+    with pytest.raises(MigrationError, match="changed after it was applied"):
+        migrator(fresh_db, discover(d)).migrate()
+    assert migrator(fresh_db, discover(d)).status()[0]["state"] == "changed"
+
+
+def test_a_migration_older_than_the_newest_applied_is_refused(fresh_db, tmp_path):
+    d = write(tmp_path, {"001_a.sql": "SELECT 1;", "003_c.sql": "SELECT 1;"})
+    migrator(fresh_db, discover(d)).migrate()
+    write(d, {"002_b.sql": "SELECT 1;"})  # merged from an old branch
+    with pytest.raises(MigrationError, match="renumber"):
+        migrator(fresh_db, discover(d)).migrate()
+
+
+def test_no_transaction_migrations(fresh_db, tmp_path):
+    d = write(tmp_path, {"001_t.sql": "CREATE TABLE t (a int);",
+                         "002_idx.sql": "-- migrate: no-transaction\nCREATE INDEX CONCURRENTLY IF NOT EXISTS t_a ON t (a);"})
+    assert migrator(fresh_db, discover(d)).migrate() == ["001_t", "002_idx"]
+    assert q(fresh_db, "SELECT count(*) FROM pg_indexes WHERE indexname = 't_a'")[0][0] == 1
+
+
+def test_newer_releases_migrations_are_tolerated(fresh_db, tmp_path):
+    d = write(tmp_path, {"001_a.sql": "SELECT 1;", "002_b.sql": "SELECT 1;"})
+    migrator(fresh_db, discover(d)).migrate()
+    (d / "002_b.sql").unlink()  # an older release starting against a newer schema (rollback)
+    m = migrator(fresh_db, discover(d))
+    assert m.migrate() == []
+    assert m.status()[-1] == {"version": 2, "name": "b", "state": "unknown"}
+
+
+# ------------------------------------------------------------------ adopting initdb-created databases
+def apply_raw(dsn, migrations):
+    """What Postgres initdb did before this tool: run the files, record nothing."""
+    import psycopg
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        for m in migrations:
+            conn.execute(m.sql)
+
+
+def test_initdb_created_database_needs_an_explicit_baseline(fresh_db, tmp_path):
+    apply_raw(fresh_db, REAL)
+    with pytest.raises(MigrationError, match="--baseline"):
+        migrator(fresh_db).migrate()
+
+    d = tmp_path / "m"
+    shutil.copytree(DEFAULT_DIR, d)
+    write(d, {f"{len(REAL) + 1:03d}_next.sql": "ALTER TABLE tenants ADD COLUMN IF NOT EXISTS note text;"})
+    applied = migrator(fresh_db, discover(d)).migrate(baseline=len(REAL))
+    assert applied == [f"{len(REAL) + 1:03d}_next"]  # only the new one runs
+    states = [s["state"] for s in migrator(fresh_db, discover(d)).status()]
+    assert states == ["baselined"] * len(REAL) + ["applied"]
+
+
+def test_baseline_must_name_a_real_migration(fresh_db):
+    apply_raw(fresh_db, REAL)
+    with pytest.raises(MigrationError, match="no migration with that version"):
+        migrator(fresh_db).migrate(baseline=99)
+
+
+# ------------------------------------------------------------------ upgrading a database with data
+def test_upgrade_moves_existing_files_into_versions(fresh_db, tmp_path):
+    """Data written under the pre-versioning schema (migrations 001-004)
+    survives 005-007: each file becomes version 1 with its metadata, indexed
+    files get current_version 1, deleted ones get deleted_at."""
+    old = [m for m in REAL if m.version <= 4]
+    d = tmp_path / "old"
+    d.mkdir()
+    for m in old:
+        shutil.copy(DEFAULT_DIR / f"{m.version:03d}_{m.name}.sql", d)
+    migrator(fresh_db, discover(d)).migrate()
+
+    q(fresh_db, "INSERT INTO tenants (tenant_id, name, plan, quota_bytes, status, rate_multiplier, created_at, "
+                "updated_at) VALUES ('acme', 'Acme', 'free', 1000000, 'active', 1, 1, 1) RETURNING tenant_id")
+    for fid, status in (("f-indexed", "indexed"), ("f-deleted", "deleted"), ("f-pending", "pending")):
+        q(fresh_db, "INSERT INTO files (file_id, owner_id, tenant_id, filename, mime, size, sha256, status, "
+                    "idempotency_key, reason, acl, created_at, updated_at, expires_at, attempts) VALUES "
+                    "(%s, 'alice', 'acme', %s, 'text/plain', 10, %s, %s, %s, NULL, %s, 100, 200, 300, 1) "
+                    "RETURNING file_id",
+          (fid, fid + ".txt", "ab" * 32, status, "idem-" + fid, ["alice"]))
+
+    applied = migrator(fresh_db).migrate()  # the rest of the real migrations
+    assert applied == [f"{m.version:03d}_{m.name}" for m in REAL if m.version > 4]
+
+    rows = q(fresh_db, "SELECT f.file_id, f.current_version, f.deleted_at, f.next_version, v.version, v.filename, "
+                       "v.status, v.idempotency_key, v.uploaded_by, v.attempts, v.updated_at FROM files f "
+                       "JOIN file_versions v USING (file_id) ORDER BY f.file_id")
+    assert rows == [
+        ("f-deleted", None, 200.0, 2, 1, "f-deleted.txt", "deleted", "idem-f-deleted", "alice", 1, 200.0),
+        ("f-indexed", 1, None, 2, 1, "f-indexed.txt", "indexed", "idem-f-indexed", "alice", 1, 200.0),
+        ("f-pending", None, None, 2, 1, "f-pending.txt", "pending", "idem-f-pending", "alice", 1, 200.0),
+    ]
+    cols = {r[0] for r in q(fresh_db, "SELECT column_name FROM information_schema.columns WHERE table_name = 'files'")}
+    assert "filename" not in cols and "status" not in cols  # moved, not duplicated
+
+    # and the adapter can work with the upgraded data
+    from searchsvc.adapters.postgres import PostgresRepo
+    repo = PostgresRepo(fresh_db, max_size=2)
+    try:
+        rec = repo.get("f-indexed")
+        assert rec.filename == "f-indexed.txt" and rec.current_version == 1 and rec.acl == ["alice"]
+        assert repo.get("f-deleted").deleted
+    finally:
+        repo.close()

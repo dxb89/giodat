@@ -1,0 +1,201 @@
+"""Tenant-admin / platform-operator services and daily usage rollups."""
+from datetime import date, datetime, timedelta, timezone
+
+import pytest
+
+from helpers import drain, upload
+from searchsvc.domain import AccountStatus, Forbidden, NotFound, TenantStatus, User, ValidationError
+from searchsvc.usage import UsageService, day_bounds
+
+ADMIN = User("root", "acme", email="root@acme.com", roles=("tenant_admin",))
+ALICE = User("alice", "acme", email="alice@acme.com", name="Alice")
+BOB = User("bob", "acme", email="bob@acme.com", name="Bob")
+EVE = User("eve", "evilcorp", email="eve@evil.com")
+OPS = User("ops1", "platform", roles=("platform_admin",))
+
+
+def idents(c):
+    return {u.user_id: c.identity.resolve(u) for u in (ADMIN, ALICE, BOB, EVE, OPS)}
+
+
+# ================================================================== tenant admin
+def test_tenant_admin_requires_role(c):
+    i = idents(c)
+    for call in (lambda: c.tenant_admin.overview(i["alice"]),
+                 lambda: c.tenant_admin.list_users(i["alice"]),
+                 lambda: c.tenant_admin.usage(i["alice"])):
+        with pytest.raises(Forbidden):
+            call()
+
+
+def test_overview_and_user_listing_scoped_to_tenant(c):
+    i = idents(c)
+    upload(c, ALICE, "a.txt", b"hello admin world")
+    ov = c.tenant_admin.overview(i["root"])
+    assert ov["tenant"]["tenant_id"] == "acme" and ov["stats"]["files"] == 1
+    assert ov["stats"]["users_active"] == 3 and ov["tenant"]["used_bytes"] == len(b"hello admin world")
+    users = c.tenant_admin.list_users(i["root"])["users"]
+    assert [u["user_id"] for u in users] == ["alice", "bob", "root"]  # no eve, sorted
+    assert [u["user_id"] for u in c.tenant_admin.list_users(i["root"], q="ALI")["users"]] == ["alice"]
+
+
+def test_user_listing_pagination(c):
+    i = idents(c)
+    for n in range(5):
+        c.identity.resolve(User(f"u{n}", "acme"))
+    p1 = c.tenant_admin.list_users(i["root"], limit=3)
+    p2 = c.tenant_admin.list_users(i["root"], limit=3, cursor=p1["next_cursor"])
+    p3 = c.tenant_admin.list_users(i["root"], limit=3, cursor=p2["next_cursor"])
+    all_ids = [u["user_id"] for p in (p1, p2, p3) for u in p["users"]]
+    assert all_ids == sorted(all_ids) and len(all_ids) == 8 and p3["next_cursor"] is None
+    with pytest.raises(ValidationError):
+        c.tenant_admin.list_users(i["root"], cursor="!!")
+
+
+def test_deactivate_activate_and_guards(c):
+    i = idents(c)
+    c.tenant_admin.set_user_status(i["root"], "bob", AccountStatus.DEACTIVATED)
+    with pytest.raises(Forbidden):
+        c.identity.resolve(BOB)
+    assert c.tenant_admin.list_users(i["root"], status="deactivated")["users"][0]["user_id"] == "bob"
+    c.tenant_admin.set_user_status(i["root"], "bob", AccountStatus.ACTIVE)
+    assert c.identity.resolve(BOB)
+    with pytest.raises(NotFound):  # other tenant's users are invisible
+        c.tenant_admin.set_user_status(i["root"], "eve", AccountStatus.DEACTIVATED)
+    with pytest.raises(ValidationError):
+        c.tenant_admin.set_user_status(i["root"], "root", AccountStatus.DEACTIVATED)
+
+
+def test_purge_requires_typed_confirmation_and_is_audited(c):
+    i = idents(c)
+    fid = upload(c, BOB, "b.txt", b"bob data to purge")["file_id"]
+    drain(c)
+    with pytest.raises(ValidationError):
+        c.tenant_admin.purge_user(i["root"], "bob", confirm="yes")
+    out = c.tenant_admin.purge_user(i["root"], "bob", confirm="bob")
+    assert out["files_deleted"] == 1 and c.repo.get(fid).deleted
+    events = c.audit.query(ADMIN, is_admin=True, actor_id="root")["events"]
+    assert {"admin.user_purge", "admin.user_deactivated"} <= {e["action"] for e in events}
+
+
+# ================================================================== platform admin
+def test_platform_requires_role(c):
+    i = idents(c)
+    with pytest.raises(Forbidden):
+        c.platform_admin.list_tenants(i["root"])  # tenant admin is not a platform admin
+
+
+def test_platform_lists_and_updates_tenants(c):
+    i = idents(c)
+    names = [t["tenant_id"] for t in c.platform_admin.list_tenants(i["ops1"])["tenants"]]
+    assert names == ["acme", "evilcorp", "platform"]
+    assert [t["tenant_id"] for t in c.platform_admin.list_tenants(i["ops1"], q="evil")["tenants"]] == ["evilcorp"]
+    out = c.platform_admin.update_tenant(i["ops1"], "acme", {"plan": "pro", "quota_bytes": 10**9,
+                                                             "rate_multiplier": 5, "keep_versions": 3})
+    t = out["tenant"]
+    assert (t["plan"], t["quota_bytes"], t["rate_multiplier"], t["keep_versions"]) == ("pro", 10**9, 5, 3)
+    with pytest.raises(ValidationError):
+        c.platform_admin.update_tenant(i["ops1"], "acme", {"used_bytes": 0})  # not editable
+    with pytest.raises(NotFound):
+        c.platform_admin.get_tenant(i["ops1"], "ghost")
+
+
+def test_platform_suspend_is_audited_in_target_tenant(c):
+    i = idents(c)
+    c.platform_admin.set_status(i["ops1"], "acme", TenantStatus.SUSPENDED)
+    c.identity.invalidate()
+    with pytest.raises(Forbidden):
+        c.identity.resolve(ALICE)
+    ev = c.repo.list_audit("acme", limit=1)[0]
+    assert ev.action == "admin.tenant_suspended" and ev.actor_id == "platform:ops1"
+    with pytest.raises(ValidationError):
+        c.platform_admin.set_status(i["ops1"], "platform", TenantStatus.SUSPENDED)
+
+
+# ================================================================== usage
+def test_rollup_counts_and_snapshots(c):
+    idents(c)
+    upload(c, ALICE, "a.txt", b"usage counting text alpha")
+    upload(c, BOB, "b.txt", b"usage counting text beta")
+    drain(c)
+    c.search.search(ALICE, "usage")
+    c.search.search(BOB, "counting")
+    c.ask.ask(ALICE, "what is counted?")
+    c.uploads.download_url(ALICE, c.repo.files_owned_by("alice")[0].file_id)
+    assert c.housekeeper.run_once()["usage_rows"] > 0
+
+    s = c.usage.series("acme", days=7)
+    today = s["points"][-1]
+    assert (today["uploads"], today["searches"], today["asks"], today["downloads"]) == (2, 2, 1, 1)
+    assert today["files"] == 2 and today["users"] == 3
+    assert today["storage_bytes"] == c.repo.reserved_bytes("acme")
+    assert s["totals"]["uploads"] == 2 and len(s["points"]) == 7
+    assert all(p["uploads"] == 0 for p in s["points"][:-1])  # zero-filled history
+
+
+def test_rollup_is_idempotent_and_platform_sums(c):
+    idents(c)
+    upload(c, ALICE, "a.txt", b"one")
+    upload(c, EVE, "e.txt", b"two")
+    c.usage.rollup()
+    c.usage.rollup()
+    acme = c.usage.series("acme", 1)["points"][0]
+    allt = c.usage.series(None, 1)["points"][0]
+    assert acme["uploads"] == 1 and allt["uploads"] == 2  # not doubled by re-runs
+
+
+@pytest.mark.memory_only  # inspects MemoryRepo internals
+def test_snapshots_carry_forward_and_counters_dont():
+    from searchsvc.adapters.memory import MemoryRepo
+    from searchsvc.audit import AuditEvent
+    from searchsvc.domain import Tenant
+    repo = MemoryRepo()
+    repo.create_tenant(Tenant("acme", quota_bytes=100))
+    d0 = date(2026, 10, 1)
+    clock = [day_bounds(d0)[0] + 3600]
+    svc = UsageService(repo, clock=lambda: clock[0])
+    repo.tenants["acme"].used_bytes = 42
+    repo.add_audit(AuditEvent("acme", "alice", "search", created_at=clock[0]))
+    svc.rollup()
+    clock[0] += 3 * 86400  # three days later, no activity, no rollups in between
+    s = svc.series("acme", days=4)
+    assert [p["storage_bytes"] for p in s["points"]] == [42, 42, 42, 42]  # gauge carried forward
+    assert [p["searches"] for p in s["points"]] == [1, 0, 0, 0]
+
+
+def test_late_events_picked_up_by_rerolling_yesterday():
+    from searchsvc.adapters.memory import MemoryRepo
+    from searchsvc.audit import AuditEvent
+    from searchsvc.domain import Tenant
+    repo = MemoryRepo()
+    repo.create_tenant(Tenant("acme", quota_bytes=100))
+    day1 = date(2026, 10, 1)
+    clock = [day_bounds(day1)[1] - 60]  # 23:59 on day 1
+    svc = UsageService(repo, clock=lambda: clock[0])
+    svc.rollup()
+    repo.add_audit(AuditEvent("acme", "a", "file.download", created_at=clock[0] + 30))  # 23:59:30
+    clock[0] += 3600  # next day's first run re-rolls yesterday
+    svc.rollup()
+    assert svc.series("acme", 2)["points"][0]["downloads"] == 1
+
+
+@pytest.mark.parametrize("days", [0, 401, "x"])
+def test_series_validation(c, days):
+    with pytest.raises(ValidationError):
+        c.usage.series("acme", days)
+
+
+def test_llm_tokens_counted(c):
+    from searchsvc.ask import AskService, LLMResult
+    idents(c)
+    upload(c, ALICE, "a.txt", b"tokens are counted per tenant")
+    drain(c)
+
+    class Paid:
+        name = "paid"
+
+        def answer(self, q, sources):
+            return LLMResult(text="yes [1]", model="m", input_tokens=100, output_tokens=20)
+    AskService(c.settings, c.search, Paid(), audit=c.audit).ask(ALICE, "are tokens counted?")
+    c.usage.rollup()
+    assert c.usage.series("acme", 1)["points"][0]["llm_tokens"] == 120

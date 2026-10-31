@@ -1,0 +1,5 @@
+[notification.kafka]
+enabled = true
+hosts = ["kafka:9092"]
+topic = "seaweedfs_filer"
+offsetFile = "/data/kafka.offset"

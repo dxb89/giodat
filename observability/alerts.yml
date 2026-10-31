@@ -1,0 +1,74 @@
+groups:
+  - name: searchsvc
+    rules:
+      - alert: OutboxBacklog
+        expr: searchsvc_outbox_oldest_unsent_seconds > 60
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "Outbox rows unpublished for >60s: relay down or Kafka unreachable; the pipeline is stalled"
+
+      - alert: PipelineDeadLetters
+        expr: sum by (stage) (increase(searchsvc_stage_messages_total{outcome="dlq"}[10m])) > 0
+        labels: {severity: ticket}
+        annotations:
+          summary: "{{ $labels.stage }} sent messages to files.dlq in the last 10m"
+
+      - alert: PipelineRetryStorm
+        expr: sum by (stage) (rate(searchsvc_stage_retries_total{kind!="quick"}[10m])) > 0.5
+        for: 10m
+        labels: {severity: ticket}
+        annotations:
+          summary: "{{ $labels.stage }} keeps failing and retrying (a dependency is probably down); DLQ follows if it persists"
+
+      - alert: RetrierLagging
+        expr: |
+          histogram_quantile(0.9, sum by (le) (rate(searchsvc_retry_lateness_seconds_bucket[10m]))) > 60
+        for: 10m
+        labels: {severity: ticket}
+        annotations:
+          summary: "Retries are sent back >60s late: worker-retrier is down or behind"
+
+      - alert: FilesFailingAfterRetries
+        expr: increase(searchsvc_reconciler_actions_total{action="failed"}[1h]) > 0
+        labels: {severity: ticket}
+        annotations:
+          summary: "Files marked failed after exhausting reconciler retries"
+
+      - alert: StorageEventsLost
+        expr: increase(searchsvc_reconciler_actions_total{action="finalized"}[1h]) > 10
+        labels: {severity: ticket}
+        annotations:
+          summary: "Reconciler is finalizing many uploads: storage notifications are being lost"
+
+      - alert: HighErrorRate
+        expr: |
+          sum(rate(searchsvc_http_requests_total{status=~"5.."}[5m]))
+            / clamp_min(sum(rate(searchsvc_http_requests_total[5m])), 1e-9) > 0.02
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "More than 2% of API requests are failing (5xx incl. 503 overload)"
+
+      - alert: SearchLatencyHigh
+        expr: |
+          histogram_quantile(0.99, sum by (le) (rate(
+            searchsvc_http_request_duration_seconds_bucket{route="/v1/search"}[5m]))) > 1
+        for: 10m
+        labels: {severity: ticket}
+        annotations:
+          summary: "Search p99 latency above 1s"
+
+      - alert: RateLimiterBackendErrors
+        expr: increase(searchsvc_ratelimit_backend_errors_total[5m]) > 0
+        labels: {severity: ticket}
+        annotations:
+          summary: "Redis rate limiter failing: requests are passing unthrottled (fail-open)"
+
+      - alert: StageSlow
+        expr: |
+          histogram_quantile(0.95, sum by (le, stage) (rate(searchsvc_stage_duration_seconds_bucket[10m]))) > 60
+        for: 15m
+        labels: {severity: ticket}
+        annotations:
+          summary: "{{ $labels.stage }} p95 above 60s"

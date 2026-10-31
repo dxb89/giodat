@@ -1,0 +1,600 @@
+"""Postgres-backed repository (psycopg 3 + pool): files + versions, outbox,
+tenants/users/shares, audit log. Schema: migrations/001..005."""
+from __future__ import annotations
+
+import json
+import time
+from typing import Iterable, Optional, Sequence
+
+from .. import metrics
+from ..domain import (
+    DEAD, Account, AccountStatus, Conflict, FileRecord, FileStatus, NotFound, QuotaExceeded, Share, Tenant,
+    TenantStatus,
+)
+from ..obs import stamp
+from ..ports import OutboxMessage
+
+_DEAD = [s.value for s in DEAD]
+
+# (FileRecord field, SQL expression) for the version+file join
+_FIELDS = (
+    ("file_id", "v.file_id"), ("owner_id", "f.owner_id"), ("tenant_id", "f.tenant_id"),
+    ("filename", "v.filename"), ("mime", "v.mime"), ("size", "v.size"), ("sha256", "v.sha256"),
+    ("version", "v.version"), ("status", "v.status"), ("idempotency_key", "v.idempotency_key"),
+    ("upload_id", "v.upload_id"), ("reason", "v.reason"), ("reason_code", "v.reason_code"),
+    ("attempts", "v.attempts"),
+    ("uploaded_by", "v.uploaded_by"), ("comment", "v.comment"), ("acl", "f.acl"),
+    ("current_version", "f.current_version"), ("deleted", "(f.deleted_at IS NOT NULL)"),
+    ("created_at", "v.created_at"), ("updated_at", "v.updated_at"), ("expires_at", "v.expires_at"),
+)
+_SELECT = (f"SELECT {', '.join(expr for _, expr in _FIELDS)} "
+           "FROM file_versions v JOIN files f ON f.file_id = v.file_id")
+_LATEST = "v.version = f.next_version - 1"
+_VERSION_COLS = ("file_id", "version", "filename", "mime", "size", "sha256", "status", "idempotency_key",
+                 "upload_id", "reason", "reason_code", "attempts", "uploaded_by", "comment", "created_at", "updated_at",
+                 "expires_at")
+_UPDATABLE = {"reason", "reason_code", "updated_at", "upload_id", "expires_at", "attempts"}
+
+_TENANT_COLS = ("tenant_id", "name", "plan", "quota_bytes", "rate_multiplier", "status",
+                "used_bytes", "keep_versions", "created_at", "updated_at")
+_TENANT_UPDATABLE = {"name", "plan", "quota_bytes", "rate_multiplier", "status", "keep_versions", "updated_at"}
+_ACCOUNT_COLS = ("user_id", "tenant_id", "email", "display_name", "status", "created_at", "last_seen_at")
+_ACCOUNT_UPDATABLE = {"email", "display_name", "status", "last_seen_at"}
+
+
+def _record(row) -> FileRecord:
+    d = dict(zip((name for name, _ in _FIELDS), row))
+    d["status"] = FileStatus(d["status"])
+    d["acl"] = list(d["acl"] or [])
+    return FileRecord(**d)
+
+
+def _value(v):
+    return v.value if hasattr(v, "value") else v
+
+
+class PostgresRepo:
+    def __init__(self, dsn: str, min_size: int = 1, max_size: int = 10,
+                 pool_timeout_s: float = 5.0, statement_timeout_ms: int = 5000):
+        from psycopg import errors
+        from psycopg_pool import ConnectionPool
+
+        self._unique_violation = errors.UniqueViolation
+        self.pool = ConnectionPool(
+            dsn, min_size=min_size, max_size=max_size, open=True,
+            timeout=pool_timeout_s,  # waiting for a free connection raises PoolTimeout
+            kwargs={"options": f"-c statement_timeout={statement_timeout_ms}"},  # kill slow queries
+        )
+
+    def ping(self, timeout: float) -> None:
+        """Readiness: can this instance get a connection and run a query?"""
+        with self.pool.connection(timeout=timeout) as conn:
+            conn.execute("SELECT 1").fetchone()
+
+    def close(self):
+        self.pool.close()
+
+    # ================================================================ files
+    def _fetch(self, where: str, params: Sequence, many: bool = False):
+        with self.pool.connection() as conn:
+            cur = conn.execute(f"{_SELECT} WHERE {where}", params)
+            if many:
+                return [_record(r) for r in cur.fetchall()]
+            row = cur.fetchone()
+        return _record(row) if row else None
+
+    @staticmethod
+    def _insert_outbox(conn, outbox: Sequence[OutboxMessage]) -> None:
+        for m in outbox:
+            conn.execute("INSERT INTO outbox (topic, key, payload) VALUES (%s, %s, %s)",
+                         (m.topic, m.key, json.dumps(stamp(m.payload))))
+
+    @staticmethod
+    def _reserve(conn, tenant_id: str, size: int) -> None:
+        # one conditional UPDATE: atomic check-and-reserve, O(1); only the
+        # tenant row is locked (until commit)
+        if conn.execute("UPDATE tenants SET used_bytes = used_bytes + %s "
+                        "WHERE tenant_id = %s AND used_bytes + %s <= quota_bytes RETURNING used_bytes",
+                        (size, tenant_id, size)).fetchone() is None:
+            if conn.execute("SELECT 1 FROM tenants WHERE tenant_id = %s", (tenant_id,)).fetchone() is None:
+                raise ValueError(f"tenant {tenant_id} does not exist")
+            raise QuotaExceeded("tenant storage quota exceeded")
+
+    @staticmethod
+    def _release(conn, tenant_id: str, size: int) -> None:
+        if size:
+            conn.execute("UPDATE tenants SET used_bytes = GREATEST(0, used_bytes - %s) WHERE tenant_id = %s",
+                         (size, tenant_id))
+
+    @staticmethod
+    def _insert_version(conn, rec: FileRecord, version: int) -> None:
+        values = [getattr(rec, c) for c in _VERSION_COLS]
+        values[_VERSION_COLS.index("version")] = version
+        values[_VERSION_COLS.index("status")] = rec.status.value
+        conn.execute(f"INSERT INTO file_versions ({', '.join(_VERSION_COLS)}) "
+                     f"VALUES ({', '.join(['%s'] * len(_VERSION_COLS))})", values)
+
+    def create(self, rec: FileRecord) -> None:
+        try:
+            with self.pool.connection() as conn:
+                with conn.transaction():
+                    self._reserve(conn, rec.tenant_id, rec.size)
+                    conn.execute("INSERT INTO files (file_id, owner_id, tenant_id, acl, created_at, "
+                                 "current_version, next_version) VALUES (%s, %s, %s, '{}', %s, NULL, 2)",
+                                 (rec.file_id, rec.owner_id, rec.tenant_id, rec.created_at))
+                    self._insert_version(conn, rec, 1)
+        except self._unique_violation as exc:
+            raise Conflict("duplicate file or idempotency key") from exc
+
+    def create_version(self, rec: FileRecord, expected_latest: Optional[int] = None) -> FileRecord:
+        try:
+            with self.pool.connection() as conn:
+                with conn.transaction():
+                    head = conn.execute("SELECT next_version, deleted_at, owner_id, tenant_id FROM files "
+                                        "WHERE file_id = %s FOR UPDATE", (rec.file_id,)).fetchone()
+                    if head is None or head[1] is not None:
+                        raise NotFound("file not found")
+                    version, owner_id, tenant_id = head[0], head[2], head[3]
+                    if expected_latest is not None and expected_latest != version - 1:
+                        raise Conflict(f"file changed: latest version is {version - 1}")
+                    self._reserve(conn, tenant_id, rec.size)
+                    conn.execute("UPDATE files SET next_version = next_version + 1 WHERE file_id = %s",
+                                 (rec.file_id,))
+                    self._insert_version(conn, rec, version)
+        except self._unique_violation as exc:
+            raise Conflict("duplicate idempotency key") from exc
+        return self.get(rec.file_id, version)
+
+    def get(self, file_id: str, version: Optional[int] = None) -> Optional[FileRecord]:
+        if version is None:
+            return self._fetch(f"v.file_id = %s AND {_LATEST}", (file_id,))
+        return self._fetch("v.file_id = %s AND v.version = %s", (file_id, version))
+
+    def list_versions(self, file_id: str) -> list[FileRecord]:
+        return self._fetch("v.file_id = %s ORDER BY v.version DESC", (file_id,), many=True)
+
+    def find_by_idempotency(self, user_id: str, key: str) -> Optional[FileRecord]:
+        return self._fetch("v.uploaded_by = %s AND v.idempotency_key = %s", (user_id, key))
+
+    def find_dedupe(self, owner_id: str, sha256: str) -> Optional[FileRecord]:
+        return self._fetch("f.owner_id = %s AND v.sha256 = %s AND v.status <> ALL(%s) AND v.status <> 'pending' "
+                           "AND f.deleted_at IS NULL ORDER BY v.created_at DESC LIMIT 1",
+                           (owner_id, sha256, _DEAD))
+
+    def find_pending_upload(self, user_id: str, sha256: str, filename: str) -> Optional[FileRecord]:
+        return self._fetch("v.version = 1 AND v.uploaded_by = %s AND v.sha256 = %s AND v.filename = %s "
+                           "AND v.status = 'pending' AND f.deleted_at IS NULL "
+                           "ORDER BY v.created_at DESC LIMIT 1", (user_id, sha256, filename))
+
+    def reserved_bytes(self, tenant_id: str) -> int:
+        with self.pool.connection() as conn:
+            row = conn.execute("SELECT used_bytes FROM tenants WHERE tenant_id = %s", (tenant_id,)).fetchone()
+        return int(row[0]) if row else 0
+
+    def transition(self, file_id: str, from_statuses: Iterable[FileStatus], to_status: FileStatus,
+                   outbox: Sequence[OutboxMessage] = (), version: Optional[int] = None, **fields) -> bool:
+        unknown = set(fields) - _UPDATABLE
+        if unknown:
+            raise ValueError(f"cannot update fields: {unknown}")
+        allowed = {s.value for s in from_statuses}
+        fields.setdefault("updated_at", time.time())
+        with self.pool.connection() as conn:
+            with conn.transaction():
+                version_sql = "%s" if version is not None else \
+                    "(SELECT next_version - 1 FROM files WHERE file_id = %s)"
+                row = conn.execute(
+                    "SELECT v.version, v.status, f.tenant_id, v.size FROM file_versions v "
+                    "JOIN files f ON f.file_id = v.file_id "
+                    f"WHERE v.file_id = %s AND v.version = {version_sql} FOR UPDATE OF v",
+                    (file_id, version if version is not None else file_id)).fetchone()
+                if row is None or row[1] not in allowed:
+                    return False
+                ver, old_status, tenant_id, size = row[0], FileStatus(row[1]), row[2], row[3]
+                if old_status != to_status and "attempts" not in fields:
+                    fields["attempts"] = 0
+                sets = ", ".join(["status = %s"] + [f"{k} = %s" for k in fields])
+                conn.execute(f"UPDATE file_versions SET {sets} WHERE file_id = %s AND version = %s",
+                             [to_status.value, *fields.values(), file_id, ver])
+                if old_status not in DEAD and to_status in DEAD:
+                    self._release(conn, tenant_id, size)
+                if to_status == FileStatus.INDEXED:
+                    # search switches to this version atomically; never moves backwards
+                    conn.execute("UPDATE files SET current_version = GREATEST(COALESCE(current_version, 0), %s) "
+                                 "WHERE file_id = %s", (ver, file_id))
+                self._insert_outbox(conn, outbox)
+        metrics.FILE_TRANSITIONS.inc(to=to_status.value)
+        return True
+
+    def delete_file(self, file_id: str, outbox: Sequence[OutboxMessage] = (), reason: str = "",
+                    reason_code: str = "deleted") -> bool:
+        now = time.time()
+        with self.pool.connection() as conn:
+            with conn.transaction():
+                head = conn.execute("UPDATE files SET deleted_at = %s WHERE file_id = %s AND deleted_at IS NULL "
+                                    "RETURNING tenant_id", (now, file_id)).fetchone()
+                if head is None:
+                    return False
+                live = conn.execute("SELECT COALESCE(SUM(size), 0) FROM file_versions "
+                                    "WHERE file_id = %s AND status <> ALL(%s)", (file_id, _DEAD)).fetchone()[0]
+                self._release(conn, head[0], int(live))
+                conn.execute("UPDATE file_versions SET status = 'deleted', updated_at = %s, reason_code = %s, "
+                             "reason = COALESCE(NULLIF(%s, ''), reason) WHERE file_id = %s AND status <> 'deleted'",
+                             (now, reason_code, reason, file_id))
+                self._insert_outbox(conn, outbox)
+        metrics.FILE_TRANSITIONS.inc(to=FileStatus.DELETED.value)
+        return True
+
+    def enqueue(self, outbox: Sequence[OutboxMessage]) -> None:
+        if not outbox:
+            return
+        with self.pool.connection() as conn:
+            with conn.transaction():
+                self._insert_outbox(conn, outbox)
+
+    def list_stale(self, status: FileStatus, older_than: float, limit: int = 100) -> list[FileRecord]:
+        return self._fetch("v.status = %s AND v.updated_at < %s AND f.deleted_at IS NULL "
+                           "ORDER BY v.updated_at LIMIT %s", (status.value, older_than, limit), many=True)
+
+    def versions_to_prune(self, limit: int = 500) -> list[FileRecord]:
+        with self.pool.connection() as conn:
+            keys = conn.execute(
+                "SELECT file_id, version FROM ("
+                "  SELECT v.file_id, v.version, t.keep_versions,"
+                "         row_number() OVER (PARTITION BY v.file_id ORDER BY v.version DESC) AS rn"
+                "  FROM file_versions v JOIN files f ON f.file_id = v.file_id"
+                "  JOIN tenants t ON t.tenant_id = f.tenant_id"
+                "  WHERE v.status = 'indexed' AND f.deleted_at IS NULL"
+                "    AND v.version IS DISTINCT FROM f.current_version"
+                ") ranked WHERE rn > keep_versions LIMIT %s", (limit,)).fetchall()
+        return [r for r in (self.get(fid, ver) for fid, ver in keys) if r is not None]
+
+    # ================================================================ outbox
+    def relay_outbox(self, limit: int, send) -> int:
+        with self.pool.connection() as conn:
+            with conn.transaction():
+                rows = conn.execute(
+                    "SELECT id, topic, key, payload FROM outbox WHERE sent_at IS NULL "
+                    "ORDER BY id LIMIT %s FOR UPDATE SKIP LOCKED", (limit,)).fetchall()
+                if not rows:
+                    return 0
+                batch = [OutboxMessage(topic=t, key=k, payload=p if isinstance(p, dict) else json.loads(p), id=i)
+                         for i, t, k, p in rows]
+                send(batch)  # publish + flush; an exception rolls back, rows stay unsent
+                conn.execute("UPDATE outbox SET sent_at = now() WHERE id = ANY(%s)", ([m.id for m in batch],))
+        return len(batch)
+
+    def fetch_outbox(self, limit: int = 100) -> list[OutboxMessage]:
+        with self.pool.connection() as conn:
+            rows = conn.execute(
+                "SELECT id, topic, key, payload FROM outbox WHERE sent_at IS NULL ORDER BY id LIMIT %s",
+                (limit,)).fetchall()
+        return [OutboxMessage(topic=t, key=k, payload=p if isinstance(p, dict) else json.loads(p), id=i)
+                for i, t, k, p in rows]
+
+    def outbox_oldest_unsent_age(self) -> float:
+        with self.pool.connection() as conn:
+            row = conn.execute("SELECT EXTRACT(EPOCH FROM now() - MIN(created_at)) FROM outbox "
+                               "WHERE sent_at IS NULL").fetchone()
+        return float(row[0] or 0.0)
+
+    def purge_outbox(self, sent_before: float) -> int:
+        with self.pool.connection() as conn:
+            cur = conn.execute("DELETE FROM outbox WHERE sent_at < to_timestamp(%s)", (sent_before,))
+        return cur.rowcount
+
+    def expire_idempotency_keys(self, created_before: float) -> int:
+        with self.pool.connection() as conn:
+            cur = conn.execute("UPDATE file_versions SET idempotency_key = NULL "
+                               "WHERE idempotency_key IS NOT NULL AND created_at < %s", (created_before,))
+        return cur.rowcount
+
+    # ================================================================ tenants
+    def get_tenant(self, tenant_id: str) -> Optional[Tenant]:
+        with self.pool.connection() as conn:
+            row = conn.execute(f"SELECT {', '.join(_TENANT_COLS)} FROM tenants WHERE tenant_id = %s",
+                               (tenant_id,)).fetchone()
+        if not row:
+            return None
+        d = dict(zip(_TENANT_COLS, row))
+        d["status"] = TenantStatus(d["status"])
+        return Tenant(**d)
+
+    def create_tenant(self, tenant: Tenant) -> None:
+        values = [_value(getattr(tenant, c)) for c in _TENANT_COLS]
+        with self.pool.connection() as conn:
+            conn.execute(f"INSERT INTO tenants ({', '.join(_TENANT_COLS)}) VALUES "
+                         f"({', '.join(['%s'] * len(_TENANT_COLS))}) ON CONFLICT (tenant_id) DO NOTHING", values)
+
+    def update_tenant(self, tenant_id: str, **fields) -> bool:
+        return self._update("tenants", "tenant_id", tenant_id, _TENANT_UPDATABLE, fields)
+
+    # ================================================================ users
+    def _account(self, row) -> Account:
+        d = dict(zip(_ACCOUNT_COLS, row))
+        d["status"] = AccountStatus(d["status"])
+        return Account(**d)
+
+    def get_account(self, user_id: str) -> Optional[Account]:
+        return self.get_accounts([user_id]).get(user_id)
+
+    def get_accounts(self, user_ids: Sequence[str]) -> dict[str, Account]:
+        if not user_ids:
+            return {}
+        with self.pool.connection() as conn:
+            rows = conn.execute(f"SELECT {', '.join(_ACCOUNT_COLS)} FROM users WHERE user_id = ANY(%s)",
+                                (list(user_ids),)).fetchall()
+        return {r[0]: self._account(r) for r in rows}
+
+    def create_account(self, account: Account) -> None:
+        values = [_value(getattr(account, c)) for c in _ACCOUNT_COLS]
+        sql = (f"INSERT INTO users ({', '.join(_ACCOUNT_COLS)}) VALUES "
+               f"({', '.join(['%s'] * len(_ACCOUNT_COLS))}) ON CONFLICT DO NOTHING")
+        with self.pool.connection() as conn:
+            # ON CONFLICT DO NOTHING also covers a duplicate (tenant, email); in
+            # that case retry without the email so the user can still sign in
+            cur = conn.execute(sql, values)
+            if cur.rowcount == 0 and account.email:
+                if conn.execute("SELECT 1 FROM users WHERE user_id = %s", (account.user_id,)).fetchone() is None:
+                    values[_ACCOUNT_COLS.index("email")] = None
+                    conn.execute(sql, values)
+
+    def update_account(self, user_id: str, **fields) -> bool:
+        return self._update("users", "user_id", user_id, _ACCOUNT_UPDATABLE, fields)
+
+    def find_account_by_email(self, tenant_id: str, email: str) -> Optional[Account]:
+        with self.pool.connection() as conn:
+            row = conn.execute(f"SELECT {', '.join(_ACCOUNT_COLS)} FROM users "
+                               "WHERE tenant_id = %s AND lower(email) = lower(%s)", (tenant_id, email)).fetchone()
+        return self._account(row) if row else None
+
+    def _update(self, table, key_col, key, allowed, fields) -> bool:
+        unknown = set(fields) - allowed
+        if unknown:
+            raise ValueError(f"cannot update {table} fields: {unknown}")
+        if not fields:
+            return False
+        sets = ", ".join(f"{k} = %s" for k in fields)
+        with self.pool.connection() as conn:
+            cur = conn.execute(f"UPDATE {table} SET {sets} WHERE {key_col} = %s",
+                               [_value(v) for v in fields.values()] + [key])
+        return cur.rowcount == 1
+
+    # ================================================================ shares
+    def add_share(self, share: Share, outbox: Sequence[OutboxMessage] = ()) -> str:
+        with self.pool.connection() as conn:
+            with conn.transaction():
+                row = conn.execute(
+                    "INSERT INTO file_shares (file_id, user_id, granted_by, created_at, role) "
+                    "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (file_id, user_id) DO UPDATE "
+                    "SET role = EXCLUDED.role, granted_by = EXCLUDED.granted_by "
+                    "WHERE file_shares.role <> EXCLUDED.role RETURNING (xmax = 0) AS inserted",
+                    (share.file_id, share.user_id, share.granted_by, share.created_at, share.role)).fetchone()
+                if row is None:
+                    return "unchanged"
+                conn.execute("UPDATE files SET acl = (SELECT ARRAY(SELECT DISTINCT unnest(acl || %s::text) "
+                             "ORDER BY 1)) WHERE file_id = %s", (share.user_id, share.file_id))
+                self._insert_outbox(conn, outbox)
+        return "created" if row[0] else "updated"
+
+    def remove_share(self, file_id: str, user_id: str, outbox: Sequence[OutboxMessage] = ()) -> bool:
+        with self.pool.connection() as conn:
+            with conn.transaction():
+                cur = conn.execute("DELETE FROM file_shares WHERE file_id = %s AND user_id = %s",
+                                   (file_id, user_id))
+                if cur.rowcount == 0:
+                    return False
+                conn.execute("UPDATE files SET acl = array_remove(acl, %s) WHERE file_id = %s", (user_id, file_id))
+                self._insert_outbox(conn, outbox)
+        return True
+
+    def list_shares(self, file_id: str) -> list[Share]:
+        with self.pool.connection() as conn:
+            rows = conn.execute("SELECT file_id, user_id, granted_by, created_at, role FROM file_shares "
+                                "WHERE file_id = %s ORDER BY created_at", (file_id,)).fetchall()
+        return [Share(*r) for r in rows]
+
+    def share_role(self, file_id: str, user_id: str) -> Optional[str]:
+        with self.pool.connection() as conn:
+            row = conn.execute("SELECT role FROM file_shares WHERE file_id = %s AND user_id = %s",
+                               (file_id, user_id)).fetchone()
+        return row[0] if row else None
+
+    def files_owned_by(self, owner_id: str) -> list[FileRecord]:
+        return self._fetch(f"f.owner_id = %s AND f.deleted_at IS NULL AND {_LATEST}", (owner_id,), many=True)
+
+    def visible_file_ids(self, tenant_id: str, user_id: str, file_ids: Sequence[str]) -> dict[str, int]:
+        if not file_ids:
+            return {}
+        with self.pool.connection() as conn:
+            rows = conn.execute(
+                "SELECT f.file_id, f.current_version FROM files f WHERE f.file_id = ANY(%s) AND f.tenant_id = %s "
+                "AND f.deleted_at IS NULL AND f.current_version IS NOT NULL AND (f.owner_id = %s OR EXISTS ("
+                "  SELECT 1 FROM file_shares s WHERE s.file_id = f.file_id AND s.user_id = %s))",
+                (list(file_ids), tenant_id, user_id, user_id)).fetchall()
+        return {r[0]: r[1] for r in rows}
+
+    def share_roles(self, user_id: str, file_ids: Sequence[str]) -> dict[str, str]:
+        if not file_ids:
+            return {}
+        with self.pool.connection() as conn:
+            rows = conn.execute("SELECT file_id, role FROM file_shares WHERE user_id = %s AND file_id = ANY(%s)",
+                                (user_id, list(file_ids))).fetchall()
+        return {r[0]: r[1] for r in rows}
+
+    def list_files(self, tenant_id: str, user_id: str, *, scope="all", statuses=None, q=None, sort="updated",
+                   after=None, limit=50) -> list[FileRecord]:
+        shared = "EXISTS (SELECT 1 FROM file_shares s WHERE s.file_id = f.file_id AND s.user_id = %s)"
+        where = [_LATEST, "f.tenant_id = %s", "f.deleted_at IS NULL"]
+        params: list = [tenant_id]
+        if scope == "mine":
+            where.append("f.owner_id = %s")
+            params.append(user_id)
+        elif scope == "shared":
+            where.append(shared)
+            params.append(user_id)
+        else:
+            where.append(f"(f.owner_id = %s OR {shared})")
+            params += [user_id, user_id]
+        if statuses:
+            where.append("v.status = ANY(%s)")
+            params.append([st.value for st in statuses])
+        if q:
+            where.append("v.filename ILIKE %s")
+            params.append("%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")
+        if sort == "name":
+            if after:
+                where.append("(lower(v.filename), v.file_id) > (%s, %s)")
+                params += [after[0], after[1]]
+            order = "lower(v.filename), v.file_id"
+        else:
+            if after:
+                where.append("(v.updated_at, v.file_id) < (%s, %s)")
+                params += [float(after[0]), after[1]]
+            order = "v.updated_at DESC, v.file_id DESC"
+        return self._fetch(f"{' AND '.join(where)} ORDER BY {order} LIMIT %s", params + [limit], many=True)
+
+    def files_shared_with(self, user_id: str) -> list[str]:
+        with self.pool.connection() as conn:
+            rows = conn.execute("SELECT file_id FROM file_shares WHERE user_id = %s ORDER BY file_id",
+                                (user_id,)).fetchall()
+        return [r[0] for r in rows]
+
+    # ================================================================ admin queries
+    def list_accounts(self, tenant_id: str, *, status=None, q=None, after=None, limit=50) -> list[Account]:
+        where, params = ["tenant_id = %s"], [tenant_id]
+        if status:
+            where.append("status = %s")
+            params.append(status)
+        if after:
+            where.append("user_id > %s")
+            params.append(after)
+        if q:
+            where.append("(email ILIKE %s OR display_name ILIKE %s OR user_id ILIKE %s)")
+            like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            params += [like, like, like]
+        with self.pool.connection() as conn:
+            rows = conn.execute(f"SELECT {', '.join(_ACCOUNT_COLS)} FROM users WHERE {' AND '.join(where)} "
+                                "ORDER BY user_id LIMIT %s", params + [limit]).fetchall()
+        return [self._account(r) for r in rows]
+
+    def list_tenants(self, *, q=None, status=None, after=None, limit=50) -> list[Tenant]:
+        where, params = ["TRUE"], []
+        if status:
+            where.append("status = %s")
+            params.append(status)
+        if after:
+            where.append("tenant_id > %s")
+            params.append(after)
+        if q:
+            where.append("(tenant_id ILIKE %s OR name ILIKE %s)")
+            like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            params += [like, like]
+        with self.pool.connection() as conn:
+            rows = conn.execute(f"SELECT {', '.join(_TENANT_COLS)} FROM tenants WHERE {' AND '.join(where)} "
+                                "ORDER BY tenant_id LIMIT %s", params + [limit]).fetchall()
+        out = []
+        for row in rows:
+            d = dict(zip(_TENANT_COLS, row))
+            d["status"] = TenantStatus(d["status"])
+            out.append(Tenant(**d))
+        return out
+
+    _STATS_SQL = """
+        SELECT
+          (SELECT count(*) FROM files f WHERE f.tenant_id = t.tenant_id AND f.deleted_at IS NULL),
+          (SELECT count(*) FROM file_versions v JOIN files f ON f.file_id = v.file_id
+            WHERE f.tenant_id = t.tenant_id AND f.deleted_at IS NULL AND v.status <> ALL(%s)),
+          (SELECT count(*) FROM users u WHERE u.tenant_id = t.tenant_id AND u.status = 'active'),
+          (SELECT count(*) FROM users u WHERE u.tenant_id = t.tenant_id AND u.status = 'deactivated'),
+          t.used_bytes
+        FROM tenants t WHERE t.tenant_id = %s"""
+
+    def tenant_stats(self, tenant_id: str) -> dict:
+        with self.pool.connection() as conn:
+            row = conn.execute(self._STATS_SQL, (_DEAD, tenant_id)).fetchone()
+        keys = ("files", "versions", "users_active", "users_deactivated", "storage_bytes")
+        return dict(zip(keys, (int(x) for x in row))) if row else dict.fromkeys(keys, 0)
+
+    def rollup_usage(self, day, snapshot: bool) -> int:
+        from ..usage import day_bounds
+        start, end = day_bounds(day)
+        counters = """
+            counts AS (
+              SELECT tenant_id,
+                count(*) FILTER (WHERE action IN ('file.upload_started', 'version.upload_started')) AS uploads,
+                count(*) FILTER (WHERE action = 'file.download') AS downloads,
+                count(*) FILTER (WHERE action = 'search') AS searches,
+                count(*) FILTER (WHERE action = 'ask') AS asks,
+                COALESCE(sum((details->>'tokens')::bigint) FILTER (WHERE action = 'ask'), 0) AS llm_tokens
+              FROM audit_events WHERE created_at >= %s AND created_at < %s GROUP BY tenant_id)"""
+        snap_cols = snap_vals = snap_set = ""
+        if snapshot:
+            snap_cols = ", storage_bytes, files, versions, users"
+            snap_vals = """, t.used_bytes,
+              (SELECT count(*) FROM files f WHERE f.tenant_id = t.tenant_id AND f.deleted_at IS NULL),
+              (SELECT count(*) FROM file_versions v JOIN files f ON f.file_id = v.file_id
+                WHERE f.tenant_id = t.tenant_id AND f.deleted_at IS NULL AND v.status <> ALL(%s)),
+              (SELECT count(*) FROM users u WHERE u.tenant_id = t.tenant_id AND u.status = 'active')"""
+            snap_set = (", storage_bytes = EXCLUDED.storage_bytes, files = EXCLUDED.files, "
+                        "versions = EXCLUDED.versions, users = EXCLUDED.users")
+        sql = f"""WITH {counters}
+            INSERT INTO tenant_usage_daily (tenant_id, day, uploads, downloads, searches, asks, llm_tokens{snap_cols})
+            SELECT t.tenant_id, %s::date, COALESCE(c.uploads, 0), COALESCE(c.downloads, 0),
+                   COALESCE(c.searches, 0), COALESCE(c.asks, 0), COALESCE(c.llm_tokens, 0){snap_vals}
+            FROM tenants t LEFT JOIN counts c ON c.tenant_id = t.tenant_id
+            ON CONFLICT (tenant_id, day) DO UPDATE SET
+              uploads = EXCLUDED.uploads, downloads = EXCLUDED.downloads, searches = EXCLUDED.searches,
+              asks = EXCLUDED.asks, llm_tokens = EXCLUDED.llm_tokens{snap_set}"""
+        params = [start, end, day.isoformat()] + ([_DEAD] if snapshot else [])
+        with self.pool.connection() as conn:
+            cur = conn.execute(sql, params)
+        return cur.rowcount
+
+    def list_usage(self, tenant_id, since: str, until: str) -> list:
+        from ..usage import COUNTERS, SNAPSHOTS, UsageDay
+        cols = COUNTERS + SNAPSHOTS
+        with self.pool.connection() as conn:
+            if tenant_id is not None:
+                rows = conn.execute(
+                    f"SELECT day::text, {', '.join(cols)} FROM tenant_usage_daily "
+                    "WHERE tenant_id = %s AND day BETWEEN %s AND %s ORDER BY day",
+                    (tenant_id, since, until)).fetchall()
+            else:
+                rows = conn.execute(
+                    f"SELECT day::text, {', '.join(f'sum({c})::bigint' for c in cols)} FROM tenant_usage_daily "
+                    "WHERE day BETWEEN %s AND %s GROUP BY day ORDER BY day", (since, until)).fetchall()
+        return [UsageDay(tenant_id=tenant_id or "*", day=r[0], **{c: int(v or 0) for c, v in zip(cols, r[1:])})
+                for r in rows]
+
+    # ================================================================ audit
+    def add_audit(self, event) -> None:
+        with self.pool.connection() as conn:
+            row = conn.execute(
+                "INSERT INTO audit_events (tenant_id, actor_id, action, file_id, details, trace_id, created_at) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id",
+                (event.tenant_id, event.actor_id, event.action, event.file_id, json.dumps(event.details, default=str),
+                 event.trace_id, event.created_at)).fetchone()
+        event.id = row[0]
+
+    def list_audit(self, tenant_id: str, *, before_id=None, limit=50, file_id=None, actor_id=None,
+                   action=None, since=None, until=None) -> list:
+        from ..audit import AuditEvent
+
+        where, params = ["tenant_id = %s"], [tenant_id]
+        for clause, value in (("id < %s", before_id), ("file_id = %s", file_id), ("actor_id = %s", actor_id),
+                              ("action = %s", action), ("created_at >= %s", since), ("created_at < %s", until)):
+            if value is not None:
+                where.append(clause)
+                params.append(value)
+        with self.pool.connection() as conn:
+            rows = conn.execute(
+                "SELECT id, tenant_id, actor_id, action, file_id, details, trace_id, created_at FROM audit_events "
+                f"WHERE {' AND '.join(where)} ORDER BY id DESC LIMIT %s", params + [limit]).fetchall()
+        return [AuditEvent(id=r[0], tenant_id=r[1], actor_id=r[2], action=r[3], file_id=r[4],
+                           details=r[5] if isinstance(r[5], dict) else json.loads(r[5] or "{}"),
+                           trace_id=r[6], created_at=r[7]) for r in rows]
+
+    def purge_audit(self, created_before: float) -> int:
+        with self.pool.connection() as conn:
+            cur = conn.execute("DELETE FROM audit_events WHERE created_at < %s", (created_before,))
+        return cur.rowcount

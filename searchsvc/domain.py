@@ -1,0 +1,430 @@
+"""Domain model, validation rules and pure helpers. No I/O in this module."""
+from __future__ import annotations
+
+import io
+import re
+import time
+import unicodedata
+import uuid
+import zipfile
+from dataclasses import dataclass, field, replace
+from enum import Enum
+from typing import Optional
+
+
+class FileStatus(str, Enum):
+    PENDING = "pending"
+    UPLOADED = "uploaded"
+    SCANNED = "scanned"
+    EXTRACTED = "extracted"
+    INDEXED = "indexed"
+    REJECTED = "rejected"
+    FAILED = "failed"
+    EXPIRED = "expired"
+    DELETED = "deleted"
+
+
+# statuses whose bytes no longer count against the tenant's quota
+DEAD = frozenset({FileStatus.REJECTED, FileStatus.FAILED, FileStatus.EXPIRED, FileStatus.DELETED})
+
+TERMINAL = {FileStatus.INDEXED, FileStatus.REJECTED, FileStatus.FAILED,
+            FileStatus.EXPIRED, FileStatus.DELETED}
+
+MIME_PDF = "application/pdf"
+MIME_DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+MIME_TEXT = "text/plain"
+MIME_MARKDOWN = "text/markdown"
+
+ALLOWED_TYPES: dict[str, set[str]] = {
+    MIME_PDF: {".pdf"},
+    MIME_DOCX: {".docx"},
+    MIME_TEXT: {".txt"},
+    MIME_MARKDOWN: {".md", ".markdown"},
+}
+
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_KEY_RE = re.compile(r"^(?P<tenant>[A-Za-z0-9_-]+)/(?P<file_id>[0-9a-f]{32})/v(?P<version>\d+)$")
+
+
+# ---------------------------------------------------------------- errors
+class DomainError(Exception):
+    code = "error"
+    http_status = 400
+
+    def __init__(self, message: str, code: Optional[str] = None):
+        super().__init__(message)
+        if code:
+            self.code = code
+
+
+class ValidationError(DomainError):
+    code = "invalid_request"
+    http_status = 400
+
+
+class NotFound(DomainError):
+    code = "not_found"
+    http_status = 404
+
+
+class Conflict(DomainError):
+    code = "conflict"
+    http_status = 409
+
+
+class QuotaExceeded(DomainError):
+    code = "quota_exceeded"
+    http_status = 413
+
+
+class Forbidden(DomainError):
+    code = "forbidden"
+    http_status = 403
+
+
+class PermanentError(Exception):
+    """Processing can never succeed for this input: mark failed, do not retry."""
+
+
+class TransientError(Exception):
+    """Temporary failure: retry with backoff."""
+
+
+# ---------------------------------------------------------------- model
+@dataclass
+class User:
+    """The authenticated principal for one request (from the JWT)."""
+    user_id: str
+    tenant_id: str
+    email: Optional[str] = None
+    name: str = ""
+    roles: tuple[str, ...] = ()
+
+
+class TenantStatus(str, Enum):
+    ACTIVE = "active"
+    SUSPENDED = "suspended"
+
+
+class AccountStatus(str, Enum):
+    ACTIVE = "active"
+    DEACTIVATED = "deactivated"
+
+
+@dataclass
+class Tenant:
+    tenant_id: str
+    quota_bytes: int
+    name: str = ""
+    plan: str = "free"
+    rate_multiplier: float = 1.0
+    status: TenantStatus = TenantStatus.ACTIVE
+    used_bytes: int = 0  # live (non-dead) version bytes incl. pending reservations
+    keep_versions: int = 20  # retention: newest N non-current versions are kept
+    created_at: float = field(default_factory=time.time)
+    updated_at: float = field(default_factory=time.time)
+
+
+@dataclass
+class Account:
+    """Local mirror of an IdP user (row in `users`)."""
+    user_id: str
+    tenant_id: str
+    email: Optional[str] = None
+    display_name: str = ""
+    status: AccountStatus = AccountStatus.ACTIVE
+    created_at: float = field(default_factory=time.time)
+    last_seen_at: float = field(default_factory=time.time)
+
+
+@dataclass
+class Share:
+    file_id: str
+    user_id: str
+    granted_by: str
+    created_at: float = field(default_factory=time.time)
+    role: str = "viewer"  # "viewer" | "editor"
+
+
+@dataclass
+class FileRecord:
+    """One *version* of a file, plus the file-level fields it belongs to.
+
+    Storage: `files` (identity: owner, tenant, acl, current/next version,
+    deleted) + `file_versions` (everything per upload: bytes, status,
+    pipeline state). Every version has its own object key and chunks.
+    """
+    file_id: str
+    owner_id: str
+    tenant_id: str
+    filename: str
+    mime: str
+    size: int
+    sha256: str
+    version: int = 1
+    status: FileStatus = FileStatus.PENDING
+    idempotency_key: Optional[str] = None
+    upload_id: Optional[str] = None  # multipart upload id
+    reason: Optional[str] = None  # human-readable detail (English, for logs/admins)
+    reason_code: Optional[str] = None  # machine-readable; see ReasonCode (UIs translate these)
+    attempts: int = 0  # reconciler re-kicks in the current status (reset on every status change)
+    uploaded_by: str = ""  # owner, or an editor for later versions
+    comment: str = ""
+    acl: list[str] = field(default_factory=list)  # file-level
+    current_version: Optional[int] = None  # file-level: newest indexed version
+    deleted: bool = False  # file-level
+    created_at: float = field(default_factory=time.time)
+    updated_at: float = field(default_factory=time.time)
+    expires_at: float = 0.0
+
+    def __post_init__(self):
+        if not self.uploaded_by:
+            self.uploaded_by = self.owner_id
+
+    @property
+    def object_key(self) -> str:
+        return build_object_key(self.tenant_id, self.file_id, self.version)
+
+    @property
+    def artifact_key(self) -> str:
+        return f"artifacts/{self.object_key}/chunks.json"
+
+    @property
+    def is_current(self) -> bool:
+        return self.current_version == self.version
+
+    def copy(self, **changes) -> "FileRecord":
+        return replace(self, **changes)
+
+    def public(self) -> dict:
+        return {
+            "file_id": self.file_id,
+            "filename": self.filename,
+            "mime": self.mime,
+            "size": self.size,
+            "version": self.version,
+            "current_version": self.current_version,
+            "status": FileStatus.DELETED.value if self.deleted else self.status.value,
+            "reason": self.reason,
+            "reason_code": self.reason_code,
+            "uploaded_by": self.uploaded_by,
+            "comment": self.comment,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+        }
+
+    def version_public(self) -> dict:
+        return {
+            "version": self.version, "status": self.status.value, "current": self.is_current,
+            "filename": self.filename, "mime": self.mime, "size": self.size, "sha256": self.sha256,
+            "uploaded_by": self.uploaded_by, "comment": self.comment, "reason": self.reason,
+            "reason_code": self.reason_code,
+            "created_at": self.created_at,
+        }
+
+
+class ReasonCode:
+    """Stable, machine-readable reasons a version was rejected/failed/removed."""
+    MALWARE = "malware"
+    TYPE_MISMATCH = "type_mismatch"
+    SIZE_MISMATCH = "size_mismatch"
+    CHECKSUM_MISMATCH = "checksum_mismatch"
+    TOO_LARGE = "too_large"
+    ARCHIVE_REJECTED = "archive_rejected"  # zip bomb, encrypted, corrupt DOCX container
+    PART_SIZES = "part_sizes"
+    EXTRACTION_FAILED = "extraction_failed"  # corrupt, password-protected, parser crash/timeout
+    TOO_MANY_PAGES = "too_many_pages"
+    NO_TEXT = "no_text"
+    EXPIRED = "expired"  # upload never completed
+    CANCELED = "canceled"
+    STUCK = "stuck"  # pipeline gave up after retries
+    PRUNED = "pruned"  # retention policy
+    DELETED = "deleted"
+
+    ALL = frozenset({MALWARE, TYPE_MISMATCH, SIZE_MISMATCH, CHECKSUM_MISMATCH, TOO_LARGE, ARCHIVE_REJECTED,
+                     PART_SIZES, EXTRACTION_FAILED, TOO_MANY_PAGES, NO_TEXT, EXPIRED, CANCELED, STUCK,
+                     PRUNED, DELETED})
+
+
+class Role(str, Enum):
+    OWNER = "owner"
+    EDITOR = "editor"
+    VIEWER = "viewer"
+
+    @property
+    def can_write(self) -> bool:
+        return self in (Role.OWNER, Role.EDITOR)
+
+
+@dataclass
+class InitRequest:
+    filename: str
+    size: int
+    mime: str
+    sha256: str
+    comment: str = ""
+
+    @classmethod
+    def from_json(cls, body: dict) -> "InitRequest":
+        if not isinstance(body, dict):
+            raise ValidationError("body must be a JSON object")
+        try:
+            return cls(
+                filename=str(body["filename"]),
+                size=int(body["size"]),
+                mime=str(body["mime"]).lower().strip(),
+                sha256=str(body["sha256"]).lower().strip(),
+                comment=str(body.get("comment") or "")[:500],
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValidationError(f"missing or invalid field: {exc}") from exc
+
+
+@dataclass
+class Chunk:
+    chunk_no: int
+    page: int
+    text: str
+
+
+# ---------------------------------------------------------------- helpers
+def new_file_id() -> str:
+    return uuid.uuid4().hex
+
+
+def build_object_key(tenant_id: str, file_id: str, version: int) -> str:
+    return f"{tenant_id}/{file_id}/v{version}"
+
+
+def parse_object_key(key: str) -> tuple[str, str, int]:
+    """Inverse of build_object_key. Raises ValidationError on foreign keys."""
+    m = _KEY_RE.match(key)
+    if not m:
+        raise ValidationError(f"unrecognised object key: {key!r}")
+    return m["tenant"], m["file_id"], int(m["version"])
+
+
+def sanitize_filename(name: str, max_len: int = 200) -> str:
+    """Display-only filename: strip paths, control chars, normalise unicode."""
+    name = unicodedata.normalize("NFC", name)
+    name = name.replace("\\", "/").split("/")[-1]
+    name = "".join(ch for ch in name if unicodedata.category(ch)[0] != "C")
+    name = name.strip().strip(".")
+    if not name:
+        raise ValidationError("filename is empty after sanitisation")
+    if len(name) > max_len:
+        stem, dot, ext = name.rpartition(".")
+        name = (stem[: max_len - len(ext) - 1] + "." + ext) if dot and len(ext) < 10 else name[:max_len]
+    return name
+
+
+def content_disposition(filename: str) -> str:
+    """`attachment` with an ASCII fallback plus RFC 5987 UTF-8 filename.
+
+    `attachment` makes browsers download instead of render, so an uploaded
+    HTML/SVG/text file can never execute in a page context.
+    """
+    from urllib.parse import quote
+
+    ascii_name = "".join(ch if 32 <= ord(ch) < 127 and ch not in '"\\;' else "_" for ch in filename) or "download"
+    return f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(filename, safe='')}"
+
+
+def download_content_type(mime: str) -> str:
+    # never hand out text/html-ish types; markdown is served as plain text
+    if mime in (MIME_TEXT, MIME_MARKDOWN):
+        return "text/plain; charset=utf-8"
+    return mime
+
+
+def normalize_email(email: Optional[str]) -> Optional[str]:
+    if not email:
+        return None
+    email = email.strip().lower()
+    if len(email) > 254 or not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+        return None
+    return email
+
+
+def extension_of(filename: str) -> str:
+    _, dot, ext = filename.rpartition(".")
+    return f".{ext.lower()}" if dot else ""
+
+
+def validate_init(req: InitRequest, max_bytes: int) -> InitRequest:
+    filename = sanitize_filename(req.filename)
+    if req.size <= 0:
+        raise ValidationError("size must be positive")
+    if req.size > max_bytes:
+        raise ValidationError(f"file exceeds max size of {max_bytes} bytes", code="too_large")
+    if req.mime not in ALLOWED_TYPES:
+        raise ValidationError(f"unsupported type {req.mime}", code="unsupported_type")
+    if extension_of(filename) not in ALLOWED_TYPES[req.mime]:
+        raise ValidationError("file extension does not match declared type", code="unsupported_type")
+    if not _SHA256_RE.match(req.sha256):
+        raise ValidationError("sha256 must be 64 lowercase hex chars")
+    return InitRequest(filename=filename, size=req.size, mime=req.mime, sha256=req.sha256, comment=req.comment)
+
+
+def sniff_mime(head: bytes, whole: Optional[bytes] = None) -> Optional[str]:
+    """Detect the real type from content (magic bytes), never from the name.
+
+    `head` is the first few KB. For ZIP-based formats `whole` is needed to look
+    inside the archive. Returns None for unknown/binary content.
+    """
+    if head.startswith(b"%PDF-"):
+        return MIME_PDF
+    if head.startswith(b"PK\x03\x04"):
+        if whole is None:
+            return None
+        try:
+            with zipfile.ZipFile(io.BytesIO(whole)) as zf:
+                names = set(zf.namelist())
+        except zipfile.BadZipFile:
+            return None
+        if "word/document.xml" in names and "[Content_Types].xml" in names:
+            return MIME_DOCX
+        return None
+    if b"\x00" in head:
+        return None
+    try:
+        head.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        # tolerate a multi-byte char cut at the end of the sniff window
+        if exc.start < len(head) - 4:
+            return None
+    return MIME_TEXT
+
+
+def check_zip_limits(data: bytes, max_total: int = 512 * 1024 * 1024,
+                     max_entries: int = 10_000, max_ratio: int = 200) -> Optional[str]:
+    """Zip-bomb guard for ZIP-based formats. Returns a rejection reason or None.
+
+    Only reads the central directory (declared sizes); the extractor's memory
+    limit is the second line of defence against lying headers.
+    """
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            infos = zf.infolist()
+    except zipfile.BadZipFile:
+        return "corrupt archive"
+    if len(infos) > max_entries:
+        return "archive has too many entries"
+    total = 0
+    for info in infos:
+        if info.flag_bits & 0x1:
+            return "encrypted archives are not allowed"
+        total += info.file_size
+        if info.compress_size and info.file_size / info.compress_size > max_ratio:
+            return "suspicious compression ratio"
+    if total > max_total:
+        return "archive expands beyond limit"
+    return None
+
+
+def mime_compatible(declared: str, sniffed: Optional[str]) -> bool:
+    if sniffed is None:
+        return False
+    if declared in (MIME_TEXT, MIME_MARKDOWN):
+        return sniffed == MIME_TEXT
+    return declared == sniffed

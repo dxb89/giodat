@@ -1,0 +1,81 @@
+import pytest
+
+from searchsvc.adapters.embedder import HashingEmbedder
+from searchsvc.adapters.memory import MemorySearchIndex
+from searchsvc.domain import User, ValidationError
+from searchsvc.ports import Hit
+from searchsvc.search import SearchService, rrf, snippet
+
+ALICE = User("alice", "acme")
+
+
+def doc(file_id, chunk, text, owner="alice", tenant="acme", acl=(), filename=None):
+    emb = HashingEmbedder(64).embed([text])[0]
+    return {"_id": f"{file_id}:1:{chunk}", "file_id": file_id, "version": 1, "chunk_no": chunk,
+            "owner_id": owner, "tenant_id": tenant, "acl": list(acl), "filename": filename or f"{file_id}.txt",
+            "page": 1, "text": text, "embedding": emb}
+
+
+@pytest.fixture
+def svc():
+    idx = MemorySearchIndex()
+    idx.bulk_index([
+        doc("f1", 0, "kafka partitions keep per key ordering"),
+        doc("f1", 1, "kafka consumer groups commit offsets"),
+        doc("f2", 0, "elasticsearch shards and replicas"),
+        doc("f3", 0, "kafka secrets for bob only", owner="bob"),
+        doc("f4", 0, "kafka shared with alice", owner="bob", acl=["alice"]),
+        doc("f5", 0, "kafka in another tenant", tenant="evilcorp"),
+    ])
+    return SearchService(idx, HashingEmbedder(64))
+
+
+def test_rrf_rewards_agreement():
+    a = [Hit("x", 9, {}), Hit("y", 5, {})]
+    b = [Hit("y", 0.9, {}), Hit("z", 0.8, {})]
+    fused = [i for i, _, _ in rrf([a, b])]
+    assert fused[0] == "y"  # in both lists
+    assert set(fused) == {"x", "y", "z"}
+
+
+def test_rrf_prefers_highlighted_source():
+    fused = rrf([[Hit("x", 1, {"text": "t"})], [Hit("x", 1, {"text": "t", "highlight": "<em>t</em>"})]])
+    assert fused[0][2]["highlight"] == "<em>t</em>"
+
+
+def test_snippet():
+    assert snippet({"highlight": "<em>a</em>"}) == "<em>a</em>"
+    long = snippet({"text": "word " * 100}, max_chars=20)
+    assert long.endswith("…") and len(long) <= 21
+
+
+def test_security_filter_tenant_owner_acl(svc):
+    lexical = {r["file_id"] for r in svc.search(ALICE, "kafka", k=10, mode="lexical")["results"]}
+    assert lexical == {"f1", "f4"}  # own + shared; not bob's private, not other tenant
+    # kNN always returns the nearest *visible* docs, so hybrid may add f2 (alice's),
+    # but must never surface bob's private file or another tenant's
+    for mode in ("hybrid", "vector"):
+        ids = {r["file_id"] for r in svc.search(ALICE, "kafka", k=10, mode=mode)["results"]}
+        assert ids <= {"f1", "f2", "f4"} and {"f1", "f4"} <= ids
+
+
+def test_collapses_chunks_per_file(svc):
+    results = svc.search(ALICE, "kafka", k=10, mode="lexical")["results"]
+    assert [r["file_id"] for r in results].count("f1") == 1
+
+
+@pytest.mark.parametrize("mode", ["hybrid", "lexical", "vector"])
+def test_modes_find_relevant(svc, mode):
+    results = svc.search(ALICE, "elasticsearch shards", k=3, mode=mode)["results"]
+    assert results[0]["file_id"] == "f2"
+
+
+def test_k_is_clamped(svc):
+    assert len(svc.search(ALICE, "kafka", k=1)["results"]) == 1
+    assert svc.search(ALICE, "kafka", k=1000)  # no error, clamped to MAX_K
+
+
+@pytest.mark.parametrize("q,mode", [("", "hybrid"), ("   ", "hybrid"), ("x" * 600, "hybrid"), ("ok", "fuzzy")])
+def test_invalid_queries(svc, q, mode):
+    with pytest.raises(ValidationError):
+        svc.search(ALICE, q, mode=mode)

@@ -1,0 +1,383 @@
+import pytest
+
+pytest.importorskip("fastapi")
+
+from helpers import AsgiClient, drain, init_body  # noqa: E402
+from searchsvc.api import create_app  # noqa: E402
+
+DATA = b"distributed search with kafka and elasticsearch " * 3
+ALICE = {"X-User-Id": "alice", "X-Tenant-Id": "acme"}
+
+
+@pytest.fixture
+def api(c):
+    return AsgiClient(create_app(c), headers=ALICE)
+
+
+def test_health(api):
+    assert api.get("/healthz").json() == {"ok": True}
+
+
+@pytest.mark.parametrize("headers", [{"X-User-Id": "", "X-Tenant-Id": ""},
+                                     {"X-User-Id": "a b", "X-Tenant-Id": "acme"},
+                                     {"X-User-Id": "alice", "X-Tenant-Id": "x" * 65}])
+def test_auth_required(c, headers):
+    r = AsgiClient(create_app(c), headers=headers).post("/v1/uploads", json_body={})
+    assert r.status_code == 401 and r.json()["error"] == "unauthorized"
+
+
+def test_full_flow_over_http(c, api):
+    r = api.post("/v1/uploads", json_body=init_body("notes.txt", DATA), headers={"Idempotency-Key": "k1"})
+    assert r.status_code == 201
+    body = r.json()
+    c.store.upload_post(body["upload"], DATA)
+
+    r = api.post(f"/v1/uploads/{body['file_id']}/complete")
+    assert r.status_code == 202 and r.json()["verification"] == "queued"
+
+    drain(c)
+    assert api.get(f"/v1/uploads/{body['file_id']}").json()["status"] == "indexed"
+
+    res = api.get("/v1/search", params={"q": "kafka elasticsearch"}).json()["results"]
+    assert res[0]["file_id"] == body["file_id"] and res[0]["filename"] == "notes.txt"
+
+    assert api.get(f"/v1/files/{body['file_id']}/download").json()["url"].startswith("memory://")
+
+    assert api.delete(f"/v1/files/{body['file_id']}").status_code == 202
+    drain(c)
+    assert api.get("/v1/search", params={"q": "kafka"}).json()["results"] == []
+
+
+def test_dedupe_returns_200(c, api):
+    api.post("/v1/uploads", json_body=init_body("a.txt", DATA))
+    assert api.post("/v1/uploads", json_body=init_body("a.txt", DATA)).status_code in (200, 201)
+
+
+def test_error_mapping(api):
+    assert api.post("/v1/uploads", json_body={"filename": "a.exe"}).status_code == 400
+    r = api.get("/v1/uploads/" + "0" * 32)
+    assert r.status_code == 404 and r.json()["error"] == "not_found"
+    assert api.get("/v1/search", params={"q": ""}).status_code == 400
+    assert api.get("/v1/search", params={"q": "x", "k": "abc"}).status_code == 400
+
+
+def test_validation_errors_use_our_error_shape(api):
+    r = api.post("/v1/uploads", json_body={"filename": "a.txt", "size": -1, "mime": "text/plain",
+                                           "sha256": "a" * 64})
+    assert r.status_code == 400
+    assert r.json()["error"] == "invalid_request" and "size" in r.json()["message"]
+    assert api.get("/v1/uploads/not-a-hex-id").status_code == 400
+    assert api.get("/v1/search", params={"q": "x", "k": "51"}).status_code == 400
+    assert api.get("/v1/search", params={"q": "x", "mode": "fuzzy"}).status_code == 400
+
+
+def test_auth_checked_before_body_validation(c):
+    r = AsgiClient(create_app(c)).post("/v1/uploads", json_body={})
+    assert r.status_code == 401
+
+
+def app_with(settings, **changes):
+    from dataclasses import replace
+
+    from searchsvc.bootstrap import Container
+    c = Container(replace(settings, **changes), memory=True)
+    return c, AsgiClient(create_app(c), headers=ALICE)
+
+
+def test_docs_are_off_by_default(api):
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        assert api.get(path).status_code == 404
+
+
+def test_openapi_schema_when_docs_enabled(settings):
+    _, api = app_with(settings, api_docs_enabled=True)
+    paths = api.get("/openapi.json").json()["paths"]
+    assert {"/v1/uploads", "/v1/uploads/{file_id}/complete", "/v1/search", "/readyz"} <= set(paths)
+    assert api.get("/docs").status_code == 200
+
+
+def test_invalid_json(api):
+    r = api.request("POST", "/v1/uploads", headers={"content-type": "application/json"})
+    # empty body is treated as {} -> missing fields
+    assert r.status_code == 400
+
+
+def test_other_tenant_cannot_see_file(c, api):
+    body = api.post("/v1/uploads", json_body=init_body("a.txt", DATA)).json()
+    intruder = AsgiClient(create_app(c), headers={"X-User-Id": "alice", "X-Tenant-Id": "evilcorp"})
+    assert intruder.get(f"/v1/uploads/{body['file_id']}").status_code == 404
+
+
+def test_unhandled_errors_are_500_without_details(c, api):
+    def boom(*a, **k):
+        raise RuntimeError("db password is hunter2")
+    c.uploads.status = boom
+    r = api.get("/v1/uploads/" + "0" * 32)
+    assert r.status_code == 500 and "hunter2" not in r.body.decode()
+
+
+def test_dependency_timeouts_become_503(c, api):
+    class PoolTimeout(Exception):
+        pass
+
+    def slow(*a, **k):
+        raise PoolTimeout("couldn't get a connection after 5.00 sec")
+    c.uploads.status = slow
+    r = api.get("/v1/uploads/" + "0" * 32)
+    assert r.status_code == 503 and r.headers.get("retry-after") == "2"
+
+
+def test_is_overload_checks_cause_chain():
+    from searchsvc.api import is_overload
+
+    class ReadTimeout(Exception):
+        pass
+    try:
+        try:
+            raise ReadTimeout()
+        except ReadTimeout as inner:
+            raise RuntimeError("wrapped") from inner
+    except RuntimeError as exc:
+        assert is_overload(exc)
+    assert not is_overload(ValueError("nope"))
+
+
+# ------------------------------------------------------------------ rate limiting
+def tight_app(settings, **limits):
+    from dataclasses import replace
+
+    from searchsvc.bootstrap import Container
+    from searchsvc.config import RateLimits
+    c = Container(replace(settings, rate_limits=RateLimits(**limits)), memory=True)
+    return c, AsgiClient(create_app(c), headers=ALICE)
+
+
+def test_search_rate_limited_with_headers(settings):
+    from searchsvc.config import RateLimit
+    _, client = tight_app(settings, search_user=RateLimit(per_minute=60, burst=2))
+    ok = client.get("/v1/search", params={"q": "x"})
+    assert ok.status_code == 200
+    assert ok.headers["x-ratelimit-limit"] == "2" and ok.headers["x-ratelimit-remaining"] == "1"
+    client.get("/v1/search", params={"q": "x"})
+    limited = client.get("/v1/search", params={"q": "x"})
+    assert limited.status_code == 429 and limited.json()["error"] == "rate_limited"
+    assert int(limited.headers["retry-after"]) >= 1
+
+
+def test_tenant_bucket_shared_across_users(settings):
+    from searchsvc.config import RateLimit
+    c, alice = tight_app(settings, upload_tenant=RateLimit(per_minute=60, burst=1))
+    bob = AsgiClient(create_app(c), headers={"X-User-Id": "bob", "X-Tenant-Id": "acme"})
+    assert alice.post("/v1/uploads", json_body=init_body("a.txt", DATA)).status_code == 201
+    assert bob.post("/v1/uploads", json_body=init_body("b.txt", DATA + b"!")).status_code == 429
+
+
+def test_rate_limits_are_per_route_group(settings):
+    from searchsvc.config import RateLimit
+    _, client = tight_app(settings, search_user=RateLimit(per_minute=60, burst=1))
+    client.get("/v1/search", params={"q": "x"})
+    assert client.get("/v1/search", params={"q": "x"}).status_code == 429
+    assert client.get("/v1/uploads/" + "0" * 32).status_code == 404  # read group unaffected
+
+
+# ------------------------------------------------------------------ JWT mode
+def test_jwt_mode_over_http(settings):
+    import time
+    from dataclasses import replace
+
+    import jwt as pyjwt
+
+    from searchsvc.bootstrap import Container
+    secret = "x" * 40
+    c = Container(replace(settings, auth_mode="jwt", jwt_secret=secret, jwt_algorithms="HS256"), memory=True)
+    app = create_app(c)
+    tok = pyjwt.encode({"sub": "alice", "tenant_id": "acme", "exp": int(time.time()) + 60}, secret, "HS256")
+
+    ok = AsgiClient(app, headers={"Authorization": f"Bearer {tok}"}).post(
+        "/v1/uploads", json_body=init_body("a.txt", DATA))
+    assert ok.status_code == 201 and c.repo.get(ok.json()["file_id"]).owner_id == "alice"
+
+    spoof = AsgiClient(app, headers=ALICE).post("/v1/uploads", json_body=init_body("a.txt", DATA))
+    assert spoof.status_code == 401  # identity headers are ignored in jwt mode
+    assert spoof.headers["www-authenticate"].startswith("Bearer")
+
+
+
+# ------------------------------------------------------------------ identity & sharing over HTTP
+def test_me_and_suspension(c, api):
+    me = api.get("/v1/me").json()
+    assert me["user"]["user_id"] == "alice" and me["tenant"]["tenant_id"] == "acme"
+    from searchsvc.domain import TenantStatus
+    c.admin.set_tenant_status("acme", TenantStatus.SUSPENDED)
+    r = api.get("/v1/me")
+    assert r.status_code == 403 and r.json()["error"] == "tenant_suspended"
+
+
+def test_share_endpoints(c, api):
+    bob = AsgiClient(create_app(c), headers={"X-User-Id": "bob", "X-Tenant-Id": "acme"})
+    bob.get("/v1/me")  # provisions bob
+    c.repo.update_account("bob", email="bob@acme.com")
+    body = api.post("/v1/uploads", json_body=init_body("a.txt", DATA)).json()
+    c.store.upload_post(body["upload"], DATA)
+    api.post(f"/v1/uploads/{body['file_id']}/complete")
+    drain(c)
+
+    r = api.post(f"/v1/files/{body['file_id']}/shares", json_body={"email": "bob@acme.com"})
+    assert r.status_code == 201
+    assert api.post(f"/v1/files/{body['file_id']}/shares", json_body={"email": "bob@acme.com"}).status_code == 200
+    drain(c)
+    assert bob.get("/v1/search", params={"q": "kafka"}).json()["results"][0]["file_id"] == body["file_id"]
+    assert bob.get(f"/v1/files/{body['file_id']}/shares").status_code == 404
+    assert api.delete(f"/v1/files/{body['file_id']}/shares/bob").status_code == 200
+
+
+# ------------------------------------------------------------------ observability over HTTP
+def test_request_id_echoed_and_metrics_off_the_public_port(api, settings):
+    r = api.get("/v1/uploads/" + "0" * 32, headers={"X-Request-Id": "client-req-12345"})
+    assert r.headers["x-request-id"] == "client-req-12345"
+    generated = api.get("/healthz").headers["x-request-id"]
+    assert len(generated) == 32
+    assert api.get("/metrics").status_code == 404  # served on METRICS_PORT instead
+
+    _, internal = app_with(settings, metrics_on_api_port=True)  # opt-in for setups without a second port
+    internal.get("/v1/uploads/" + "0" * 32)
+    text = internal.get("/metrics").body.decode()
+    assert 'route="/v1/uploads/{file_id}"' in text  # template, not the raw id
+    assert "0" * 32 not in text
+
+
+# ------------------------------------------------------------------ versions, ask, facets, audit over HTTP
+def _upload_http(c, client, name, data):
+    body = client.post("/v1/uploads", json_body=init_body(name, data)).json()
+    c.store.upload_post(body["upload"], data)
+    client.post(f"/v1/uploads/{body['file_id']}/complete")
+    drain(c)
+    return body["file_id"]
+
+
+def test_versions_over_http(c, api):
+    fid = _upload_http(c, api, "a.txt", DATA)
+    r = api.post(f"/v1/files/{fid}/versions", json_body=init_body("a.txt", b"second version text"),
+                 headers={"If-Match": "1"})
+    assert r.status_code == 201 and r.json()["version"] == 2
+    c.store.upload_post(r.json()["upload"], b"second version text")
+    api.post(f"/v1/uploads/{fid}/complete")
+    drain(c)
+    stale = api.post(f"/v1/files/{fid}/versions", json_body=init_body("a.txt", b"third"), headers={"If-Match": "1"})
+    assert stale.status_code == 409 and stale.json()["error"] == "version_conflict"
+    assert api.post(f"/v1/files/{fid}/versions", json_body=init_body("a.txt", b"x"),
+                    headers={"If-Match": "abc"}).status_code == 400
+    hist = api.get(f"/v1/files/{fid}/versions").json()
+    assert hist["current_version"] == 2 and len(hist["versions"]) == 2
+    assert api.get(f"/v1/files/{fid}/download", params={"version": 1}).json()["version"] == 1
+    assert api.post(f"/v1/files/{fid}/versions/1/restore").status_code == 201
+    drain(c)  # v3 (restored v1) becomes current
+    assert api.delete(f"/v1/files/{fid}/versions/3").status_code == 409  # current: refused
+    assert api.delete(f"/v1/files/{fid}/versions/2").status_code == 200
+    assert api.get(f"/v1/files/{fid}/activity").json()["events"]
+
+
+def test_search_filters_and_facets_over_http(c, api):
+    _upload_http(c, api, "a.txt", DATA)
+    r = api.get("/v1/search", params={"q": "kafka", "types": "text", "facets": "true"}).json()
+    assert r["results"] and r["filters"]["types"] == ["text"] and r["facets"]["type"][0]["value"] == "text"
+    assert api.get("/v1/search", params={"q": "kafka", "types": "exe"}).status_code == 400
+    assert api.get("/v1/search", params={"q": "kafka", "scope": "nope"}).status_code == 400
+
+
+def test_ask_over_http(c, api):
+    _upload_http(c, api, "a.txt", DATA)
+    r = api.post("/v1/ask", json_body={"question": "What about kafka and elasticsearch?"})
+    assert r.status_code == 200 and r.json()["citations"]
+    assert api.post("/v1/ask", json_body={"question": ""}).status_code == 400
+
+
+def test_audit_endpoint_requires_admin_role(c):
+    app = create_app(c)
+    member = AsgiClient(app, headers=ALICE)
+    admin = AsgiClient(app, headers={**ALICE, "X-User-Roles": "tenant_admin"})
+    member.get("/v1/me")
+    assert member.get("/v1/audit").status_code == 403
+    r = admin.get("/v1/audit", params={"limit": 5})
+    assert r.status_code == 200 and "events" in r.json()
+    assert admin.get("/v1/me").json()["user"]["is_admin"] is True
+
+
+# ------------------------------------------------------------------ admin + platform routes
+def test_admin_routes_need_tenant_admin(c):
+    app = create_app(c)
+    member = AsgiClient(app, headers=ALICE)
+    admin = AsgiClient(app, headers={"X-User-Id": "root", "X-Tenant-Id": "acme", "X-User-Roles": "tenant_admin"})
+    member.get("/v1/me")
+    assert member.get("/v1/admin/users").status_code == 403
+    users = admin.get("/v1/admin/users").json()["users"]
+    assert {u["user_id"] for u in users} == {"alice", "root"}
+    assert admin.post("/v1/admin/users/alice/deactivate").json()["status"] == "deactivated"
+    assert member.get("/v1/me").status_code == 403  # admin action invalidates the identity cache
+    assert admin.post("/v1/admin/users/alice/purge", json_body={"confirm": "nope"}).status_code == 400
+    assert admin.get("/v1/admin/usage", params={"days": 7}).json()["days"] == 7
+    assert admin.get("/v1/admin/overview").json()["tenant"]["tenant_id"] == "acme"
+
+
+def test_platform_routes_absent_unless_enabled(c, settings):
+    from dataclasses import replace
+
+    from searchsvc.bootstrap import Container
+    ops = {"X-User-Id": "ops", "X-Tenant-Id": "platform", "X-User-Roles": "platform_admin"}
+    assert AsgiClient(create_app(c), headers=ops).get("/v1/platform/tenants").status_code == 404
+    internal = Container(replace(settings, platform_api_enabled=True), memory=True)
+    client = AsgiClient(create_app(internal), headers=ops)
+    assert client.get("/v1/platform/tenants").status_code == 200
+    AsgiClient(create_app(internal), headers=ALICE).get("/v1/me")
+    r = client.request("PATCH", "/v1/platform/tenants/acme", json_body={"plan": "pro"})
+    assert r.status_code == 200 and r.json()["tenant"]["plan"] == "pro"
+    assert client.request("PATCH", "/v1/platform/tenants/acme", json_body={"used_bytes": 1}).status_code == 400
+    member = AsgiClient(create_app(internal), headers=ALICE)
+    assert member.get("/v1/platform/tenants").status_code == 403
+
+
+# ------------------------------------------------------------------ listing / batch / cancel over HTTP
+def test_list_batch_cancel_over_http(c, api):
+    fid = _upload_http(c, api, "a.txt", DATA)
+    pending = api.post("/v1/uploads", json_body=init_body("b.txt", b"pending")).json()["file_id"]
+    listing = api.get("/v1/files", params={"scope": "mine", "sort": "name"}).json()
+    assert [f["filename"] for f in listing["files"]] == ["a.txt", "b.txt"]
+    assert api.get("/v1/files", params={"scope": "nope"}).status_code == 400
+    batch = api.get("/v1/uploads", params={"ids": f"{fid},{pending}"}).json()
+    assert {f["file_id"] for f in batch["files"]} == {fid, pending}
+    assert api.get("/v1/uploads", params={"ids": "not-an-id"}).status_code == 400
+    assert api.post(f"/v1/uploads/{pending}/cancel").json()["status"] == "canceled"
+    assert api.post(f"/v1/uploads/{fid}/cancel").status_code == 409
+
+
+# ------------------------------------------------------------------ readiness, per-IP guard over HTTP
+def test_readyz_reports_dependencies_and_fails_only_on_required_ones(settings):
+    c, api = app_with(settings, ready_cache_s=0)
+    r = api.get("/readyz")
+    assert r.status_code == 200 and r.json()["status"] == "ok"
+    assert set(r.json()["checks"]) == {"postgres", "elasticsearch", "kafka", "storage"}
+
+    c.index.down = True  # search is broken, uploads still work: stay in rotation
+    r = api.get("/readyz")
+    assert r.status_code == 200 and r.json()["status"] == "degraded"
+    assert r.json()["checks"]["elasticsearch"]["ok"] is False
+
+    c.repo.down = True  # nothing works without Postgres
+    r = api.get("/readyz")
+    assert r.status_code == 503 and r.json()["ready"] is False
+    assert "error" not in str(r.json())  # no internals leaked
+    assert r.headers["cache-control"] == "no-store"
+
+
+def test_bad_token_flood_is_cut_off_before_verification(settings, monkeypatch):
+    from searchsvc.config import RateLimit, RateLimits
+    c, _ = app_with(settings, auth_mode="jwt", jwt_secret="s" * 32, jwt_algorithms="HS256",
+                    rate_limits=RateLimits(ip_auth_fail=RateLimit(per_minute=1, burst=3)))
+    verified = []
+    real = c.authenticator.authenticate
+    monkeypatch.setattr(c.authenticator, "authenticate", lambda h: verified.append(1) or real(h))
+    bad = AsgiClient(create_app(c), headers={"Authorization": "Bearer not-a-real-token"})
+    statuses = [bad.get("/v1/files").status_code for _ in range(6)]
+    assert statuses == [401, 401, 401, 429, 429, 429]
+    assert len(verified) == 3  # the rest never reached token verification
+    assert bad.get("/healthz").status_code == 200  # probes are never limited

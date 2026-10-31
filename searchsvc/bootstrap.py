@@ -1,0 +1,251 @@
+"""Wiring: build services from settings with real or in-memory adapters."""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from functools import cached_property
+
+from .config import Settings
+from .finalizer import Finalizer, Housekeeper, OutboxRelay, Reconciler
+from .pipeline import ExtractStage, IndexStage, ScanStage
+from .identity import IdentityService
+from .search import SearchService
+from .sharing import ShareService
+from .uploads import UploadService
+
+
+@dataclass
+class Container:
+    """Lazily builds adapters so each process only connects to what it uses."""
+
+    settings: Settings
+    memory: bool = False
+
+    # ------------------------------------------------------------ adapters
+    @cached_property
+    def store(self):
+        if self.memory:
+            from .adapters.memory import MemoryObjectStore
+            return MemoryObjectStore()
+        from .adapters.s3 import S3ObjectStore
+        s = self.settings
+        return S3ObjectStore(s.s3_endpoint, s.s3_public_endpoint, s.s3_access_key, s.s3_secret_key,
+                             s.s3_region, s.s3_connect_timeout_s, s.s3_read_timeout_s,
+                             download_endpoint=s.s3_download_endpoint or None)
+
+    @cached_property
+    def repo(self):
+        if self.memory:
+            from .adapters.memory import MemoryRepo
+            return MemoryRepo()
+        from .adapters.postgres import PostgresRepo
+        s = self.settings
+        return PostgresRepo(s.database_url, max_size=s.db_pool_max,
+                            pool_timeout_s=s.db_pool_timeout_s, statement_timeout_ms=s.db_statement_timeout_ms)
+
+    @cached_property
+    def bus(self):
+        if self.memory:
+            from .adapters.memory import MemoryBus
+            return MemoryBus()
+        from .adapters.kafka import KafkaPublisher
+        return KafkaPublisher(self.settings.kafka_bootstrap)
+
+    @cached_property
+    def scanner(self):
+        if self.memory:
+            from .adapters.memory import FakeScanner
+            return FakeScanner()
+        from .adapters.clamav import ClamdScanner
+        return ClamdScanner(self.settings.clamd_host, self.settings.clamd_port)
+
+    @cached_property
+    def extractor(self):
+        from .adapters.extractors import LocalExtractor, SandboxedExtractor
+        if self.memory:
+            return LocalExtractor()
+        return SandboxedExtractor(self.settings.extract_timeout_s, self.settings.extract_mem_bytes)
+
+    @cached_property
+    def ocr(self):
+        if os.environ.get("OCR", "none") == "tesseract" and not self.memory:
+            from .adapters.extractors import TesseractOcr
+            return TesseractOcr()
+        from .adapters.memory import NullOcr
+        return NullOcr()
+
+    @cached_property
+    def embedder(self):
+        if self.settings.embedder == "sentence-transformers" and not self.memory:
+            from .adapters.embedder import SentenceTransformerEmbedder
+            return SentenceTransformerEmbedder(dims=self.settings.embedding_dims)
+        from .adapters.embedder import HashingEmbedder
+        return HashingEmbedder(self.settings.embedding_dims)
+
+    @cached_property
+    def index(self):
+        if self.memory:
+            from .adapters.memory import MemorySearchIndex
+            return MemorySearchIndex()
+        from .adapters.elastic import ElasticIndex
+        s = self.settings
+        return ElasticIndex(s.es_url, s.es_index_alias, refresh=os.environ.get("ES_REFRESH", "false"),
+                            timeout=s.es_timeout_s, search_timeout=s.es_search_timeout_s)
+
+    @cached_property
+    def authenticator(self):
+        from .auth import build_authenticator
+        return build_authenticator(self.settings)
+
+    @cached_property
+    def rate_limiter(self):
+        from .ratelimit import MemoryRateLimiter, build_rate_limiter
+        if self.memory and self.settings.rate_limit_backend == "redis":
+            return MemoryRateLimiter()
+        s = self.settings
+        return build_rate_limiter(s.rate_limit_backend, s.redis_url, s.rate_limit_fail_open)
+
+    def consumer(self, group_id: str, topics, clock=None):
+        if self.memory:
+            from .adapters.memory import MemoryConsumer
+            return MemoryConsumer(self.bus, topics, **({"clock": clock} if clock else {}))
+        from .adapters.kafka import KafkaConsumer
+        return KafkaConsumer(self.settings.kafka_bootstrap, group_id, topics)
+
+    @cached_property
+    def ip_guard(self):
+        from .ratelimit import IpGuard
+        s = self.settings
+        return IpGuard(self.rate_limiter, s.rate_limits.ip, s.rate_limits.ip_auth_fail,
+                       trusted_proxies=s.trusted_proxies, exempt=s.ip_limit_exempt)
+
+    @cached_property
+    def readiness(self):
+        """/readyz checks (see health.py for which dependencies are required)."""
+        from .health import Readiness
+        s = self.settings
+        checks = {
+            "postgres": self.repo.ping,
+            "elasticsearch": self.index.ping,
+            "kafka": self.bus.ping,
+            "storage": lambda timeout: self.store.ping(timeout, s.untrusted_bucket),
+        }
+        if s.rate_limit_backend == "redis":
+            checks["redis"] = self.rate_limiter.ping
+        return Readiness(checks, s.ready_required, timeout_s=s.ready_timeout_s, cache_s=s.ready_cache_s)
+
+    def stage_runner(self, name: str, consumer=None, **overrides):
+        """Consumer worker for a pipeline stage, with the configured retry policy."""
+        from .worker import StageRunner
+        topic, handler = self.stage(name)
+        consumer = consumer or self.consumer(group_id=f"searchsvc-{name}", topics=[topic])
+        s = self.settings
+        kw = {"retry_tiers": s.retry_tiers, "quick_retries": s.quick_retries, "quick_backoff_s": s.quick_backoff_s}
+        kw.update(overrides)
+        return StageRunner(name, consumer, handler, self.bus, s.topics.dlq, **kw)
+
+    def retrier(self, consumer=None, **overrides):
+        """Sends messages from the retry tier topics back to their stage when due."""
+        from .worker import RetryRelay
+        s = self.settings
+        consumer = consumer or self.consumer(group_id="searchsvc-retrier", topics=[t.topic for t in s.retry_tiers])
+        return RetryRelay(consumer, self.bus, s.stage_topics, s.topics.dlq, **overrides)
+
+    # ------------------------------------------------------------ services
+    @cached_property
+    def finalizer(self) -> Finalizer:
+        return Finalizer(self.settings, self.repo, self.store)
+
+    @cached_property
+    def uploads(self) -> UploadService:
+        return UploadService(self.settings, self.repo, self.store, audit=self.audit)
+
+    @cached_property
+    def reconciler(self) -> Reconciler:
+        return Reconciler(self.settings, self.repo, self.finalizer)
+
+    @cached_property
+    def housekeeper(self) -> Housekeeper:
+        return Housekeeper(self.settings, self.repo, usage=self.usage, store=self.store)
+
+    @cached_property
+    def relay(self) -> OutboxRelay:
+        return OutboxRelay(self.repo, self.bus)
+
+    @cached_property
+    def scan_stage(self) -> ScanStage:
+        return ScanStage(self.settings, self.repo, self.store, self.scanner)
+
+    @cached_property
+    def extract_stage(self) -> ExtractStage:
+        return ExtractStage(self.settings, self.repo, self.store, self.extractor, self.ocr)
+
+    @cached_property
+    def index_stage(self) -> IndexStage:
+        return IndexStage(self.settings, self.repo, self.store, self.embedder, self.index)
+
+    @cached_property
+    def search(self) -> SearchService:
+        from concurrent.futures import ThreadPoolExecutor
+        pool = ThreadPoolExecutor(max_workers=self.settings.search_parallelism, thread_name_prefix="search")
+        return SearchService(self.index, self.embedder, directory=self.repo, audit=self.audit, pool=pool,
+                             facet_files_per_bucket=self.settings.facet_files_per_bucket)
+
+    @cached_property
+    def llm(self):
+        from .ask import ExtractiveLLM, build_llm
+        return ExtractiveLLM() if self.memory else build_llm(self.settings)
+
+    @cached_property
+    def ask(self):
+        from .ask import AskService
+        return AskService(self.settings, self.search, self.llm, audit=self.audit)
+
+    @cached_property
+    def audit(self):
+        from .audit import AuditService
+        return AuditService(self.repo, record_searches=self.settings.audit_record_searches)
+
+    @cached_property
+    def identity(self) -> IdentityService:
+        return IdentityService(self.settings, self.repo)
+
+    @cached_property
+    def sharing(self) -> ShareService:
+        return ShareService(self.settings, self.repo, audit=self.audit)
+
+    @cached_property
+    def usage(self):
+        from .usage import UsageService
+        return UsageService(self.repo)
+
+    @cached_property
+    def tenant_admin(self):
+        from .admin import TenantAdmin
+        return TenantAdmin(self.admin, self.repo, self.usage)
+
+    @cached_property
+    def platform_admin(self):
+        from .admin import PlatformAdmin
+        return PlatformAdmin(self.admin, self.repo, self.usage)
+
+    @cached_property
+    def admin(self):
+        from .admin import AdminService
+        return AdminService(self.settings, self.repo, self.identity, audit=self.audit)
+
+    # ------------------------------------------------------------ stage table
+    def stage(self, name: str):
+        """(topic, handler) for each consumer worker."""
+        t = self.settings.topics
+        table = {
+            "finalizer": (t.s3_events, lambda v: self.finalizer.handle_message(v)),
+            "scan": (t.uploaded, lambda v: self.scan_stage.handle(v)),
+            "extract": (t.scanned, lambda v: self.extract_stage.handle(v)),
+            "index": (t.extracted, lambda v: self.index_stage.handle(v)),
+            "deleter": (t.deleted, lambda v: self.index_stage.handle_deleted(v)),
+            "acl": (t.acl, lambda v: self.index_stage.handle_acl(v)),
+        }
+        if name not in table:
+            raise ValueError(f"unknown stage {name!r}; choose from {sorted(table)}")
+        return table[name]

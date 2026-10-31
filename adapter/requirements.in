@@ -1,0 +1,5 @@
+# Ranges; requirements.txt is generated from this with exact versions and
+# hashes (`make lock`), and the image installs only that.
+confluent-kafka==2.5.3
+protobuf>=4.25,<6
+grpcio-tools>=1.62

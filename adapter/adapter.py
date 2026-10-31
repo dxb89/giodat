@@ -1,0 +1,94 @@
+"""Translate SeaweedFS filer notifications into S3-style ObjectCreated events.
+
+Reads protobuf EventNotification messages from IN_TOPIC (key = full filer path),
+and publishes S3-shaped JSON ({"Records": [...]}) to OUT_TOPIC so the production
+finalizer consumer needs no dev-specific code.
+"""
+import json
+import os
+import signal
+import time
+from urllib.parse import quote
+
+from confluent_kafka import Consumer, Producer
+
+import filer_pb2  # generated from filer.proto at image build time
+
+BOOTSTRAP = os.environ.get("KAFKA_BOOTSTRAP", "localhost:19092")
+IN_TOPIC = os.environ.get("IN_TOPIC", "seaweedfs_filer")
+OUT_TOPIC = os.environ.get("OUT_TOPIC", "s3-events")
+WATCH_BUCKET = os.environ.get("WATCH_BUCKET", "uploads-untrusted")
+BUCKETS_ROOT = "/buckets/"
+
+running = True
+
+
+def stop(*_):
+    global running
+    running = False
+
+
+def to_s3_record(path: str, size: int, mtime: int):
+    """Map /buckets/<bucket>/<key> to an S3 Records[] entry, or None to ignore."""
+    if not path.startswith(BUCKETS_ROOT):
+        return None
+    bucket, _, key = path[len(BUCKETS_ROOT):].partition("/")
+    if bucket != WATCH_BUCKET or not key:
+        return None
+    if "/.uploads/" in path or key.startswith(".uploads/"):  # multipart staging area
+        return None
+    return {
+        "eventName": "ObjectCreated:Put",
+        "eventTime": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(mtime or time.time())),
+        "s3": {
+            "bucket": {"name": bucket},
+            "object": {"key": quote(key), "size": size},  # URL-encoded, like real S3
+        },
+    }
+
+
+def main():
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+
+    consumer = Consumer({
+        "bootstrap.servers": BOOTSTRAP,
+        "group.id": "s3-event-adapter",
+        "auto.offset.reset": "earliest",
+        "enable.auto.commit": False,
+    })
+    producer = Producer({"bootstrap.servers": BOOTSTRAP, "enable.idempotence": True})
+    consumer.subscribe([IN_TOPIC])
+
+    while running:
+        msg = consumer.poll(1.0)
+        if msg is None:
+            continue
+        if msg.error():
+            print("kafka error:", msg.error())
+            continue
+
+        ev = filer_pb2.EventNotification()
+        try:
+            ev.ParseFromString(msg.value())
+        except Exception as exc:  # malformed: skip, don't block the partition
+            print("bad message, skipping:", exc)
+            consumer.commit(msg)
+            continue
+
+        # creation (or overwrite) of a file: new_entry present and not a directory
+        if ev.HasField("new_entry") and not ev.new_entry.is_directory:
+            path = msg.key().decode() if msg.key() else ""
+            rec = to_s3_record(path, ev.new_entry.attributes.file_size, ev.new_entry.attributes.mtime)
+            if rec:
+                producer.produce(OUT_TOPIC, key=path.encode(), value=json.dumps({"Records": [rec]}).encode())
+                producer.flush(5)
+                print("forwarded", path)
+
+        consumer.commit(msg)
+
+    consumer.close()
+
+
+if __name__ == "__main__":
+    main()

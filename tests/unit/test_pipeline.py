@@ -1,0 +1,202 @@
+import json
+
+import pytest
+
+from helpers import make_docx, make_pdf, upload
+from searchsvc.adapters.memory import EICAR
+from searchsvc.domain import FileStatus, PermanentError
+from searchsvc.pipeline import chunk_pages
+from searchsvc.ports import ExtractResult
+
+TEXT = " ".join(f"word{i}" for i in range(60))
+
+
+def payload(rec):
+    return {"file_id": rec["file_id"], "version": 1}
+
+
+# ------------------------------------------------------------------ chunking
+class TestChunker:
+    def test_sliding_window_with_overlap(self):
+        chunks = chunk_pages([" ".join(str(i) for i in range(10))], size=4, overlap=1)
+        assert [c.text for c in chunks] == ["0 1 2 3", "3 4 5 6", "6 7 8 9"]
+        assert [c.chunk_no for c in chunks] == [0, 1, 2]
+
+    def test_page_of_first_word(self):
+        chunks = chunk_pages(["a b c", "d e f"], size=2, overlap=0)
+        assert [(c.text, c.page) for c in chunks] == [("a b", 1), ("c d", 1), ("e f", 2)]
+
+    def test_empty_and_whitespace(self):
+        assert chunk_pages(["", "   \n"], size=5, overlap=1) == []
+
+    def test_short_text_single_chunk(self):
+        assert len(chunk_pages(["one two"], size=5, overlap=2)) == 1
+
+    @pytest.mark.parametrize("size,overlap", [(0, 0), (5, 5), (5, -1)])
+    def test_bad_params(self, size, overlap):
+        with pytest.raises(ValueError):
+            chunk_pages(["x"], size, overlap)
+
+
+# ------------------------------------------------------------------ scan
+def test_scan_clean_promotes_to_clean_bucket(c, alice):
+    rec = upload(c, alice, "a.txt", TEXT.encode())
+    c.scan_stage.handle(payload(rec))
+    r = c.repo.get(rec["file_id"])
+    assert r.status == FileStatus.SCANNED
+    assert c.store.head(c.settings.clean_bucket, r.object_key)
+    assert c.store.head(c.settings.untrusted_bucket, r.object_key) is None
+    assert c.settings.topics.scanned in [m.topic for m in c.repo.fetch_outbox()]
+
+
+def test_scan_eicar_quarantined(c, alice):
+    rec = upload(c, alice, "virus.txt", b"hello " + EICAR)
+    c.scan_stage.handle(payload(rec))
+    r = c.repo.get(rec["file_id"])
+    assert r.status == FileStatus.REJECTED and "malware" in r.reason
+    assert c.store.head(c.settings.quarantine_bucket, r.object_key)
+    assert c.store.head(c.settings.untrusted_bucket, r.object_key) is None
+    assert c.store.head(c.settings.clean_bucket, r.object_key) is None
+
+
+def test_scan_type_mismatch_quarantined_without_av(c, alice):
+    rec = upload(c, alice, "fake.pdf", b"MZ\x90\x00 this is an exe" * 3)
+    c.scan_stage.handle(payload(rec))
+    r = c.repo.get(rec["file_id"])
+    assert r.status == FileStatus.REJECTED and "does not match" in r.reason
+    assert c.scanner.calls == 0  # cheap checks first
+
+
+def test_scan_skips_if_not_uploaded(c, alice):
+    rec = upload(c, alice, "a.txt", TEXT.encode())
+    c.scan_stage.handle(payload(rec))
+    c.scan_stage.handle(payload(rec))  # redelivery
+    assert c.scanner.calls == 1
+
+
+def test_scan_cleans_up_if_deleted_meanwhile(c, alice):
+    rec = upload(c, alice, "a.txt", TEXT.encode())
+    original = c.repo.transition
+
+    def delete_first(file_id, from_statuses, to_status, outbox=(), **fields):
+        original(file_id, list(FileStatus), FileStatus.DELETED)
+        return original(file_id, from_statuses, to_status, outbox, **fields)
+    c.repo.transition = delete_first
+    c.scan_stage.handle(payload(rec))
+    key = c.repo.get(rec["file_id"]).object_key
+    assert c.store.head(c.settings.clean_bucket, key) is None
+
+
+# ------------------------------------------------------------------ extract
+def scanned(c, user, name, data):
+    rec = upload(c, user, name, data)
+    c.scan_stage.handle(payload(rec))
+    return rec
+
+
+def artifact(c, rec):
+    r = c.repo.get(rec["file_id"])
+    return json.loads(c.store.get_bytes(c.settings.clean_bucket, r.artifact_key))
+
+
+def test_extract_pdf_pages_and_chunks(c, alice):
+    rec = scanned(c, alice, "doc.pdf", make_pdf(["alpha beta gamma delta", "epsilon zeta eta theta"]))
+    c.extract_stage.handle(payload(rec))
+    assert c.repo.get(rec["file_id"]).status == FileStatus.EXTRACTED
+    art = artifact(c, rec)
+    assert art["pages"] == 2
+    assert "alpha" in art["chunks"][0]["text"] and "theta" in art["chunks"][-1]["text"]
+
+
+def test_extract_docx(c, alice):
+    rec = scanned(c, alice, "doc.docx", make_docx(["Quarterly revenue grew", "Costs fell"]))
+    c.extract_stage.handle(payload(rec))
+    assert "Quarterly revenue grew" in artifact(c, rec)["chunks"][0]["text"]
+
+
+def test_extract_ocr_fills_empty_pdf_pages(c, alice):
+    class StubOcr:
+        def __init__(self):
+            self.asked = None
+
+        def ocr(self, data, mime, pages):
+            self.asked = list(pages)
+            return {i: "scanned invoice total due" for i in pages}
+
+    c.extract_stage.ocr = StubOcr()
+    rec = scanned(c, alice, "scan.pdf", make_pdf(["real text on page one", ""]))
+    c.extract_stage.handle(payload(rec))
+    assert c.extract_stage.ocr.asked == [1]
+    texts = " ".join(ch["text"] for ch in artifact(c, rec)["chunks"])
+    assert "invoice" in texts
+
+
+def test_extract_no_text_fails(c, alice):
+    rec = scanned(c, alice, "blank.pdf", make_pdf([""]))
+    c.extract_stage.handle(payload(rec))
+    r = c.repo.get(rec["file_id"])
+    assert r.status == FileStatus.FAILED and r.reason == "no extractable text"
+
+
+def test_extract_permanent_error_fails_file(c, alice):
+    class Broken:
+        def extract(self, data, mime):
+            raise PermanentError("password-protected PDF")
+
+    c.extract_stage.extractor = Broken()
+    rec = scanned(c, alice, "doc.pdf", make_pdf(["x y z"]))
+    c.extract_stage.handle(payload(rec))
+    r = c.repo.get(rec["file_id"])
+    assert r.status == FileStatus.FAILED and "password" in r.reason
+
+
+def test_extract_too_many_pages(c, alice):
+    class Many:
+        def extract(self, data, mime):
+            return ExtractResult(pages=["p"] * (c.settings.max_pages + 1))
+
+    c.extract_stage.extractor = Many()
+    rec = scanned(c, alice, "a.txt", TEXT.encode())
+    c.extract_stage.handle(payload(rec))
+    assert "too many pages" in c.repo.get(rec["file_id"]).reason
+
+
+# ------------------------------------------------------------------ index
+def extracted(c, user, name, data):
+    rec = scanned(c, user, name, data)
+    c.extract_stage.handle(payload(rec))
+    return rec
+
+
+def test_index_writes_chunk_docs(c, alice):
+    rec = extracted(c, alice, "a.txt", TEXT.encode())
+    c.index_stage.handle(payload(rec))
+    assert c.repo.get(rec["file_id"]).status == FileStatus.INDEXED
+    docs = [d for d in c.index.docs.values() if d["file_id"] == rec["file_id"]]
+    assert len(docs) == len(artifact(c, rec)["chunks"]) > 1
+    d = docs[0]
+    assert d["owner_id"] == "alice" and d["tenant_id"] == "acme" and d["filename"] == "a.txt"
+    assert len(d["embedding"]) == c.settings.embedding_dims
+    assert set(c.index.docs) == {f"{rec['file_id']}:1:{i}" for i in range(len(docs))}
+
+
+def test_index_rerun_is_idempotent(c, alice):
+    rec = extracted(c, alice, "a.txt", TEXT.encode())
+    c.index_stage.handle(payload(rec))
+    n = len(c.index.docs)
+    c.repo.transition(rec["file_id"], [FileStatus.INDEXED], FileStatus.EXTRACTED)  # force re-run
+    c.index_stage.handle(payload(rec))
+    assert len(c.index.docs) == n
+
+
+def test_delete_handler_purges_everything(c, alice):
+    rec = extracted(c, alice, "a.txt", TEXT.encode())
+    c.index_stage.handle(payload(rec))
+    r = c.repo.get(rec["file_id"])
+    c.uploads.delete(alice, rec["file_id"])
+    msg = [m for m in c.repo.fetch_outbox() if m.topic == c.settings.topics.deleted][0]
+    c.index_stage.handle_deleted(msg.payload)
+    c.index_stage.handle_deleted(msg.payload)  # idempotent
+    assert c.index.docs == {}
+    assert c.store.head(c.settings.clean_bucket, r.object_key) is None
+    assert c.store.head(c.settings.clean_bucket, r.artifact_key) is None

@@ -1,0 +1,10 @@
+node_modules/
+.next/
+.env
+.env.local
+lib/openapi.d.ts
+*.tsbuildinfo
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/

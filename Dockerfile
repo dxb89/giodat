@@ -1,0 +1,17 @@
+FROM python:3.12-slim
+# tesseract + poppler are only needed by the extract worker (OCR=tesseract)
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends tesseract-ocr poppler-utils \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+# exact versions + hashes from uv.lock (run `make lock` if it's missing)
+COPY --from=ghcr.io/astral-sh/uv:0.11.32 /uv /bin/uv
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project --no-cache
+ENV PATH="/app/.venv/bin:$PATH"
+COPY searchsvc ./searchsvc
+COPY migrations ./migrations
+RUN useradd --create-home app && chown -R app /app
+USER app
+ENV PYTHONUNBUFFERED=1
+CMD ["python", "-m", "searchsvc", "api"]

@@ -1,0 +1,60 @@
+{
+  "settings": {
+    "number_of_shards": 1,
+    "number_of_replicas": 0
+  },
+  "mappings": {
+    "properties": {
+      "file_id": {
+        "type": "keyword"
+      },
+      "version": {
+        "type": "integer"
+      },
+      "chunk_no": {
+        "type": "integer"
+      },
+      "owner_id": {
+        "type": "keyword"
+      },
+      "tenant_id": {
+        "type": "keyword"
+      },
+      "acl": {
+        "type": "keyword"
+      },
+      "filename": {
+        "type": "text",
+        "fields": {
+          "raw": {
+            "type": "keyword"
+          }
+        }
+      },
+      "page": {
+        "type": "integer"
+      },
+      "text": {
+        "type": "text",
+        "analyzer": "english"
+      },
+      "embedding": {
+        "type": "dense_vector",
+        "dims": 384,
+        "index": true,
+        "similarity": "cosine",
+        "index_options": {
+          "type": "int8_hnsw",
+          "m": 16,
+          "ef_construction": 100
+        }
+      },
+      "created_at": {
+        "type": "date"
+      },
+      "mime": {
+        "type": "keyword"
+      }
+    }
+  }
+}

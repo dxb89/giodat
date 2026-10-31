@@ -1,0 +1,173 @@
+"""CLI entry point.
+
+  python -m searchsvc api [--host 0.0.0.0 --port 8000]
+  python -m searchsvc worker {finalizer|scan|extract|index|deleter|acl}
+  python -m searchsvc relay
+  python -m searchsvc reconciler [--interval 60]
+  python -m searchsvc housekeeping [--interval 3600]
+  python -m searchsvc token --user alice --tenant acme [--email a@acme.com --name Alice]
+  python -m searchsvc admin tenant-suspend|tenant-activate <tenant_id>
+  python -m searchsvc admin tenant-update <tenant_id> [--quota-gb N] [--plan P] [--rate-multiplier X]
+                                                     [--name N] [--keep-versions N]
+  python -m searchsvc admin user-deactivate|user-activate|user-purge <user_id>
+"""
+from __future__ import annotations
+
+import argparse
+import signal
+
+from .bootstrap import Container
+from .config import Settings
+from .worker import PeriodicRunner
+
+
+def run_admin(container: Container, args) -> dict:
+    from .domain import AccountStatus, TenantStatus
+    a, t = container.admin, args.target
+    if args.action == "tenant-suspend":
+        return a.set_tenant_status(t, TenantStatus.SUSPENDED)
+    if args.action == "tenant-activate":
+        return a.set_tenant_status(t, TenantStatus.ACTIVE)
+    if args.action == "tenant-update":
+        quota = int(args.quota_gb * 1024 ** 3) if args.quota_gb is not None else None
+        return a.update_tenant(t, quota_bytes=quota, plan=args.plan, rate_multiplier=args.rate_multiplier,
+                               name=args.name, keep_versions=args.keep_versions)
+    if args.action == "user-deactivate":
+        return a.set_user_status(t, AccountStatus.DEACTIVATED)
+    if args.action == "user-activate":
+        return a.set_user_status(t, AccountStatus.ACTIVE)
+    return a.purge_user(t)
+
+
+def mint_dev_token(settings: Settings, user: str, tenant: str, ttl: int = 3600,
+                   email: str = None, name: str = None) -> str:
+    import time
+
+    import jwt
+    if not settings.jwt_secret:
+        raise SystemExit("JWT_SECRET is not set (dev tokens are HS256 only)")
+    now = int(time.time())
+    claims = {"sub": user, settings.jwt_tenant_claim: tenant, "iat": now, "exp": now + ttl}
+    if email:
+        claims["email"] = email
+    if name:
+        claims["name"] = name
+    if settings.jwt_issuer:
+        claims["iss"] = settings.jwt_issuer
+    if settings.jwt_audience:
+        claims["aud"] = settings.jwt_audience
+    return jwt.encode(claims, settings.jwt_secret, algorithm="HS256")
+
+
+def main(argv=None) -> None:
+    parser = argparse.ArgumentParser(prog="searchsvc")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    api = sub.add_parser("api")
+    api.add_argument("--host", default="0.0.0.0")
+    api.add_argument("--port", type=int, default=8000)
+    w = sub.add_parser("worker")
+    w.add_argument("stage", choices=["finalizer", "scan", "extract", "index", "deleter", "acl"])
+    mg = sub.add_parser("migrate", help="apply pending database migrations (migrations/NNN_*.sql)")
+    mg.add_argument("--status", action="store_true", help="list migrations and their state, change nothing")
+    mg.add_argument("--check", action="store_true", help="exit 1 if any migration is pending (deploy gate)")
+    mg.add_argument("--baseline", type=int, metavar="N",
+                    help="adopt a database created by initdb: record 001..N as applied, then migrate")
+    mg.add_argument("--dir", default=None, help="migrations directory (default: ./migrations)")
+    sub.add_parser("relay")
+    sub.add_parser("retrier", help="send messages in the retry tier topics back to their stage when due")
+    rc = sub.add_parser("reconciler")
+    rc.add_argument("--interval", type=float, default=60.0)
+    hk = sub.add_parser("housekeeping")
+    hk.add_argument("--interval", type=float, default=3600.0)
+    tk = sub.add_parser("token", help="mint a dev JWT signed with JWT_SECRET (HS256)")
+    tk.add_argument("--user", required=True)
+    tk.add_argument("--tenant", required=True)
+    tk.add_argument("--ttl", type=int, default=3600)
+    tk.add_argument("--email")
+    tk.add_argument("--name")
+    ad = sub.add_parser("admin", help="operator actions")
+    ad.add_argument("action", choices=["tenant-suspend", "tenant-activate", "tenant-update",
+                                       "user-deactivate", "user-activate", "user-purge"])
+    ad.add_argument("target")
+    ad.add_argument("--quota-gb", type=float)
+    ad.add_argument("--plan")
+    ad.add_argument("--rate-multiplier", type=float)
+    ad.add_argument("--name")
+    ad.add_argument("--keep-versions", type=int)
+    args = parser.parse_args(argv)
+
+    if args.cmd == "admin":
+        import json
+        print(json.dumps(run_admin(Container(Settings.from_env()), args), indent=2))
+        return
+
+    if args.cmd == "migrate":
+        import logging
+        import os
+        from pathlib import Path
+
+        from .migrate import DEFAULT_DIR, MigrationError, Migrator, connect_factory, discover
+        logging.basicConfig(level=logging.INFO, format="%(message)s")
+        settings = Settings.from_env()
+        directory = Path(args.dir or os.environ.get("MIGRATIONS_DIR") or DEFAULT_DIR)
+        migrator = Migrator(connect_factory(settings.database_url), discover(directory))
+        try:
+            if args.status or args.check:
+                rows = migrator.status()
+                for r in rows:
+                    print(f"{r['version']:03d}  {r['state']:<9}  {r['name']}")
+                bad = [r for r in rows if r["state"] in ("pending", "changed")]
+                raise SystemExit(1 if args.check and bad else 0)
+            applied = migrator.migrate(baseline=args.baseline)
+            print("applied: " + ", ".join(applied) if applied else "database is up to date")
+        except MigrationError as exc:
+            raise SystemExit(f"migrate: {exc}")
+        return
+
+    if args.cmd == "token":
+        print(mint_dev_token(Settings.from_env(), args.user, args.tenant, args.ttl, args.email, args.name))
+        return
+
+    import os
+
+    from . import metrics
+    from .obs import setup_logging
+    setup_logging(os.environ.get("LOG_LEVEL", "INFO"), json_logs=os.environ.get("LOG_FORMAT", "json") == "json")
+    container = Container(Settings.from_env())
+    if args.cmd != "api" or not container.settings.metrics_on_api_port:
+        # internal port (not exposed publicly); the API's public port has no /metrics
+        metrics.serve(int(os.environ.get("METRICS_PORT", "9100")))
+
+    if args.cmd == "api":
+        import uvicorn
+        from .api import create_app
+        uvicorn.run(create_app(container), host=args.host, port=args.port)
+        return
+
+    consumer = None
+    if args.cmd == "worker":
+        runner = container.stage_runner(args.stage)
+        consumer = runner.consumer
+    elif args.cmd == "retrier":
+        if not container.settings.retry_tiers:
+            raise SystemExit("RETRY_TIERS is empty: nothing to do")
+        runner = container.retrier()
+        consumer = runner.consumer
+    elif args.cmd == "relay":
+        runner = PeriodicRunner("relay", container.relay.run_once, interval_s=0.5)
+    elif args.cmd == "reconciler":
+        runner = PeriodicRunner("reconciler", container.reconciler.run_once, interval_s=args.interval)
+    else:
+        runner = PeriodicRunner("housekeeping", container.housekeeper.run_once, interval_s=args.interval)
+
+    signal.signal(signal.SIGTERM, runner.stop)
+    signal.signal(signal.SIGINT, runner.stop)
+    try:
+        runner.run()
+    finally:
+        if consumer is not None:
+            consumer.close()
+
+
+if __name__ == "__main__":
+    main()
