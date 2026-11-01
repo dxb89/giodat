@@ -108,6 +108,11 @@ export async function expectNoResults(page: Page, query: string): Promise<void> 
   await expect(page.getByText("No matches.")).toBeVisible();
 }
 
+/** Linux WebKit (what Playwright runs) shows text/plain attachments inline and
+ *  ignores Content-Disposition, so it never fires a download event there (Safari
+ *  on macOS downloads them; Chromium and Firefox do too). Download checks skip it. */
+export const downloadsTextInline = (browserName: string) => browserName === "webkit";
+
 /** Accept the next window.confirm() (Playwright dismisses dialogs by default). */
 export function acceptNextDialog(page: Page): void {
   page.once("dialog", (dialog) => void dialog.accept());

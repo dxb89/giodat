@@ -28,10 +28,12 @@ test("malware is blocked", async ({ page }) => {
 });
 
 test("unsupported types are refused in the browser, before anything is sent", async ({ page }) => {
-  await page.waitForLoadState("networkidle"); // let the widget's on-mount quota lookup finish
+  // Count requests that carry the file (the init action's body names it; so would an
+  // upload to storage). Not every POST: the widget's on-mount quota lookup is one too,
+  // and when it fires depends on the browser.
   let initCalls = 0;
   page.on("request", (r) => {
-    if (r.method() === "POST" && r.url().startsWith(new URL(page.url()).origin)) initCalls++;
+    if (r.method() === "POST" && (r.postData() ?? "").includes("setup.exe")) initCalls++;
   });
   await chooseFiles(page, [{ name: "setup.exe", mimeType: "application/octet-stream", body: "MZ…" }]);
   await expect(uploadRow(page, "setup.exe")).toContainText("This file type isn't supported");
@@ -80,8 +82,13 @@ test("canceling an upload in flight removes the file", async ({ page }) => {
   await chooseFiles(page, [text(name, "this never finishes uploading")]);
   const row = uploadRow(page, name);
   await expect(row).toContainText("Uploading");
+  // The cancel makes the widget refresh the server-rendered list (an RSC request).
+  // Reloading while it's in flight makes Next.js fall back to a full navigation,
+  // which aborts our reload in Firefox, so wait for it.
+  const refreshed = page.waitForResponse((r) => r.request().headers()["rsc"] === "1");
   await row.getByRole("button", { name: "Cancel" }).click();
   await expect(row).toContainText("Canceled");
+  await refreshed;
   release();
 
   // The server dropped the pending file too (not just the browser).

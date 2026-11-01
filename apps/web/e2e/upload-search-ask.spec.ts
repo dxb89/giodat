@@ -1,13 +1,13 @@
 import { readFile } from "node:fs/promises";
 
 import {
-  acceptNextDialog, chooseFiles, expect, expectNoResults, expectUpload, fileRow, searchUntilFound, test, text,
+  acceptNextDialog, chooseFiles, downloadsTextInline, expect, expectNoResults, expectUpload, fileRow, searchUntilFound, test, text,
   uniqueWord,
 } from "./fixtures";
 
 // The main path through the product, in one user's session:
 // upload → processed → listed → searchable → downloadable → answerable → deleted.
-test("upload, wait until ready, search, download, ask, delete", async ({ page }) => {
+test("upload, wait until ready, search, download, ask, delete", async ({ page, browserName }) => {
   const word = uniqueWord();
   const name = `launch-plan-${word}.txt`;
   const body = [
@@ -32,6 +32,7 @@ test("upload, wait until ready, search, download, ask, delete", async ({ page })
   });
 
   await test.step("download returns the original bytes as an attachment", async () => {
+    if (downloadsTextInline(browserName)) return;
     const downloading = page.waitForEvent("download");
     await page.locator(".page-header").getByRole("button", { name: "Download" }).click();
     const download = await downloading;

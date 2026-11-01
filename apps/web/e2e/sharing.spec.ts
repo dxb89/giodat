@@ -1,10 +1,10 @@
 import {
-  chooseFiles, expect, expectNoResults, expectUpload, fileRow, newUser, searchUntilFound, section, signIn,
+  chooseFiles, downloadsTextInline, expect, expectNoResults, expectUpload, fileRow, newUser, searchUntilFound, section, signIn,
   signedInPage, test, text, uniqueWord,
 } from "./fixtures";
 
 // Two people in one organisation, each in their own browser context.
-test("share with a colleague, who can find and read it, until access is removed", async ({ browser }) => {
+test("share with a colleague, who can find and read it, until access is removed", async ({ browser, browserName }) => {
   const alice = newUser("Alice E2E");
   const bob = newUser("Bob E2E", alice.tenantId);
   const word = uniqueWord();
@@ -39,9 +39,11 @@ test("share with a colleague, who can find and read it, until access is removed"
     await expect(bobPage.getByText("Upload a new version")).toHaveCount(0);
     await expect(bobPage.getByRole("heading", { name: "Sharing" })).toHaveCount(0);
     await expect(bobPage.getByRole("button", { name: "Delete file" })).toHaveCount(0);
-    const downloading = bobPage.waitForEvent("download");
-    await bobPage.locator(".page-header").getByRole("button", { name: "Download" }).click();
-    expect((await downloading).suggestedFilename()).toBe(name);
+    if (!downloadsTextInline(browserName)) {
+      const downloading = bobPage.waitForEvent("download");
+      await bobPage.locator(".page-header").getByRole("button", { name: "Download" }).click();
+      expect((await downloading).suggestedFilename()).toBe(name);
+    }
   });
 
   await test.step("after alice removes access, bob can't find or open it", async () => {
