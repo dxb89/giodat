@@ -1,0 +1,22 @@
+{
+  "interactiveLogin": true,
+  "httpServer": "NettyWrapper",
+  "rotateRefreshToken": true,
+  "tokenCallbacks": [
+    {
+      "issuerId": "default",
+      "tokenExpiry": 120,
+      "requestMappings": [
+        {
+          "requestParam": "grant_type",
+          "match": "*",
+          "claims": {
+            "aud": ["${clientId}", "searchsvc"],
+            "azp": "${clientId}",
+            "tenant_id": "acme"
+          }
+        }
+      ]
+    }
+  ]
+}

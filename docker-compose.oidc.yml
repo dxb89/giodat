@@ -1,0 +1,64 @@
+# Opt-in overlay: sign in through a mock OIDC provider (navikt/mock-oauth2-server)
+# instead of the dev login, e.g. to try SSO and token refresh end to end:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.oidc.yml up -d --build
+#
+# The API then verifies RS256 tokens from the provider's JWKS, so dev-login
+# tokens (and the e2e suites, which use them) stop working until you go back to
+# plain `docker compose up -d`. Access tokens live 2 minutes (oidc/config.json),
+# so the apps refresh them about once a minute.
+#
+# One URL for browser and containers: browsers send *.localhost to 127.0.0.1
+# (port 8090 is published), and inside compose the alias resolves to the
+# provider. The issuer in each token is the URL it was requested through, so
+# both sides must use the same one.
+#
+# oidc/config.json gives every token aud = [client id, "searchsvc"] and azp = client id:
+# Auth.js requires its client id in an ID token's aud (and azp when there are several),
+# the API requires JWT_AUDIENCE (searchsvc) in the access token's.
+x-issuer: &issuer http://oidc.localhost:8090/default
+
+services:
+  oidc:
+    image: ghcr.io/navikt/mock-oauth2-server:6.1.4
+    environment:
+      SERVER_PORT: "8090"
+      JSON_CONFIG_PATH: /config/config.json
+    volumes:
+      - ./oidc/config.json:/config/config.json:ro
+    ports:
+      - "8090:8090"
+    networks:
+      default:
+        aliases: [oidc.localhost]
+
+  api: &oidc-api
+    environment:
+      JWT_JWKS_URL: http://oidc.localhost:8090/default/jwks
+      JWT_ALGORITHMS: RS256
+      JWT_ISSUER: *issuer
+      JWT_AUDIENCE: searchsvc
+    depends_on:
+      oidc:
+        condition: service_started
+  api-internal: *oidc-api
+
+  web:
+    environment:
+      OIDC_ISSUER: *issuer
+      OIDC_CLIENT_ID: searchsvc-web
+      OIDC_CLIENT_SECRET: mock-secret
+      ALLOW_DEV_LOGIN: "false"
+    depends_on:
+      oidc:
+        condition: service_started
+
+  admin-web:
+    environment:
+      OIDC_ISSUER: *issuer
+      OIDC_CLIENT_ID: searchsvc-admin
+      OIDC_CLIENT_SECRET: mock-secret
+      ALLOW_DEV_LOGIN: "false"
+    depends_on:
+      oidc:
+        condition: service_started

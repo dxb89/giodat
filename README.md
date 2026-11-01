@@ -115,6 +115,16 @@ TOKEN=$(docker compose exec -T api python -m searchsvc token --user alice --tena
 
 `AUTH_MODE=dev-headers` trusts `X-User-Id` / `X-Tenant-Id` and exists only for local experiments.
 
+**Trying SSO locally:** an opt-in overlay adds a mock OIDC provider ([mock-oauth2-server](https://github.com/navikt/mock-oauth2-server)) and switches the API and both web apps to it:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.oidc.yml up -d --build
+```
+
+- "Sign in with single sign-on" shows the provider's login form. The username becomes the user id (letters, digits, `-`, `_`). Every user is in tenant `acme`. For the admin console, put `{"roles": ["tenant_admin"]}` (or `platform_admin`) in the form's claims box.
+- Access tokens live 2 minutes (`oidc/config.json`), so you can watch the apps refresh them.
+- In this mode the API only accepts the provider's tokens: dev login and the e2e suites need the plain stack again (`docker compose up -d`).
+
 ### Tenants and users
 
 There are three tables: `tenants`, `users` and `file_shares` (`migrations/003_*`). The IdP stays the source of truth for credentials, so there's no signup flow.

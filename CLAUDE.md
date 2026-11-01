@@ -22,6 +22,7 @@ python -m searchsvc admin --help             # tenant/user admin (run inside an 
 npm install && npm test && npm run typecheck      # JS workspaces: packages/shared, apps/web, apps/admin-web
 npm run dev -w apps/web                      # user app on :3001 (admin console: -w apps/admin-web, :3000)
 make web-e2e                                 # Playwright browser tests against the running stack
+docker compose -f docker-compose.yml -f docker-compose.oidc.yml up -d   # SSO via a mock OIDC provider (dev login off)
 ```
 
 Always run the unit + integration suite after a change. Add tests with every change.
@@ -66,6 +67,8 @@ Always run the unit + integration suite after a change. Add tests with every cha
 - `.github/workflows/ci.yml` — lock files present/up to date, unit + integration (Postgres required),
   npm test/typecheck/build; `e2e.yml` — compose up, then pytest e2e + Playwright on every PR
 - `apps/admin-web/` — Next.js 15 + Auth.js v5 admin console (:3000); same BFF pattern
+- `docker-compose.oidc.yml` + `oidc/config.json` — opt-in overlay: mock OIDC provider at `http://oidc.localhost:8090/default`
+  (same URL for browser and containers), API on its JWKS, web apps on SSO; the API takes one key source, so dev login is off there
 - Both Next apps build from the **repo root** context (`docker build -f apps/<app>/Dockerfile .`)
 
 ## Invariants — do not break these
@@ -128,7 +131,9 @@ Always run the unit + integration suite after a change. Add tests with every cha
     `resumeAfterSignIn()`. Re-auth happens in a popup (`/login?expired=1&next=/signed-in` →
     `/signed-in` posts a message / BroadcastChannel) so the page and its in-memory files survive.
     OIDC tokens are refreshed in both apps' jwt callback via `updateSessionToken` in `@searchsvc/shared/oidc` (one refresh per
-    refresh token per process, reused for 60 s: rotating tokens must never be presented twice).
+    refresh token per process, reused for 60 s: rotating tokens must never be presented twice). Both apps'
+    `middleware.ts` run on the Node.js runtime so middleware and pages share that cache (`refresherFromEnv`
+    keeps it on `globalThis`); on the edge runtime both would present the token and the IdP rejects one.
 
 ## Conventions
 
@@ -179,6 +184,8 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
 - In a browser: folder drag-drop (`webkitGetAsEntry` can't be faked by Playwright; tests use the file
   input). Admin console actions (deactivate, purge, suspend) beyond rendering; it has no Playwright suite.
 - OIDC refresh against a real IdP (refresh logic is unit-tested with a fake IdP; the Auth.js wiring isn't).
+  With the mock-provider overlay (`docker-compose.oidc.yml`) SSO sign-in and quiet refresh work in both apps
+  (local builds against the overlay stack, across two token expiries; refresh tokens rotate). Real IdPs differ.
   Several Next instances need sticky sessions for refresh dedupe (see `packages/shared/src/oidc.ts`).
 - Downloads in WebKit/Safari: skipped in the browser tests (see above); Safari on macOS is expected
   to honor `Content-Disposition: attachment`, untested.
@@ -188,8 +195,10 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
 ## Open items / next steps
 
 - Kafka consumer-lag metrics (add kafka-exporter).
-- Next apps: Playwright for the admin console, a mock OIDC
-  provider in compose, in-browser PDF preview, upload notifications (SSE instead of polling).
+- Next apps: Playwright for the admin console, in-browser PDF preview, upload notifications (SSE instead of polling).
+- OIDC: a token refresh against a real IdP is still unchecked (use the mock-provider overlay first, then
+  your IdP). Several instances of either Next app need sticky sessions: refreshes are deduplicated per
+  process, and an IdP that rotates refresh tokens may sign a user out if two instances present one.
 - Search pagination (cursor), Elasticsearch routing by tenant for large deployments.
 - Production swaps listed in README (JWKS auth, S3 + bucket notifications, CDN download domain,
   managed Kafka/Postgres/ES/Redis, gVisor sandbox for extraction, OCR inside the sandbox).
