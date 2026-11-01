@@ -160,7 +160,7 @@ def test_txt_lifecycle_upload_search_download_delete():
 
     assert c.call("DELETE", f"/v1/files/{fid}").status_code == 202
     c.wait_search(t, lambda r: all(x["file_id"] != fid for x in r))
-    assert c.call("GET", f"/v1/files/{fid}/download").status_code == 409
+    assert c.call("GET", f"/v1/files/{fid}/download").status_code == 404  # deleted = gone
 
 
 @pytest.mark.parametrize("filename", ["report.pdf", "memo.docx"])
@@ -241,11 +241,15 @@ def test_idempotency_and_dedupe():
 
 def test_tenant_isolation():
     owner, t = Client(), token()
-    intruder = Client(user=owner.user, tenant="other" + uuid.uuid4().hex[:6])
+    intruder = Client(tenant="other" + uuid.uuid4().hex[:6])
     fid = owner.upload("private.txt", f"private {t}".encode())
     owner.wait(fid)
     owner.wait_search(t, lambda r: bool(r))
     assert intruder.call("GET", f"/v1/uploads/{fid}").status_code == 404
+    # the same `sub` claiming another tenant is refused before any lookup
+    impostor = Client(user=owner.user, tenant=intruder.tenant)
+    r = impostor.call("GET", f"/v1/uploads/{fid}")
+    assert r.status_code == 403 and r.json()["error"] == "wrong_tenant", r.text
     assert intruder.search(t) == []
 
 
@@ -307,7 +311,7 @@ def test_sharing_by_email_end_to_end():
     hits = bob.wait_search(t, lambda res: bool(res))
     assert hits[0]["file_id"] == fid and hits[0]["owner_name"] == "Alice" and hits[0]["shared"]
     assert bob.call("GET", f"/v1/files/{fid}/download").status_code == 200
-    assert bob.call("DELETE", f"/v1/files/{fid}").status_code == 404  # recipients can't delete
+    assert bob.call("DELETE", f"/v1/files/{fid}").status_code == 403  # recipients see it but can't delete
 
     shares = alice.call("GET", f"/v1/files/{fid}/shares").json()["shares"]
     assert [s["user_id"] for s in shares] == [bob.user]

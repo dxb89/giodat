@@ -41,7 +41,7 @@ def test_full_flow_over_http(c, api):
     res = api.get("/v1/search", params={"q": "kafka elasticsearch"}).json()["results"]
     assert res[0]["file_id"] == body["file_id"] and res[0]["filename"] == "notes.txt"
 
-    assert api.get(f"/v1/files/{body['file_id']}/download").json()["url"].startswith("memory://")
+    assert api.get(f"/v1/files/{body['file_id']}/download").json()["url"].startswith("memory-download://")
 
     assert api.delete(f"/v1/files/{body['file_id']}").status_code == 202
     drain(c)
@@ -104,8 +104,12 @@ def test_invalid_json(api):
 
 def test_other_tenant_cannot_see_file(c, api):
     body = api.post("/v1/uploads", json_body=init_body("a.txt", DATA)).json()
-    intruder = AsgiClient(create_app(c), headers={"X-User-Id": "alice", "X-Tenant-Id": "evilcorp"})
+    intruder = AsgiClient(create_app(c), headers={"X-User-Id": "mallory", "X-Tenant-Id": "evilcorp"})
     assert intruder.get(f"/v1/uploads/{body['file_id']}").status_code == 404
+    # the same user id claiming another tenant is refused before any lookup
+    impostor = AsgiClient(create_app(c), headers={"X-User-Id": "alice", "X-Tenant-Id": "evilcorp"})
+    r = impostor.get(f"/v1/uploads/{body['file_id']}")
+    assert r.status_code == 403 and r.json()["error"] == "wrong_tenant"
 
 
 def test_unhandled_errors_are_500_without_details(c, api):
@@ -227,7 +231,7 @@ def test_share_endpoints(c, api):
     assert api.post(f"/v1/files/{body['file_id']}/shares", json_body={"email": "bob@acme.com"}).status_code == 200
     drain(c)
     assert bob.get("/v1/search", params={"q": "kafka"}).json()["results"][0]["file_id"] == body["file_id"]
-    assert bob.get(f"/v1/files/{body['file_id']}/shares").status_code == 404
+    assert bob.get(f"/v1/files/{body['file_id']}/shares").status_code == 403  # sees it, not owner
     assert api.delete(f"/v1/files/{body['file_id']}/shares/bob").status_code == 200
 
 
