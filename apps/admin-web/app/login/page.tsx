@@ -2,13 +2,15 @@ import { redirect } from "next/navigation";
 
 import { devLogin, ssoLogin } from "@/app/actions";
 import { auth, authProviders } from "@/auth";
+import { first, safeNextPath } from "@searchsvc/shared/format";
 
 type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
 
 export default async function LoginPage({ searchParams }: Props) {
   const session = await auth();
   const params = await searchParams;
-  if (session?.accessToken && !params.expired) redirect("/");
+  const next = safeNextPath(first(params.next), "/");
+  if (session?.accessToken && !params.expired) redirect(next);
 
   return (
     <main className="login">
@@ -17,12 +19,14 @@ export default async function LoginPage({ searchParams }: Props) {
 
       {authProviders.oidc ? (
         <form action={ssoLogin}>
+          <input type="hidden" name="next" value={next} />
           <button className="primary">Sign in with single sign-on</button>
         </form>
       ) : null}
 
       {authProviders.dev ? (
         <form action={devLogin} className="card form-grid">
+          <input type="hidden" name="next" value={next} />
           <p className="notice warn">Development login: mints a token with the API&apos;s dev secret.</p>
           <label>
             User id

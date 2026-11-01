@@ -22,7 +22,7 @@ npm run gen:api              # regenerate lib/openapi.d.ts from the API's OpenAP
 
 ## How it fits together
 
-- **Auth:** Auth.js v5. Production uses your OIDC provider (`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`), and its access token is forwarded to the API, which verifies it. In development, a form mints HS256 tokens with the API's dev secret (`ALLOW_DEV_LOGIN=true`; a production build also needs `DEV_LOGIN_IN_PRODUCTION_BUILD=true`, which compose sets for the local stack only).
+- **Auth:** Auth.js v5. Production uses your OIDC provider (`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`), and its access token is forwarded to the API, which verifies it. In development, a form mints HS256 tokens with the API's dev secret (`ALLOW_DEV_LOGIN=true`; a production build also needs `DEV_LOGIN_IN_PRODUCTION_BUILD=true`, which compose sets for the local stack only). SSO access tokens are refreshed quietly within the 8-hour session (`OIDC_SCOPE`, whose default includes `offline_access`), as in the user app; after any new sign-in the admin returns to the page they were on.
 - **The token never reaches browser JavaScript:**
   - Pages are server components and mutations are server actions; both call the API server-side (`lib/api.ts`, guarded by `server-only`).
   - The session cookie is httpOnly.

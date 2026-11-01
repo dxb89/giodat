@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 
 import { signIn, signOut } from "@/auth";
 import { api } from "@/lib/api";
-import { gbToBytes } from "@searchsvc/shared/format";
+import { gbToBytes, safeNextPath } from "@searchsvc/shared/format";
 import { ApiError } from "@searchsvc/shared/http";
 
 export type ActionResult = { ok: boolean; message: string } | null;
@@ -21,8 +21,8 @@ async function run(fn: () => Promise<unknown>, okMessage: string, path: string):
 }
 
 // ---------------------------------------------------------------- session
-export async function ssoLogin(): Promise<void> {
-  await signIn("oidc", { redirectTo: "/" });
+export async function ssoLogin(formData: FormData): Promise<void> {
+  await signIn("oidc", { redirectTo: safeNextPath(formData.get("next"), "/") });
 }
 
 export async function devLogin(formData: FormData): Promise<void> {
@@ -31,7 +31,7 @@ export async function devLogin(formData: FormData): Promise<void> {
     tenant_id: formData.get("tenant_id"),
     roles: formData.getAll("roles").join(","),
     email: formData.get("email"),
-    redirectTo: "/",
+    redirectTo: safeNextPath(formData.get("next"), "/"),
   });
 }
 

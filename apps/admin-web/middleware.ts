@@ -11,10 +11,14 @@ export default auth((req) => {
     return new NextResponse("Not found", { status: 404 });
   }
   const isPublic = pathname === "/login" || pathname.startsWith("/api/auth");
+  const here = pathname + req.nextUrl.search;
   if (!req.auth && !isPublic) {
-    return NextResponse.redirect(new URL("/login", req.nextUrl.origin));
+    return NextResponse.redirect(new URL(`/login?next=${encodeURIComponent(here)}`, req.nextUrl.origin));
   }
-  return NextResponse.next();
+  // lib/api.ts sends an expired session back here after sign-in (always set, so never the browser's)
+  const headers = new Headers(req.headers);
+  headers.set("x-pathname", here);
+  return NextResponse.next({ request: { headers } });
 });
 
 export const config = {

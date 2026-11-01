@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { RefreshError, createRefresher, needsRefresh } from "./oidc.ts";
+import { mintDevToken } from "./auth.ts";
+import { RefreshError, type SessionToken, createRefresher, needsRefresh, updateSessionToken } from "./oidc.ts";
 
 /** A fake IdP: discovery + a token endpoint with rotating refresh tokens. */
 function fakeIdp(opts: { fail?: number; down?: boolean } = {}) {
@@ -79,4 +80,64 @@ test("needsRefresh uses a safety margin", () => {
   assert.equal(needsRefresh(1000, 900_000), false); // 100 s left
   assert.equal(needsRefresh(1000, 950_000), true); // 50 s left, margin 60
   assert.equal(needsRefresh(1000, 1_001_000), true);
+});
+
+// ---------------------------------------------------------------- the jwt callback step
+const ENV = { DEV_JWT_SECRET: "test-secret-0123456789abcdef0123456789" };
+const NOW = 1_800_000_000_000;
+const jwtFor = async (roles: string) =>
+  (await mintDevToken({ user_id: "ann", tenant_id: "acme", roles }, ENV, new Set(["tenant_admin", "platform_admin"])))!
+    .accessToken;
+const quiet = async (fn: () => Promise<void>) => {
+  const warn = console.warn;
+  console.warn = () => {};
+  try { await fn(); } finally { console.warn = warn; }
+};
+
+test("OIDC sign-in keeps the tokens and who they're for", async () => {
+  const token: SessionToken = {};
+  const access = await jwtFor("tenant_admin");
+  await updateSessionToken(token, { account: { provider: "oidc", access_token: access, expires_at: 99, refresh_token: "r1" } },
+    null, NOW);
+  assert.deepEqual(token, { accessToken: access, expiresAt: 99, refreshToken: "r1", refreshError: undefined,
+    userId: "ann", tenantId: "acme", roles: ["tenant_admin"] });
+});
+
+test("dev sign-in drops any refresh token", async () => {
+  const token: SessionToken = { refreshToken: "old" };
+  await updateSessionToken(token, { user: { accessToken: await jwtFor(""), expiresAt: 5 } }, null, NOW);
+  assert.equal(token.refreshToken, undefined);
+  assert.equal(token.userId, "ann");
+});
+
+test("refresh shortly before expiry, and re-read the roles from the new token", async () => {
+  const token: SessionToken = { accessToken: await jwtFor("tenant_admin"), expiresAt: NOW / 1000 + 30, refreshToken: "r1",
+    userId: "ann", tenantId: "acme", roles: ["tenant_admin"] };
+  const fresh = await jwtFor("platform_admin"); // e.g. the admin's role changed at the IdP
+  await updateSessionToken(token, {}, async (rt) => {
+    assert.equal(rt, "r1");
+    return { accessToken: fresh, expiresAt: NOW / 1000 + 600, refreshToken: "r2" };
+  }, NOW);
+  assert.equal(token.accessToken, fresh);
+  assert.equal(token.refreshToken, "r2");
+  assert.deepEqual(token.roles, ["platform_admin"]);
+});
+
+test("no refresh while the token is still good", async () => {
+  const token: SessionToken = { accessToken: await jwtFor(""), expiresAt: NOW / 1000 + 3600, refreshToken: "r1", userId: "ann" };
+  await updateSessionToken(token, {}, async () => assert.fail("refreshed too early"), NOW);
+  assert.equal(token.refreshToken, "r1");
+});
+
+test("a rejected refresh token is dropped; an unreachable IdP is retried later", async () => {
+  const access = await jwtFor("");
+  const expiring = (): SessionToken => ({ accessToken: access, expiresAt: NOW / 1000 + 10, refreshToken: "r1", userId: "ann" });
+  const rejected = expiring();
+  await quiet(() => updateSessionToken(rejected, {}, async () => { throw new RefreshError("invalid_grant", true); }, NOW));
+  assert.equal(rejected.refreshToken, undefined);
+  assert.equal(rejected.accessToken, access); // kept until it expires
+  const unreachable = expiring();
+  await quiet(() => updateSessionToken(unreachable, {}, async () => { throw new RefreshError("timeout", false); }, NOW));
+  assert.equal(unreachable.refreshToken, "r1");
+  assert.equal(unreachable.refreshError, "timeout");
 });

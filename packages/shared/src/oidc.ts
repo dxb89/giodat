@@ -1,5 +1,6 @@
 // OIDC access-token refresh (refresh_token grant), framework-free so it can be
 // unit-tested; apps/*/auth.ts call it from the Auth.js jwt callback.
+import { type Env, uiClaims } from "./auth.ts";
 
 export type Refreshed = { accessToken: string; expiresAt: number; refreshToken: string };
 
@@ -98,4 +99,69 @@ export function createRefresher(o: RefresherOptions): (refreshToken: string) => 
 /** Refresh when the access token expires within `marginS` seconds. */
 export function needsRefresh(expiresAt: number | undefined, nowMs: number, marginS = 60): boolean {
   return expiresAt !== undefined && nowMs >= (expiresAt - marginS) * 1000;
+}
+
+/** A refresher for the configured IdP (OIDC_ISSUER / _CLIENT_ID / _CLIENT_SECRET), or null without one. */
+export function refresherFromEnv(env: Env): ((refreshToken: string) => Promise<Refreshed>) | null {
+  if (!env.OIDC_ISSUER) return null;
+  return createRefresher({ issuer: env.OIDC_ISSUER, clientId: env.OIDC_CLIENT_ID ?? "", clientSecret: env.OIDC_CLIENT_SECRET });
+}
+
+/** What both apps keep in the Auth.js JWT (the encrypted session cookie). */
+export type SessionToken = {
+  accessToken?: string;
+  expiresAt?: number;
+  refreshToken?: string;
+  refreshError?: string;
+  userId?: string;
+  tenantId?: string;
+  roles?: string[];
+};
+
+/** What Auth.js passes the jwt callback on sign-in (OIDC account, or the dev login's user). */
+export type SignIn = {
+  account?: { provider: string; access_token?: string; expires_at?: number; refresh_token?: string } | null;
+  user?: { accessToken?: string; expiresAt?: number } | null;
+};
+
+/**
+ * Both apps' jwt callback: capture the API token on sign-in, refresh it shortly
+ * before it expires, and re-read who it's for whenever it changes (roles can
+ * change at the IdP). Updates `token` in place.
+ */
+export async function updateSessionToken(
+  token: SessionToken,
+  { account, user }: SignIn,
+  refresh: ((refreshToken: string) => Promise<Refreshed>) | null,
+  nowMs: number = Date.now(),
+): Promise<void> {
+  const before = token.accessToken;
+  if (account?.provider === "oidc" && account.access_token) {
+    token.accessToken = account.access_token;
+    token.expiresAt = account.expires_at;
+    token.refreshToken = account.refresh_token;
+    token.refreshError = undefined;
+  } else if (user?.accessToken) {
+    token.accessToken = user.accessToken; // dev login: 8 h token, no refresh
+    token.expiresAt = user.expiresAt;
+    token.refreshToken = undefined;
+  } else if (refresh && token.refreshToken && needsRefresh(token.expiresAt, nowMs)) {
+    try {
+      const r = await refresh(token.refreshToken);
+      token.accessToken = r.accessToken;
+      token.expiresAt = r.expiresAt;
+      token.refreshToken = r.refreshToken;
+      token.refreshError = undefined;
+    } catch (err) {
+      // Keep the old token: once it expires, pages send the user to /login (the
+      // upload queue pauses). Stop retrying a refresh token the IdP rejected;
+      // keep it if the IdP was just unreachable.
+      console.warn("access token refresh failed:", err instanceof Error ? err.message : err);
+      token.refreshError = err instanceof Error ? err.message : String(err);
+      if (err instanceof RefreshError && err.permanent) token.refreshToken = undefined;
+    }
+  }
+  if (token.accessToken && (token.accessToken !== before || !token.userId)) {
+    Object.assign(token, uiClaims(token.accessToken)); // for menus only: the API re-verifies everything
+  }
 }

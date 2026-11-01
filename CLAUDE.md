@@ -127,7 +127,7 @@ Always run the unit + integration suite after a change. Add tests with every cha
     through without a session; the queue parks items as `paused` and stops polling until
     `resumeAfterSignIn()`. Re-auth happens in a popup (`/login?expired=1&next=/signed-in` →
     `/signed-in` posts a message / BroadcastChannel) so the page and its in-memory files survive.
-    OIDC tokens are refreshed in the jwt callback via `@searchsvc/shared/oidc` (one refresh per
+    OIDC tokens are refreshed in both apps' jwt callback via `updateSessionToken` in `@searchsvc/shared/oidc` (one refresh per
     refresh token per process, reused for 60 s: rotating tokens must never be presented twice).
 
 ## Conventions
@@ -188,7 +188,7 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
 ## Open items / next steps
 
 - Kafka consumer-lag metrics (add kafka-exporter).
-- Next apps: OIDC token refresh in admin-web (apps/web has it), Playwright for the admin console, a mock OIDC
+- Next apps: Playwright for the admin console, a mock OIDC
   provider in compose, in-browser PDF preview, upload notifications (SSE instead of polling).
 - Search pagination (cursor), Elasticsearch routing by tenant for large deployments.
 - Production swaps listed in README (JWKS auth, S3 + bucket notifications, CDN download domain,

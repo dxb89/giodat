@@ -4,7 +4,8 @@
 import NextAuth, { type NextAuthConfig } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 
-import { DEV_TOKEN_TTL_S, devLoginEnabled, mintDevToken, uiClaims } from "@searchsvc/shared/auth";
+import { DEV_TOKEN_TTL_S, devLoginEnabled, mintDevToken } from "@searchsvc/shared/auth";
+import { refresherFromEnv, updateSessionToken } from "@searchsvc/shared/oidc";
 
 declare module "next-auth" {
   interface Session {
@@ -24,6 +25,8 @@ declare module "@auth/core/jwt" {
   interface JWT {
     accessToken?: string;
     expiresAt?: number;
+    refreshToken?: string;
+    refreshError?: string;
     userId?: string;
     tenantId?: string;
     roles?: string[];
@@ -31,6 +34,11 @@ declare module "@auth/core/jwt" {
 }
 
 const ALLOWED_DEV_ROLES = new Set(["tenant_admin", "platform_admin"]);
+
+// IdP access tokens are short-lived (often 5–60 min): renew them quietly within
+// the session (DEV_TOKEN_TTL_S caps it) instead of sending admins back to /login.
+const OIDC_SCOPE = process.env.OIDC_SCOPE ?? "openid email profile offline_access";
+const refreshAccessToken = refresherFromEnv(process.env);
 
 const providers: NextAuthConfig["providers"] = [];
 
@@ -42,7 +50,8 @@ if (process.env.OIDC_ISSUER) {
     issuer: process.env.OIDC_ISSUER,
     clientId: process.env.OIDC_CLIENT_ID,
     clientSecret: process.env.OIDC_CLIENT_SECRET,
-    authorization: { params: { scope: "openid email profile" } },
+    // offline_access asks for a refresh token (some IdPs grant one without it)
+    authorization: { params: { scope: OIDC_SCOPE } },
   });
 }
 
@@ -65,20 +74,7 @@ export const config = {
   pages: { signIn: "/login" },
   callbacks: {
     async jwt({ token, user, account }) {
-      // first sign-in: capture the API access token
-      if (account?.provider === "oidc" && account.access_token) {
-        token.accessToken = account.access_token;
-        token.expiresAt = account.expires_at;
-      } else if (user?.accessToken) {
-        token.accessToken = user.accessToken;
-        token.expiresAt = user.expiresAt;
-      }
-      if (token.accessToken && !token.userId) {
-        const claims = uiClaims(token.accessToken); // for menus only: the API re-verifies everything
-        token.userId = claims.userId;
-        token.tenantId = claims.tenantId;
-        token.roles = claims.roles;
-      }
+      await updateSessionToken(token, { user, account }, refreshAccessToken);
       return token;
     },
     async session({ session, token }) {

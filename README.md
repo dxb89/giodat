@@ -255,6 +255,8 @@ Clients should key on `reason_code`; the wording of `reason` may change.
 
 - **Platform routes are only mounted with `PLATFORM_API_ENABLED=true`.** Compose runs that as `api-internal` on `:8001`, which the console uses. The public API on `:8000` doesn't have them, so keep the internal instance off the internet.
 - **Every admin action is audited in the target tenant's log.** The actor is the admin's id, `platform:<id>` for operators, or `system` for the CLI.
+- **Sign-in:** SSO access tokens are refreshed quietly, as in the user app (same `OIDC_SCOPE`), within the 8-hour session. An admin whose session ends signs in again and returns to the page they were on.
+- **Several instances of either web app need sticky sessions:** refreshes are deduplicated per process, and IdPs that rotate refresh tokens may sign a user out if two instances present the same one.
 
 **Usage history:** `tenant_usage_daily` (migration `006`) has one row per tenant per UTC day.
 
