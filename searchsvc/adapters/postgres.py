@@ -158,6 +158,7 @@ class PostgresRepo:
 
     def find_dedupe(self, owner_id: str, sha256: str) -> Optional[FileRecord]:
         return self._fetch("f.owner_id = %s AND v.sha256 = %s AND v.status <> ALL(%s) AND v.status <> 'pending' "
+                           "AND (f.current_version IS NULL OR v.version = f.current_version) "
                            "AND f.deleted_at IS NULL ORDER BY v.created_at DESC LIMIT 1",
                            (owner_id, sha256, _DEAD))
 

@@ -117,7 +117,8 @@ Always run the unit + integration suite after a change. Add tests with every cha
     an expired presign (403) is re-signed, not failed; a version is "ready" only when
     `current_version >= mine`; new versions always send `If-Match` (409 → `conflict` state, never
     overwrite). File lists show the latest version; `reason_code` (not `reason`) drives UI messages.
-    Dedupe (`find_dedupe`) only matches *finished* uploads; re-adding your own unfinished upload
+    Dedupe (`find_dedupe`) only matches *finished* uploads that are their file's current version
+    (or the file has none yet); re-adding your own unfinished upload
     (same name + hash, still pending) resumes it (`find_pending_upload` → `_resume_body`).
 14. `NEXT_PUBLIC_*` and the CSP origins in `next.config.mjs` are **baked in at build time** (compose
     passes them as build args); keep `NEXT_PUBLIC_MAX_UPLOAD_BYTES` equal to the API's `MAX_FILE_BYTES`.
@@ -182,8 +183,6 @@ uploads to SeaweedFS, Web Worker hashing, and the re-auth popup + `Next-Action` 
 ## Open items / next steps
 
 - Known bugs from the 2026-11-01 audit (not fixed yet):
-  - `find_dedupe` matches old (non-current) versions: re-uploading v1's content as a new file is reported
-    "Already uploaded" though search/download serve only the current version.
   - `Uploader.tsx` refresh: a file that fails or is blocked while processing leaves both counts at 0, so
     the server-rendered list keeps showing "Scanning for threats…".
   - Cleanups: `apps/*/auth.ts` and `apps/*/lib/api.ts` are near-copies (move shared parts to

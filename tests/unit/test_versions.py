@@ -250,3 +250,16 @@ def test_reconciler_requeues_stuck_versions(c):
     assert c.reconciler.run_once()["requeued"] == 1
     drain(c)
     assert c.repo.get(fid).current_version == 2
+
+
+def test_dedupe_only_matches_the_current_version(c):
+    # search and download serve only the current version, so old content re-uploaded
+    # as a new file must become a new file, not "already uploaded"
+    fid = setup_file(c)
+    put_version(c, ALICE, fid, V2, if_match=1)
+    drain(c)
+    assert c.uploads.versions(ALICE, fid)["current_version"] == 2
+    again = c.uploads.init_upload(ALICE, init_body("plan-old.txt", V1), None)
+    assert not again.get("deduplicated") and again["file_id"] != fid
+    same = c.uploads.init_upload(ALICE, init_body("plan-copy.txt", V2), None)
+    assert same["deduplicated"] and same["file_id"] == fid

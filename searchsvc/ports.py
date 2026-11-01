@@ -87,7 +87,9 @@ class FileRepo(Protocol):
         ...
     def find_dedupe(self, owner_id: str, sha256: str) -> Optional[FileRecord]:
         """Newest live version with these bytes whose upload has *finished* (not
-        pending: a pending version may never receive its bytes)."""
+        pending: a pending version may never receive its bytes) and that is its
+        file's current version, or the file has none yet (still processing).
+        Old versions don't count: search and download serve only the current one."""
         ...
 
     def find_pending_upload(self, user_id: str, sha256: str, filename: str) -> Optional[FileRecord]:

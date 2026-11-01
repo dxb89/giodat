@@ -384,7 +384,8 @@ class MemoryRepo:
         with self.lock:
             live = [v for v in self.versions.values()
                     if v.owner_id == owner_id and v.sha256 == sha256 and v.status not in DEAD
-                    and v.status != FileStatus.PENDING and not self.heads[v.file_id]["deleted"]]
+                    and v.status != FileStatus.PENDING and not self.heads[v.file_id]["deleted"]
+                    and self.heads[v.file_id]["current_version"] in (None, v.version)]
             return self._view(max(live, key=lambda v: v.created_at)) if live else None
 
     def find_pending_upload(self, user_id, sha256, filename):
