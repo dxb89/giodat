@@ -16,7 +16,7 @@ TEST_DATABASE_URL=postgresql://postgres:dev@localhost:5432/postgres uv run pytes
                                              # Postgres variants via the compose DB (no Docker access needed; uses its own temp DB)
 make up                                      # locks, then docker compose up (migrate service runs first)
 python -m searchsvc migrate [--status|--check|--baseline N]   # schema migrations
-uv run make e2e                              # = E2E_API_URL=http://localhost:8000 pytest tests/e2e -m e2e; needs the stack, no sudo
+make e2e                                     # = E2E_API_URL=... uv run pytest tests/e2e -m e2e; needs the stack, no sudo
 python -m searchsvc token --user alice --tenant acme --email a@acme.test   # dev JWT
 python -m searchsvc admin --help             # tenant/user admin (run inside an app container)
 npm install && npm test && npm run typecheck      # JS workspaces: packages/shared, apps/web, apps/admin-web

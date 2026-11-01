@@ -318,7 +318,7 @@ SEARCHSVC_TEST_BACKENDS=memory uv run pytest   # in-memory only (fast, nothing e
 # Postgres variants against the compose database (no Docker access needed; uses its own temp DB):
 TEST_DATABASE_URL=postgresql://postgres:dev@localhost:5432/postgres uv run pytest tests/unit tests/integration
 docker compose up -d --build
-uv run make e2e                            # = E2E_API_URL=http://localhost:8000 pytest tests/e2e -m e2e
+make e2e                                   # = E2E_API_URL=http://localhost:8000 uv run pytest tests/e2e -m e2e
 make web-e2e                               # Playwright: the web app in a real browser
 ```
 

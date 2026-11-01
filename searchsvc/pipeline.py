@@ -151,7 +151,9 @@ class ExtractStage(_Stage):
         ocr_pages = [i for i, t in enumerate(pages) if len(t.strip()) < self.s.ocr_min_chars_per_page]
         if ocr_pages and rec.mime == MIME_PDF:
             for i, text in self.ocr.ocr(data, rec.mime, ocr_pages).items():
-                if text.strip():
+                # scanned pages have (almost) no embedded text; a page with real but
+                # short text would only get a misread copy of it (z -> 2, 0 -> O)
+                if len(text.strip()) > len(pages[i].strip()):
                     pages[i] = text
 
         chunks = chunk_pages(pages, self.s.chunk_words, self.s.chunk_overlap)

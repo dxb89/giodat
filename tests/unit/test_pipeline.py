@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -129,6 +130,21 @@ def test_extract_ocr_fills_empty_pdf_pages(c, alice):
     assert c.extract_stage.ocr.asked == [1]
     texts = " ".join(ch["text"] for ch in artifact(c, rec)["chunks"])
     assert "invoice" in texts
+
+
+def test_extract_ocr_never_replaces_short_real_text(c, alice):
+    # a page with a little embedded text is OCR'd too; a misread of the same text
+    # (z -> 2, 0 -> O) must not replace it, or exact searches for it fail
+    class MisreadingOcr:
+        def ocr(self, data, mime, pages):
+            return {i: "facet 2299f3856e6 pdf" for i in pages}
+
+    c.extract_stage.ocr = MisreadingOcr()
+    c.extract_stage.s = replace(c.extract_stage.s, ocr_min_chars_per_page=50)
+    rec = scanned(c, alice, "short.pdf", make_pdf(["facet z299f3856e6 pdf"]))
+    c.extract_stage.handle(payload(rec))
+    texts = " ".join(ch["text"] for ch in artifact(c, rec)["chunks"])
+    assert "z299f3856e6" in texts and "2299f3856e6" not in texts
 
 
 def test_extract_no_text_fails(c, alice):

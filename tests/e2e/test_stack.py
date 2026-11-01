@@ -97,7 +97,9 @@ class Client:
         if complete:
             r = self.call("POST", f"/v1/uploads/{resp['file_id']}/complete")
             assert r.status_code == 202, r.text
-            assert r.json()["verification"] == "queued"  # verified asynchronously
+            body = r.json()
+            # verified asynchronously, unless the storage event already finalized it
+            assert body.get("verification") == "queued" or body["status"] != "pending", body
         return resp["file_id"]
 
     def wait(self, file_id, timeout=120, until=TERMINAL):

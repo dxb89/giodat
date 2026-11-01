@@ -8,7 +8,7 @@ test:          # memory + Postgres backends (temporary Postgres: TEST_DATABASE_U
 test-fast:     # in-memory backend only
 	SEARCHSVC_TEST_BACKENDS=memory uv run pytest tests/unit tests/integration
 e2e:
-	E2E_API_URL=http://localhost:8000 pytest tests/e2e -m e2e
+	E2E_API_URL=http://localhost:8000 uv run pytest tests/e2e -m e2e   # needs the stack; no sudo
 logs:
 	docker compose logs -f api worker-finalizer worker-scan worker-extract worker-index
 web-test:
