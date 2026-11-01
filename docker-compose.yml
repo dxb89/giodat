@@ -182,6 +182,13 @@ services:
       - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./observability/alerts.yml:/etc/prometheus/alerts.yml:ro
 
+  kafka-exporter:   # consumer-group lag for Prometheus (kafka_consumergroup_lag_sum)
+    image: danielqsj/kafka-exporter:v1.11.0
+    command: ["--kafka.server=kafka:9092"]
+    depends_on:
+      kafka:
+        condition: service_healthy
+
   files-proxy:
     image: nginx:1.27-alpine
     ports:

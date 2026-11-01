@@ -51,7 +51,7 @@ Always run the unit + integration suite after a change. Add tests with every cha
 - `pyproject.toml` + `uv.lock` (Python), `package-lock.json` (npm), `adapter/requirements.in` →
   hashed `requirements.txt`: builds install only locked versions; `renovate.json` keeps them current
 - `adapter/` — SeaweedFS filer events → S3-style events; `files-proxy/` — nginx download origin;
-  `observability/` — Prometheus config + alert rules; `es/` — index mapping
+  `observability/` — Prometheus config + alert rules (incl. consumer lag via the `kafka-exporter` service); `es/` — index mapping
 - `tests/helpers.py` — `upload()`, `drain()` (runs the whole pipeline in memory), `AsgiClient`
 - `searchsvc/admin.py` — AdminService (actions, CLI) / TenantAdmin (tenant_admin, own tenant) /
   PlatformAdmin (platform_admin, all tenants); `usage.py` — daily rollups + zero-filled series
@@ -176,6 +176,8 @@ WebKit skips the two download checks (`downloadsTextInline`: Linux WebKit shows 
 (`/`, users, audit, usage, platform, platform/[tenant]) renders with its charts, no errors or 5xx.
 Admin console Playwright (`apps/admin-web/e2e`, 4 tests × 3 browsers, 60/60 over 5 runs): role gating, deactivate/
 activate/purge (typed confirm) with the API refusing the user and the audit log, tenant settings + suspend enforced.
+Consumer lag: Prometheus scrapes `kafka-exporter` (up); `kafka_consumergroup_lag_sum` per `searchsvc-*` stage group;
+`ConsumerLagGrowing` / `KafkaLagUnmonitored` loaded and healthy (`searchsvc-retrier` appears once it commits an offset).
 CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not CI's pinned 0.11.32).
 
 ## Unverified
@@ -192,6 +194,7 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
   (local builds against the overlay stack, across two token expiries; refresh tokens rotate). Real IdPs differ.
   Several Next instances need sticky sessions for refresh dedupe (see `packages/shared/src/oidc.ts`); the
   `deploy/edge-nginx.conf` web upstream does that (`hash $remote_addr consistent`), untested with real nginx.
+- The consumer-lag alerts have never fired: thresholds (100 messages, growing for 15 min) are untuned guesses.
 - Downloads in WebKit/Safari: skipped in the browser tests (see above); Safari on macOS is expected
   to honor `Content-Disposition: attachment`, untested.
 - The CI workflows (`ci.yml`, `e2e.yml`) have never run: the repo has no remote. `ci.yml` triggers
@@ -199,7 +202,6 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
 
 ## Open items / next steps
 
-- Kafka consumer-lag metrics (add kafka-exporter).
 - Next apps: in-browser PDF preview.
 - Decided against for now: upload notifications over SSE. Polling is per tab, only while uploads process,
   batched (≤100 ids) and backs off 1.5→10 s; SSE would need Postgres NOTIFY, an async streaming API endpoint,

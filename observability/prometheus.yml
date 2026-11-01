@@ -24,5 +24,6 @@ scrape_configs:
           - worker-deleter:9100
           - worker-acl:9100
           - worker-housekeeping:9100
-# Kafka consumer lag: add a kafka-exporter (e.g. danielqsj/kafka-exporter) and
-# alert on kafka_consumergroup_lag for the searchsvc-* groups.
+  - job_name: kafka   # consumer-group lag per group and topic
+    static_configs:
+      - targets: ["kafka-exporter:9308"]

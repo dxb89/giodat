@@ -383,10 +383,10 @@ The index is eventually consistent: deletes and share revocations reach Elastics
   - HTTP metrics: requests and latency by route template.
   - Pipeline: per-stage outcomes (ok/dlq), latency and retries, outbox publish rate and oldest-unsent age, reconciler actions.
   - Also: file status transitions, upload rejections, rate-limit rejections and backend errors, and the search access-check drops.
-- **Alerts:** outbox backlog, dead letters, files failing after retries, lost storage events, 5xx rate, search p99, rate limiter down, slow stages.
+- **Alerts:** outbox backlog, dead letters, files failing after retries, lost storage events, 5xx rate, search p99, rate limiter down, slow stages, growing consumer lag.
 - **Logs:** JSON lines (`LOG_FORMAT=json`) with a `trace_id`.
 - **Tracing:** the trace id comes from `X-Request-Id` (or is generated) and is echoed back in the response. It's stamped into every outbox message, travels through Kafka, and is restored by each worker. Search the logs for one id to see a file's whole journey from upload to indexed.
-- **Kafka consumer lag:** not covered yet; add a Kafka exporter.
+- **Kafka consumer lag:** compose runs `kafka-exporter`; Prometheus scrapes `kafka_consumergroup_lag_sum` per `searchsvc-*` group. `ConsumerLagGrowing` fires when a stage is over 100 messages behind and still falling behind for 15 minutes (the retrier is excluded: holding retries is its job); `KafkaLagUnmonitored` when the exporter is down.
 
 Don't expose port 9100 publicly.
 
