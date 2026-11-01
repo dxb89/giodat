@@ -147,6 +147,30 @@ def test_extract_ocr_never_replaces_short_real_text(c, alice):
     assert "z299f3856e6" in texts and "2299f3856e6" not in texts
 
 
+def test_extract_ocr_stops_at_its_time_budget(c, alice):
+    # a long scan must not outlive the consumer's poll interval or STUCK_AFTER_S:
+    # OCR stops at the budget and the file is indexed with what it has
+    now = [1000.0]
+
+    class SlowOcr:
+        def __init__(self):
+            self.asked = []
+
+        def ocr(self, data, mime, pages):
+            self.asked += list(pages)
+            now[0] += 4  # seconds per page
+            return {i: f"scanned page {i} text" for i in pages}
+
+    c.extract_stage.ocr = SlowOcr()
+    c.extract_stage.clock = lambda: now[0]
+    c.extract_stage.s = replace(c.extract_stage.s, ocr_budget_s=10)
+    rec = scanned(c, alice, "scan.pdf", make_pdf(["", "", "", "", ""]))
+    c.extract_stage.handle(payload(rec))
+    assert c.extract_stage.ocr.asked == [0, 1, 2]  # started at 0s, 4s, 8s; 12s is past the budget
+    assert c.repo.get(rec["file_id"]).status == FileStatus.EXTRACTED
+    assert "scanned page 2 text" in " ".join(ch["text"] for ch in artifact(c, rec)["chunks"])
+
+
 def test_extract_no_text_fails(c, alice):
     rec = scanned(c, alice, "blank.pdf", make_pdf([""]))
     c.extract_stage.handle(payload(rec))

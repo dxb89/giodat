@@ -24,6 +24,7 @@ def settings():
         ocr_min_chars_per_page=5,
         reconcile_after_s=60,
         stuck_after_s=300,
+        ocr_budget_s=180,  # + extract_timeout_s must fit inside stuck_after_s
         retry_tiers=parse_retry_tiers("10s,1m,3m"),  # must fit inside stuck_after_s
         max_stage_attempts=2,
         auth_mode="dev-headers",

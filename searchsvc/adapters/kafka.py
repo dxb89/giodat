@@ -6,6 +6,7 @@ import logging
 import time
 from typing import Callable, Optional, Sequence
 
+from ..config import KAFKA_MAX_POLL_INTERVAL_S
 from ..worker import Message
 
 log = logging.getLogger(__name__)
@@ -53,7 +54,7 @@ class KafkaConsumer:
             "group.id": group_id,
             "auto.offset.reset": "earliest",
             "enable.auto.commit": False,  # commit only after the handler finished
-            "max.poll.interval.ms": 900_000,  # long OCR jobs
+            "max.poll.interval.ms": KAFKA_MAX_POLL_INTERVAL_S * 1000,  # OCR fits in it (OCR_BUDGET_S)
         })
         self.clock = clock
         self._held: dict[tuple[str, int], tuple[float, object]] = {}  # (topic, partition) -> (until, TopicPartition)

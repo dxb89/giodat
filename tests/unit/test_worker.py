@@ -240,6 +240,10 @@ def test_retry_settings_parsing_and_validation():
         Settings(quick_retries=8, quick_backoff_s=1)
     with pytest.raises(ValueError, match="distinct"):
         Settings(retry_tiers=(RetryTier("1m", 60), RetryTier("1m", 60)))
+    with pytest.raises(ValueError, match="OCR_BUDGET_S"):  # a long scan would be redelivered / marked stuck
+        Settings(ocr_budget_s=900)
+    with pytest.raises(ValueError, match="OCR_BUDGET_S"):
+        Settings(stuck_after_s=300, retry_tiers=parse_retry_tiers("10s,1m"))  # default budget too long for it
     Settings()  # the defaults are consistent
 
 

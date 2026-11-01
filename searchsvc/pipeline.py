@@ -150,11 +150,19 @@ class ExtractStage(_Stage):
 
         ocr_pages = [i for i, t in enumerate(pages) if len(t.strip()) < self.s.ocr_min_chars_per_page]
         if ocr_pages and rec.mime == MIME_PDF:
-            for i, text in self.ocr.ocr(data, rec.mime, ocr_pages).items():
-                # scanned pages have (almost) no embedded text; a page with real but
-                # short text would only get a misread copy of it (z -> 2, 0 -> O)
-                if len(text.strip()) > len(pages[i].strip()):
-                    pages[i] = text
+            # one page at a time, so a long scan stops at the budget instead of
+            # outliving Kafka's poll interval (redelivered, starts over) and STUCK_AFTER_S
+            deadline = self.clock() + self.s.ocr_budget_s
+            for n, page in enumerate(ocr_pages):
+                if self.clock() >= deadline:
+                    log.warning("file %s v%s: OCR budget (%ss) used up, %d of %d pages left without OCR",
+                                rec.file_id, rec.version, self.s.ocr_budget_s, len(ocr_pages) - n, len(ocr_pages))
+                    break
+                for i, text in self.ocr.ocr(data, rec.mime, [page]).items():
+                    # scanned pages have (almost) no embedded text; a page with real but
+                    # short text would only get a misread copy of it (z -> 2, 0 -> O)
+                    if len(text.strip()) > len(pages[i].strip()):
+                        pages[i] = text
 
         chunks = chunk_pages(pages, self.s.chunk_words, self.s.chunk_overlap)
         if not chunks:

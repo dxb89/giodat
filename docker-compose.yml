@@ -37,6 +37,7 @@ x-app: &app
     RATE_LIMIT_BACKEND: redis
     RATE_LIMIT_FAIL_OPEN: "true"
     STUCK_AFTER_S: "300"
+    OCR_BUDGET_S: "180"         # + EXTRACT_TIMEOUT_S (60) must be < STUCK_AFTER_S
     # failing pipeline messages: 2 quick retries, then delayed retry topics (shorter
     # than production's 30s,2m,10m for quick local feedback); must add up to < STUCK_AFTER_S
     RETRY_TIERS: "10s,1m,3m"

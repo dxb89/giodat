@@ -48,6 +48,10 @@ def parse_duration(value: str) -> float:
 # what /readyz can check
 DEPENDENCIES = frozenset({"postgres", "elasticsearch", "redis", "kafka", "storage"})
 
+# Kafka drops a consumer that doesn't poll for this long and redelivers its
+# message elsewhere, so one message's handling must always finish well within it.
+KAFKA_MAX_POLL_INTERVAL_S = 900
+
 
 @dataclass(frozen=True)
 class RetryTier:
@@ -145,6 +149,9 @@ class Settings:
     chunk_words: int = 300
     chunk_overlap: int = 50
     ocr_min_chars_per_page: int = 50
+    # OCR stops after this long per file and keeps the pages it has; a long scan
+    # must finish within STUCK_AFTER_S and Kafka's poll interval
+    ocr_budget_s: int = 600
 
     # worker behaviour: a failing message gets `quick_retries` immediate retries
     # (blips; keep under a second or two: the partition waits), then goes through
@@ -262,6 +269,11 @@ class Settings:
         if quick_wait > 5:
             raise ValueError(f"quick retries would hold a partition for {quick_wait:.1f}s; "
                              "keep QUICK_RETRIES/QUICK_BACKOFF_S small and rely on RETRY_TIERS")
+        # extraction + OCR run in one handler call: leave room for indexing and commit
+        limit = min(self.stuck_after_s, KAFKA_MAX_POLL_INTERVAL_S)
+        if not 0 < self.ocr_budget_s + self.extract_timeout_s < limit:
+            raise ValueError(f"OCR_BUDGET_S + EXTRACT_TIMEOUT_S ({self.ocr_budget_s + self.extract_timeout_s}s) "
+                             f"must be positive and below STUCK_AFTER_S and Kafka's poll interval ({limit}s)")
         if len({t.topic for t in self.retry_tiers}) != len(self.retry_tiers):
             raise ValueError("retry tiers must be distinct")
         if self.multipart_max_age_s <= self.pending_ttl_s:
@@ -302,6 +314,7 @@ class Settings:
             else d.retry_tiers,
             reconcile_after_s=_env_int("RECONCILE_AFTER_S", d.reconcile_after_s),
             extract_timeout_s=_env_int("EXTRACT_TIMEOUT_S", d.extract_timeout_s),
+            ocr_budget_s=_env_int("OCR_BUDGET_S", d.ocr_budget_s),
             s3_endpoint=_env("S3_ENDPOINT", d.s3_endpoint),
             s3_public_endpoint=_env("S3_PUBLIC_ENDPOINT", d.s3_public_endpoint),
             s3_download_endpoint=_env("S3_DOWNLOAD_ENDPOINT", d.s3_download_endpoint),
