@@ -55,6 +55,17 @@ test("concurrent and repeated refreshes of one token make one request", async ()
   await assert.rejects(refresh("rt0"), (e: RefreshError) => e.permanent); // cache expired: IdP sees reuse
 });
 
+test("refreshers sharing an in-flight map present a refresh token once (middleware + page)", async () => {
+  const idp = fakeIdp();
+  const inflight = new Map();
+  const opts = { issuer: "https://idp.test", clientId: "web", fetch: idp.fetchImpl, inflight };
+  const middleware = createRefresher(opts);
+  const page = createRefresher(opts); // a second copy of the module, as Next.js bundles do
+  const first = await middleware("r1");
+  assert.deepEqual(await page("r1"), first);
+  assert.equal(idp.tokenCalls().length, 1);
+});
+
 test("rejected refresh tokens are permanent failures; outages are not", async () => {
   const rejected = createRefresher({ issuer: "https://idp.test", clientId: "web", fetch: fakeIdp({ fail: 400 }).fetchImpl });
   await assert.rejects(rejected("rt0"), (e: RefreshError) => e instanceof RefreshError && e.permanent);

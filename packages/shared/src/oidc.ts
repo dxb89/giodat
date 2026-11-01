@@ -12,6 +12,8 @@ export class RefreshError extends Error {
   }
 }
 
+type Inflight = Map<string, { result: Promise<Refreshed>; until: number }>;
+
 export type RefresherOptions = {
   issuer: string;
   clientId: string;
@@ -21,6 +23,8 @@ export type RefresherOptions = {
   /** keep a finished refresh this long for callers still holding the old token */
   reuseMs?: number;
   timeoutMs?: number;
+  /** refreshes in flight or just done, shared with other refreshers (default: this one's own) */
+  inflight?: Inflight;
 };
 
 /**
@@ -38,7 +42,7 @@ export function createRefresher(o: RefresherOptions): (refreshToken: string) => 
   const reuseMs = o.reuseMs ?? 60_000;
   const timeoutMs = o.timeoutMs ?? 10_000;
   const issuer = o.issuer.replace(/\/+$/, "");
-  const inflight = new Map<string, { result: Promise<Refreshed>; until: number }>();
+  const inflight: Inflight = o.inflight ?? new Map();
   let endpoint: Promise<string> | null = null;
 
   const tokenEndpoint = () =>
@@ -104,7 +108,16 @@ export function needsRefresh(expiresAt: number | undefined, nowMs: number, margi
 /** A refresher for the configured IdP (OIDC_ISSUER / _CLIENT_ID / _CLIENT_SECRET), or null without one. */
 export function refresherFromEnv(env: Env): ((refreshToken: string) => Promise<Refreshed>) | null {
   if (!env.OIDC_ISSUER) return null;
-  return createRefresher({ issuer: env.OIDC_ISSUER, clientId: env.OIDC_CLIENT_ID ?? "", clientSecret: env.OIDC_CLIENT_SECRET });
+  // Next.js loads this module once per bundle (middleware, pages, route handlers) in one
+  // process. They must share in-flight refreshes, or two of them present the same rotating
+  // refresh token and the IdP rejects the second (invalid_grant). Needs the middleware on
+  // the Node.js runtime: the edge runtime has its own globalThis.
+  const g = globalThis as typeof globalThis & { __searchsvcRefreshes?: Map<string, Inflight> };
+  const all = (g.__searchsvcRefreshes ??= new Map());
+  const key = `${env.OIDC_ISSUER}|${env.OIDC_CLIENT_ID ?? ""}`;
+  if (!all.has(key)) all.set(key, new Map());
+  return createRefresher({ issuer: env.OIDC_ISSUER, clientId: env.OIDC_CLIENT_ID ?? "",
+    clientSecret: env.OIDC_CLIENT_SECRET, inflight: all.get(key) });
 }
 
 /** What both apps keep in the Auth.js JWT (the encrypted session cookie). */
