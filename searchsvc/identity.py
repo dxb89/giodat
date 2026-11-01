@@ -39,6 +39,11 @@ class Identity:
 
 
 class IdentityService:
+    # Entries are only ever replaced, never expired out, so without a cap the
+    # cache would hold every user a process has seen. When full it's emptied:
+    # cheap (one DB read per user afterwards) and never O(n) per request.
+    MAX_CACHE = 10_000
+
     def __init__(self, settings: Settings, directory: DirectoryRepo,
                  clock: Callable[[], float] = time.time):
         self.s = settings
@@ -57,6 +62,8 @@ class IdentityService:
         else:
             tenant, account = self._load(user, now)
             with self._lock:
+                if len(self._cache) >= self.MAX_CACHE:
+                    self._cache.clear()
                 self._cache[key] = (now + self.s.identity_cache_ttl_s, tenant, account)
 
         if tenant.status != TenantStatus.ACTIVE:

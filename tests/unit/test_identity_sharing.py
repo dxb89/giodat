@@ -62,6 +62,15 @@ def test_cache_bounds_db_reads_and_ttl_applies_out_of_process_changes(c):
         c.identity.resolve(ALICE)
 
 
+def test_cache_size_is_bounded(c):
+    # one entry per user ever seen would grow with the user base; the cache is
+    # emptied when full, so it stays bounded and every user still resolves
+    c.identity.MAX_CACHE = 3
+    for n in range(10):
+        assert c.identity.resolve(User(f"user{n}", "acme")).account.user_id == f"user{n}"
+        assert len(c.identity._cache) <= 3
+
+
 def test_user_cannot_switch_tenants(c):
     c.identity.resolve(ALICE)
     c.identity.invalidate()
