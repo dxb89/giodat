@@ -200,7 +200,10 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
 ## Open items / next steps
 
 - Kafka consumer-lag metrics (add kafka-exporter).
-- Next apps: in-browser PDF preview, upload notifications (SSE instead of polling).
+- Next apps: in-browser PDF preview.
+- Decided against for now: upload notifications over SSE. Polling is per tab, only while uploads process,
+  batched (≤100 ids) and backs off 1.5→10 s; SSE would need Postgres NOTIFY, an async streaming API endpoint,
+  a Next relay and a fallback. Revisit only if real polling load shows up.
 - OIDC: a token refresh against a real IdP is still unchecked (use the mock-provider overlay first, then
   your IdP). Several instances of either Next app need sticky sessions (refreshes are deduplicated per
   process; an IdP that rotates refresh tokens may sign a user out if two instances present one): the
