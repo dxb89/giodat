@@ -10,10 +10,12 @@ import { hashInWorker, uploadApi } from "@/lib/uploadClient";
 import { formatBytes } from "@searchsvc/shared/format";
 import {
   ACCEPT_ATTRIBUTE, IndexedDbResumeStore, MemoryResumeStore, UploadQueue, xhrTransport,
-  type UploadItem, type UploadMode,
+  type UploadItem, type UploadMode, type UploadState,
 } from "@searchsvc/shared/upload";
 
 const MAX_BYTES = Number(process.env.NEXT_PUBLIC_MAX_UPLOAD_BYTES ?? 104_857_600);
+/** States that mean the file list on the server has changed. */
+const SERVER_STATES: ReadonlySet<UploadState> = new Set(["processing", "ready", "rejected", "failed", "canceled"]);
 
 type Props = {
   /** default: new files. For "upload a new version" pass the file id and the version the user is looking at. */
@@ -65,14 +67,16 @@ export function Uploader({ mode = { kind: "new" }, compact = false }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
 
-  // refresh the server-rendered parts of the page when an upload reaches the
-  // server and again when it's ready (counted separately: processing → ready
-  // keeps their sum the same)
-  const processing = items.filter((i) => i.state === "processing").length;
-  const ready = items.filter((i) => i.state === "ready").length;
+  // refresh the server-rendered parts of the page whenever an upload the server
+  // knows about changes state: it reaches processing, then ends ready, rejected,
+  // canceled... (counts can't do this: processing → rejected leaves both at 0)
+  const settled = items
+    .filter((i) => i.fileId && SERVER_STATES.has(i.state))
+    .map((i) => `${i.id}:${i.state}`)
+    .join();
   useEffect(() => {
-    if (processing > 0 || ready > 0) router.refresh();
-  }, [processing, ready, router]);
+    if (settled) router.refresh();
+  }, [settled, router]);
 
   // warn before leaving while uploads would be lost (the picked files only live in this page)
   const busy = items.some((i) => ["queued", "hashing", "starting", "uploading", "completing", "paused"].includes(i.state));

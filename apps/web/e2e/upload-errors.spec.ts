@@ -22,6 +22,9 @@ test("malware is blocked", async ({ page }) => {
   const name = `invoice-${uniqueWord()}.txt`;
   await chooseFiles(page, [text(name, eicar)]);
   await expectUpload(page, name, { tone: "error", text: "contains malware" });
+  // the server-rendered list catches up without a reload (it was refreshed while
+  // the file was processing, and must be again once it's blocked)
+  await expect(fileRow(page, name)).toContainText("contains malware");
 });
 
 test("unsupported types are refused in the browser, before anything is sent", async ({ page }) => {

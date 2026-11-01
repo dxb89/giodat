@@ -182,9 +182,7 @@ uploads to SeaweedFS, Web Worker hashing, and the re-auth popup + `Next-Action` 
 
 ## Open items / next steps
 
-- Known bugs from the 2026-11-01 audit (not fixed yet):
-  - `Uploader.tsx` refresh: a file that fails or is blocked while processing leaves both counts at 0, so
-    the server-rendered list keeps showing "Scanning for threats…".
+- Left over from the 2026-11-01 audit (its four bugs are fixed):
   - Cleanups: `apps/*/auth.ts` and `apps/*/lib/api.ts` are near-copies (move shared parts to
     `packages/shared`); the failed-status list exists 3× (export `FAILED_SERVER`).
 - Kafka consumer-lag metrics (add kafka-exporter).
