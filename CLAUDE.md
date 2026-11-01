@@ -12,9 +12,11 @@ user-facing description and `docs/DESIGN_LOG.md` for why things are the way they
 uv sync                                      # exactly what uv.lock pins (make lock regenerates locks)
 uv run pytest tests/unit tests/integration   # memory + Postgres backends (see "Tests" below)
 SEARCHSVC_TEST_BACKENDS=memory uv run pytest # fast: in-memory only
+TEST_DATABASE_URL=postgresql://postgres:dev@localhost:5432/postgres uv run pytest tests/unit tests/integration
+                                             # Postgres variants via the compose DB (no Docker access needed; uses its own temp DB)
 make up                                      # locks, then docker compose up (migrate service runs first)
 python -m searchsvc migrate [--status|--check|--baseline N]   # schema migrations
-E2E_API_URL=http://localhost:8000 pytest tests/e2e -m e2e # needs the stack; run from the host
+uv run make e2e                              # = E2E_API_URL=http://localhost:8000 pytest tests/e2e -m e2e; needs the stack, no sudo
 python -m searchsvc token --user alice --tenant acme --email a@acme.test   # dev JWT
 python -m searchsvc admin --help             # tenant/user admin (run inside an app container)
 npm install && npm test && npm run typecheck      # JS workspaces: packages/shared, apps/web, apps/admin-web
@@ -33,7 +35,8 @@ Always run the unit + integration suite after a change. Add tests with every cha
   stages), `search.py` (filters, facets, RRF, access check), `ask.py` (RAG + LLM adapters),
   `sharing.py`, `identity.py`, `audit.py`, `admin.py`, `ratelimit.py`, `auth.py`
 - `searchsvc/adapters/` — `memory.py` (reference implementation used by tests),
-  `postgres.py`, `s3.py`, `kafka.py`, `elastic.py`, `clamav.py`, `extractors.py`, `embedder.py`
+  `postgres.py`, `s3.py`, `kafka.py`, `elastic.py`, `clamav.py`, `extractors.py` (+ `extract_child.py`,
+  the rlimit'd extraction subprocess), `embedder.py`
 - `searchsvc/bootstrap.py` — `Container` wires everything; `Container(settings, memory=True)` for tests;
   `stage_runner(name)` / `retrier()` build workers with the configured retry policy
 - `searchsvc/worker.py` — `StageRunner` (quick retries → retry tier → DLQ), `RetryRelay` (the retrier;
@@ -51,7 +54,7 @@ Always run the unit + integration suite after a change. Add tests with every cha
 - `searchsvc/admin.py` — AdminService (actions, CLI) / TenantAdmin (tenant_admin, own tenant) /
   PlatformAdmin (platform_admin, all tenants); `usage.py` — daily rollups + zero-filled series
 - npm workspaces (root `package.json`): `packages/shared` (`@searchsvc/shared`: `./http`, `./format`,
-  `./types`, `./upload` — framework-free, strict-tsc'd and unit-tested with `tsx --test`)
+  `./types`, `./upload`, `./oidc` — framework-free, strict-tsc'd and unit-tested with `tsx --test`)
 - `packages/shared/src/upload/` — `UploadQueue` state machine (hash → init → POST/multipart transfer →
   complete → batched status polling), `transport.ts` (XHR), `store.ts` (IndexedDB resume), `errors.ts`
   (reason_code → message). `queue.test.ts` drives it against a fake server/transport.
@@ -60,7 +63,8 @@ Always run the unit + integration suite after a change. Add tests with every cha
 - `apps/web/e2e/` — Playwright specs + `fixtures.ts` (dev-login, `uniqueWord()`, `expectUpload()`,
   `searchUntilFound()`). Every test is a fresh user in a fresh tenant; selectors are roles/labels/headings
   plus a few class names (`.upload-row`, `.results`, `.answer`, `.share-list`). Rename those → update fixtures.
-- `.github/workflows/e2e.yml` — compose up, then pytest e2e + Playwright on every PR
+- `.github/workflows/ci.yml` — lock files present/up to date, unit + integration (Postgres required),
+  npm test/typecheck/build; `e2e.yml` — compose up, then pytest e2e + Playwright on every PR
 - `apps/admin-web/` — Next.js 15 + Auth.js v5 admin console (:3000); same BFF pattern
 - Both Next apps build from the **repo root** context (`docker build -f apps/<app>/Dockerfile .`)
 
@@ -113,6 +117,8 @@ Always run the unit + integration suite after a change. Add tests with every cha
     overwrite). File lists show the latest version; `reason_code` (not `reason`) drives UI messages.
     Dedupe (`find_dedupe`) only matches *finished* uploads; re-adding your own unfinished upload
     (same name + hash, still pending) resumes it (`find_pending_upload` → `_resume_body`).
+14. `NEXT_PUBLIC_*` and the CSP origins in `next.config.mjs` are **baked in at build time** (compose
+    passes them as build args); keep `NEXT_PUBLIC_MAX_UPLOAD_BYTES` equal to the API's `MAX_FILE_BYTES`.
 15. **An expired login pauses uploads; it never fails or redirects them.** Upload server actions use
     `apiForUploads` (401 `session_expired`, no redirect); `middleware.ts` lets server-action POSTs
     through without a session; the queue parks items as `paused` and stops polling until
@@ -120,8 +126,6 @@ Always run the unit + integration suite after a change. Add tests with every cha
     `/signed-in` posts a message / BroadcastChannel) so the page and its in-memory files survive.
     OIDC tokens are refreshed in the jwt callback via `@searchsvc/shared/oidc` (one refresh per
     refresh token per process, reused for 60 s: rotating tokens must never be presented twice).
-14. `NEXT_PUBLIC_*` and the CSP origins in `next.config.mjs` are **baked in at build time** (compose
-    passes them as build args); keep `NEXT_PUBLIC_MAX_UPLOAD_BYTES` equal to the API's `MAX_FILE_BYTES`.
 
 ## Conventions
 
@@ -143,41 +147,35 @@ Always run the unit + integration suite after a change. Add tests with every cha
 - CI sets `SEARCHSVC_REQUIRE_POSTGRES=1`, so the Postgres variants can't silently skip.
 - `tests/unit/test_migrate.py` covers the tool and upgrading a database with data (005's move).
 
-## Unverified (no Docker/DB/network where this was written)
+## Verified (2026-11-01)
 
-Run `make e2e` first; expect fixes here:
-- Postgres: the adapter and migrations 001–007 **were** run against Postgres 16 (whole suite, 499
-  tests, plus the 005 upgrade with data), but through a minimal stand-in for psycopg (psycopg
-  couldn't be installed). It inlines parameters as literals, so server-side parameter typing
-  (`could not determine data type of parameter`) is untested until CI runs real psycopg.
-- SeaweedFS: presigned POST policy support (fallback `UPLOAD_METHOD=put`), response-content-disposition
-  overrides, signatures through `files-proxy` on :8334, filer→Kafka event format in `adapter/adapter.py`.
-- Real Kafka (confluent-kafka), boto3 calls, redis-py with the Lua limiter (Lua itself is tested
-  against a real redis-server), ClamAV container healthcheck, Elasticsearch facets/collapse/update_by_query.
-- The Anthropic API call in `ask.py` (tested with a mocked HTTP session only).
-- FastAPI-specific API tests (`tests/unit/test_api.py`) were skipped where written (FastAPI not installed).
-- `apps/admin-web`: never `npm install`ed or built (no registry access). Only `lib/` was type-checked and
-  unit-tested; pages/components/auth were syntax-checked only. Expect fixes on first `npm run typecheck`
-  / `npm run build` (Auth.js v5 beta API details, recharts formatter types). Migration `006` unverified.
-- `apps/web`: same — never built. Pages/components syntax-checked only; Web Worker bundling of
-  `lib/hash.worker.ts`, folder drag-drop (`webkitGetAsEntry`), and XHR uploads to SeaweedFS with the
-  CORS in `seaweedfs/cors.json` are untested in a browser. `packages/shared` is fully type-checked/tested.
-- Migration `007` (`reason_code` column + listing indexes) and `list_files` SQL (cursor per sort).
-- `/readyz` against the real dependencies (each `ping()`), the IP-guard middleware and docs/metrics
-  switches over real FastAPI (logic is unit-tested; FastAPI tests skip here), `deploy/edge-nginx.conf`
-  (never run through `nginx -t`), Next.js forwarding of `x-forwarded-for` (`next/headers`).
+The compose stack builds and starts; all 30 e2e tests (`tests/e2e/test_stack.py`) pass against it,
+covering SeaweedFS presigned POST + multipart uploads, downloads via `files-proxy` (:8334) with
+attachment/nosniff/sandbox headers, filer→Kafka events (`adapter/`), Kafka, Elasticsearch facets/filters,
+ClamAV (EICAR), Redis rate limits, `/readyz` against every dependency, metrics off the API port, the IP
+guard, storage CORS and the platform-API switch. Unit + integration: 563 passed on both backends with
+real psycopg against Postgres 16; migrations 001–007 applied by the compose `migrate` service; the
+FastAPI tests in `tests/unit/test_api.py` run. Both Next apps pass `npm run typecheck` and `npm run build`.
+
+## Unverified
+
+- The Anthropic API call in `ask.py` (`test_ask_end_to_end` passed, but not necessarily with
+  `ANTHROPIC_API_KEY` set; otherwise only a mocked HTTP session).
+- `deploy/edge-nginx.conf` (not used by compose; never run through `nginx -t`), Next.js forwarding of
+  `x-forwarded-for` (`next/headers`).
+- The Next apps in a real browser: Web Worker bundling of `lib/hash.worker.ts`, folder drag-drop
+  (`webkitGetAsEntry`), XHR uploads to SeaweedFS from the browser, admin-web pages/charts.
 - Re-auth popup + `Next-Action` middleware bypass + OIDC refresh against a real IdP (refresh logic is
   unit-tested with a fake IdP; the Auth.js wiring isn't). Several Next instances need sticky sessions
   for refresh dedupe (see `packages/shared/src/oidc.ts`).
-- Playwright suite (`apps/web/e2e`): type-checked and loads (`playwright test --list`, 12 tests × 3
-  browsers, now 13 with `session.spec.ts`) but has never run against the stack. First run will likely need selector/timing fixes.
-  The CI workflow is likewise unrun.
+- Playwright suite (`apps/web/e2e`, 13 tests × 3 browsers): loads (`playwright test --list`) but has never
+  run against the stack (`make web-e2e`). First run will likely need selector/timing fixes.
+- The CI workflows (`ci.yml`, `e2e.yml`) have never run.
 
 ## Open items / next steps
 
 - Kafka consumer-lag metrics (add kafka-exporter).
-- Lock files: generate and commit them once (`make lock`; needs network). Builds fail without them.
-- Next apps: OIDC token refresh, Playwright for the admin console, a mock OIDC
+- Next apps: OIDC token refresh in admin-web (apps/web has it), Playwright for the admin console, a mock OIDC
   provider in compose, in-browser PDF preview, upload notifications (SSE instead of polling).
 - Search pagination (cursor), Elasticsearch routing by tenant for large deployments.
 - Production swaps listed in README (JWKS auth, S3 + bucket notifications, CDN download domain,
