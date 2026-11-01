@@ -286,7 +286,9 @@ export class UploadQueue {
           : await this.o.api.newVersion(item.mode.fileId, meta, item.idempotencyKey, item.mode.ifMatch);
       } catch (err) {
         if (err instanceof ApiError && err.code === "version_conflict") {
-          this.set(item, { state: "conflict", message: err.message, retryable: true });
+          // fileId: the UI links to the file so the user can see the newer version
+          const fileId = item.mode.kind === "version" ? item.mode.fileId : item.fileId;
+          this.set(item, { state: "conflict", fileId, message: err.message, retryable: true });
           return null;
         }
         throw err;

@@ -92,7 +92,16 @@ export async function searchUntilFound(page: Page, query: string, filename: stri
   return result;
 }
 
-/** Search and expect no hits. No polling needed: the API re-checks access and
+/** Search and expect `word` nowhere in the results: hybrid search always returns
+ *  the nearest documents, so this (not "No matches.") is how to check that an old
+ *  version's text isn't served. No polling needed: the API serves only current versions. */
+export async function expectNotInResults(page: Page, query: string, word: string): Promise<void> {
+  await page.goto(`/search?q=${encodeURIComponent(query)}`);
+  await expect(page.getByRole("heading", { name: "Search", level: 1 })).toBeVisible();
+  await expect(page.locator("main")).not.toContainText(word);
+}
+
+/** Search and expect no hits (only when the user can see no documents at all). No polling needed: the API re-checks access and
  *  the current version in Postgres, so stale index entries never show. */
 export async function expectNoResults(page: Page, query: string): Promise<void> {
   await page.goto(`/search?q=${encodeURIComponent(query)}`);

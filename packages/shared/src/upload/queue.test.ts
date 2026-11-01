@@ -352,6 +352,7 @@ test("version conflict, then 'upload anyway'", async () => {
   const item = queue.list()[1];
   assert.equal(item.state, "conflict");
   assert.match(item.message!, /latest version is 2/);
+  assert.equal(item.fileId, fileId, "the conflict links to the file");
 
   assert.equal(queue.retry(item.id), false, "conflicts need an explicit force");
   assert.equal(queue.retry(item.id, { force: true }), true);

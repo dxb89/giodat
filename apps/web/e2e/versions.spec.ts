@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 
 import {
-  PIPELINE_TIMEOUT, chooseFiles, section, expect, expectNoResults, expectUpload, fileRow, searchUntilFound, test, text,
+  PIPELINE_TIMEOUT, chooseFiles, section, expect, expectNotInResults, expectUpload, fileRow, searchUntilFound, test, text,
   uniqueWord,
 } from "./fixtures";
 
@@ -27,6 +27,7 @@ test("new version replaces the old one in search; restore brings it back", async
   await chooseFiles(page, [text(name, `Travel policy. Approval code ${oldWord}.`)]);
   await expectUpload(page, name, { tone: "ok", text: "Ready" });
   await fileRow(page, name).getByRole("link", { name }).click();
+  await page.waitForURL(/\/files\/[0-9a-f]+/); // client-side navigation: url() lags the click
   const fileUrl = page.url();
 
   await test.step("upload version 2 from the file page", async () => {
@@ -39,7 +40,7 @@ test("new version replaces the old one in search; restore brings it back", async
 
   await test.step("search only matches the current version", async () => {
     await searchUntilFound(page, newWord, name);
-    await expectNoResults(page, oldWord);
+    await expectNotInResults(page, oldWord, oldWord);
   });
 
   await test.step("restoring v1 creates v3 with v1's content", async () => {
@@ -47,7 +48,7 @@ test("new version replaces the old one in search; restore brings it back", async
     await versionRow(page, 1).getByRole("button", { name: "Restore" }).click();
     await waitUntilCurrent(page, 3);
     await searchUntilFound(page, oldWord, name);
-    await expectNoResults(page, newWord);
+    await expectNotInResults(page, newWord, newWord);
   });
 });
 
@@ -57,6 +58,7 @@ test("a stale page can't silently overwrite someone else's new version", async (
   await chooseFiles(page, [text(name, `Budget draft ${uniqueWord()}.`)]);
   await expectUpload(page, name, { tone: "ok", text: "Ready" });
   await fileRow(page, name).getByRole("link", { name }).click();
+  await page.waitForURL(/\/files\/[0-9a-f]+/);
 
   // Two tabs open on version 1.
   const stale = await context.newPage();

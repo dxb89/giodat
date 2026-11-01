@@ -16,9 +16,11 @@ export function typeLabel(mime: string): string {
   return TYPE_LABELS[mime] ?? mime;
 }
 
+const FAILED = ["rejected", "failed", "expired"];
+
 export function StatusBadge({ file }: { file: Pick<FileItem, "status" | "reason_code" | "reason" | "current_version" | "version"> }) {
   if (file.status === "indexed") return <span className="badge ok">Ready</span>;
-  if (["rejected", "failed", "expired"].includes(file.status)) {
+  if (FAILED.includes(file.status)) {
     const msg = reasonMessage(file.reason_code, file.reason);
     // a failed *new version* doesn't make the file unusable
     return (
@@ -55,6 +57,9 @@ export function FileTable({ files, showOwner = false }: { files: FileItem[]; sho
             <td className="nowrap">{formatBytes(f.size)}</td>
             <td>
               <StatusBadge file={f} />
+              {FAILED.includes(f.status) ? (
+                <div className="muted small">{reasonMessage(f.reason_code, f.reason)}</div>
+              ) : null}
             </td>
             {showOwner ? (
               <td>

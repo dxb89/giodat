@@ -57,6 +57,8 @@ async function mintDevToken(input: Record<string, unknown>) {
 }
 
 const providers: NextAuthConfig["providers"] = [];
+// Credentials() reports id "credentials" (ours lives in .options), so track it here
+let devLoginEnabled = false;
 
 if (process.env.OIDC_ISSUER) {
   providers.push({
@@ -74,6 +76,7 @@ if (process.env.ALLOW_DEV_LOGIN === "true") {
   if (process.env.NODE_ENV === "production" && process.env.DEV_LOGIN_IN_PRODUCTION_BUILD !== "true") {
     console.warn("ALLOW_DEV_LOGIN is set in a production build without DEV_LOGIN_IN_PRODUCTION_BUILD=true; dev login disabled");
   } else {
+    devLoginEnabled = true;
     providers.push(
       Credentials({
         id: "dev",
@@ -125,5 +128,5 @@ export const { handlers, auth, signIn, signOut } = NextAuth(config);
 
 export const authProviders = {
   oidc: Boolean(process.env.OIDC_ISSUER),
-  dev: providers.some((p) => typeof p !== "function" && "id" in p && p.id === "dev"),
+  dev: devLoginEnabled,
 };

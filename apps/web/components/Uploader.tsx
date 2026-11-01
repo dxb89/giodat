@@ -45,15 +45,17 @@ function useQueue(): UploadQueue {
 
 function useItems(queue: UploadQueue): UploadItem[] {
   const cache = useRef<UploadItem[]>([]);
-  return useSyncExternalStore(
-    (onChange) =>
+  // Must be stable: React resubscribes whenever it changes, and queue.subscribe
+  // emits a fresh list immediately, so an inline function loops forever (#185).
+  const subscribe = useCallback(
+    (onChange: () => void) =>
       queue.subscribe((items) => {
         cache.current = items;
         onChange();
       }),
-    () => cache.current,
-    () => cache.current,
+    [queue],
   );
+  return useSyncExternalStore(subscribe, () => cache.current, () => cache.current);
 }
 
 export function Uploader({ mode = { kind: "new" }, compact = false }: Props) {
@@ -63,11 +65,14 @@ export function Uploader({ mode = { kind: "new" }, compact = false }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
 
-  // refresh the server-rendered file list when uploads finish
-  const finished = items.filter((i) => i.state === "ready" || i.state === "processing").length;
+  // refresh the server-rendered parts of the page when an upload reaches the
+  // server and again when it's ready (counted separately: processing → ready
+  // keeps their sum the same)
+  const processing = items.filter((i) => i.state === "processing").length;
+  const ready = items.filter((i) => i.state === "ready").length;
   useEffect(() => {
-    if (finished > 0) router.refresh();
-  }, [finished, router]);
+    if (processing > 0 || ready > 0) router.refresh();
+  }, [processing, ready, router]);
 
   // warn before leaving while uploads would be lost (the picked files only live in this page)
   const busy = items.some((i) => ["queued", "hashing", "starting", "uploading", "completing", "paused"].includes(i.state));
