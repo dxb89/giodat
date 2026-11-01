@@ -12,7 +12,6 @@
     "gen:api": "openapi-typescript ${API_URL:-http://localhost:8001}/openapi.json -o lib/openapi.d.ts"
   },
   "dependencies": {
-    "jose": "^5.9.6",
     "next": "^15.1.0",
     "next-auth": "5.0.0-beta.25",
     "react": "^19.0.0",

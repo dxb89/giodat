@@ -3,8 +3,8 @@
 // Development: a form that mints HS256 tokens with the API's dev secret.
 import NextAuth, { type NextAuthConfig } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
-import { SignJWT, decodeJwt } from "jose";
 
+import { DEV_TOKEN_TTL_S, devLoginEnabled, mintDevToken, uiClaims } from "@searchsvc/shared/auth";
 import { RefreshError, createRefresher, needsRefresh } from "@searchsvc/shared/oidc";
 
 declare module "next-auth" {
@@ -33,29 +33,6 @@ declare module "@auth/core/jwt" {
   }
 }
 
-const ID = /^[A-Za-z0-9_-]{1,64}$/;
-const DEV_TTL_S = 8 * 3600;
-
-async function mintDevToken(input: Record<string, unknown>) {
-  const secret = process.env.DEV_JWT_SECRET;
-  if (!secret) throw new Error("DEV_JWT_SECRET is not set");
-  const userId = String(input.user_id ?? "").trim();
-  const tenantId = String(input.tenant_id ?? "").trim();
-  if (!ID.test(userId) || !ID.test(tenantId)) return null;
-  const email = String(input.email ?? "").trim() || undefined;
-  const displayName = String(input.name ?? "").trim().slice(0, 100) || userId;
-  const now = Math.floor(Date.now() / 1000);
-  const token = await new SignJWT({ tenant_id: tenantId, email, name: displayName })
-    .setProtectedHeader({ alg: "HS256" })
-    .setSubject(userId)
-    .setIssuer(process.env.DEV_JWT_ISSUER ?? "searchsvc-dev")
-    .setAudience(process.env.DEV_JWT_AUDIENCE ?? "searchsvc")
-    .setIssuedAt(now)
-    .setExpirationTime(now + DEV_TTL_S)
-    .sign(new TextEncoder().encode(secret));
-  return { id: userId, name: displayName, email: email ?? null, accessToken: token, expiresAt: now + DEV_TTL_S };
-}
-
 // ---------------------------------------------------------------- OIDC token refresh
 // IdP access tokens are short-lived (often 5–60 min). Without refresh, a user
 // mid-upload is logged out (the upload queue pauses, but it shouldn't have to).
@@ -69,8 +46,6 @@ const refreshAccessToken = process.env.OIDC_ISSUER
   : null;
 
 const providers: NextAuthConfig["providers"] = [];
-// Credentials() reports id "credentials" (ours lives in .options), so track it here
-let devLoginEnabled = false;
 
 if (process.env.OIDC_ISSUER) {
   providers.push({
@@ -85,25 +60,22 @@ if (process.env.OIDC_ISSUER) {
   });
 }
 
-if (process.env.ALLOW_DEV_LOGIN === "true") {
-  if (process.env.NODE_ENV === "production" && process.env.DEV_LOGIN_IN_PRODUCTION_BUILD !== "true") {
-    console.warn("ALLOW_DEV_LOGIN is set in a production build without DEV_LOGIN_IN_PRODUCTION_BUILD=true; dev login disabled");
-  } else {
-    devLoginEnabled = true;
-    providers.push(
-      Credentials({
-        id: "dev",
-        name: "Development login",
-        credentials: { user_id: {}, tenant_id: {}, email: {}, name: {} },
-        authorize: (input) => mintDevToken(input ?? {}),
-      }),
-    );
-  }
+// Credentials() reports id "credentials" (ours lives in .options), so the flag is kept separately
+const devLogin = devLoginEnabled(process.env);
+if (devLogin) {
+  providers.push(
+    Credentials({
+      id: "dev",
+      name: "Development login",
+      credentials: { user_id: {}, tenant_id: {}, email: {}, name: {} },
+      authorize: (input) => mintDevToken(input ?? {}, process.env),
+    }),
+  );
 }
 
 export const config = {
   providers,
-  session: { strategy: "jwt", maxAge: DEV_TTL_S },
+  session: { strategy: "jwt", maxAge: DEV_TOKEN_TTL_S },
   pages: { signIn: "/login" },
   callbacks: {
     async jwt({ token, user, account }) {
@@ -134,11 +106,10 @@ export const config = {
         }
       }
       if (token.accessToken && !token.userId) {
-        // for UI decisions only (menus); the API re-verifies everything
-        const claims = decodeJwt(token.accessToken);
-        token.userId = String(claims.sub ?? "");
-        token.tenantId = String(claims.tenant_id ?? "");
-        token.roles = Array.isArray(claims.roles) ? claims.roles.map(String) : [];
+        const claims = uiClaims(token.accessToken); // for menus only: the API re-verifies everything
+        token.userId = claims.userId;
+        token.tenantId = claims.tenantId;
+        token.roles = claims.roles;
       }
       return token;
     },
@@ -159,5 +130,5 @@ export const { handlers, auth, signIn, signOut } = NextAuth(config);
 
 export const authProviders = {
   oidc: Boolean(process.env.OIDC_ISSUER),
-  dev: devLoginEnabled,
+  dev: devLogin,
 };

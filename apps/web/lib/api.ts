@@ -7,16 +7,14 @@ import { redirect } from "next/navigation";
 
 import { auth } from "@/auth";
 
+import { usableToken } from "@searchsvc/shared/auth";
 import { ApiError, forwardedClientIp, request, type RequestOptions } from "@searchsvc/shared/http";
 import { SESSION_EXPIRED } from "@searchsvc/shared/upload";
 
 const API_URL = process.env.API_URL ?? "http://localhost:8000";
 
 async function currentToken(): Promise<string | null> {
-  const session = await auth();
-  const token = session?.accessToken;
-  if (!token || (session.expiresAt && session.expiresAt * 1000 < Date.now())) return null;
-  return token;
+  return usableToken(await auth());
 }
 
 /** Pass the browser's address on to the API, which limits requests per client

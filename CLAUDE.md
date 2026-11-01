@@ -54,7 +54,7 @@ Always run the unit + integration suite after a change. Add tests with every cha
 - `searchsvc/admin.py` — AdminService (actions, CLI) / TenantAdmin (tenant_admin, own tenant) /
   PlatformAdmin (platform_admin, all tenants); `usage.py` — daily rollups + zero-filled series
 - npm workspaces (root `package.json`): `packages/shared` (`@searchsvc/shared`: `./http`, `./format`,
-  `./types`, `./upload`, `./oidc` — framework-free, strict-tsc'd and unit-tested with `tsx --test`)
+  `./types`, `./upload`, `./oidc`, `./auth` (dev tokens, dev-login switch, session token check) — framework-free, strict-tsc'd and unit-tested with `tsx --test`)
 - `packages/shared/src/upload/` — `UploadQueue` state machine (hash → init → POST/multipart transfer →
   complete → batched status polling), `transport.ts` (XHR), `store.ts` (IndexedDB resume), `errors.ts`
   (reason_code → message). `queue.test.ts` drives it against a fake server/transport.
@@ -182,9 +182,6 @@ uploads to SeaweedFS, Web Worker hashing, and the re-auth popup + `Next-Action` 
 
 ## Open items / next steps
 
-- Left over from the 2026-11-01 audit (its four bugs are fixed):
-  - Cleanups: `apps/*/auth.ts` and `apps/*/lib/api.ts` are near-copies (move shared parts to
-    `packages/shared`); the failed-status list exists 3× (export `FAILED_SERVER`).
 - Kafka consumer-lag metrics (add kafka-exporter).
 - Next apps: OIDC token refresh in admin-web (apps/web has it), Playwright for the admin console, a mock OIDC
   provider in compose, in-browser PDF preview, upload notifications (SSE instead of polling).

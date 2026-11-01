@@ -7,6 +7,7 @@ import { redirect } from "next/navigation";
 
 import { auth } from "@/auth";
 
+import { usableToken } from "@searchsvc/shared/auth";
 import { ApiError, forwardedClientIp, request, type RequestOptions } from "@searchsvc/shared/http";
 
 const API_URL = process.env.API_URL ?? "http://localhost:8001";
@@ -23,11 +24,8 @@ async function withClientIp(opts: RequestOptions): Promise<RequestOptions> {
 }
 
 export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T> {
-  const session = await auth();
-  const token = session?.accessToken;
-  if (!token || (session.expiresAt && session.expiresAt * 1000 < Date.now())) {
-    redirect("/login?expired=1");
-  }
+  const token = usableToken(await auth());
+  if (!token) redirect("/login?expired=1");
   try {
     return await request<T>(API_URL, token, path, await withClientIp(opts));
   } catch (err) {
