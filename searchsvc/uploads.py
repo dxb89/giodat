@@ -408,7 +408,9 @@ class UploadService:
         if rec.uploaded_by != user.user_id:
             raise Forbidden("only the uploader can complete this version")
 
-        if rec.upload_id:
+        # a retried complete (first response lost) finds the parts already assembled
+        # and the multipart upload gone: skip straight to queueing verification
+        if rec.upload_id and self.store.head(self.s.untrusted_bucket, rec.object_key) is None:
             listed = self.store.list_parts(self.s.untrusted_bucket, rec.object_key, rec.upload_id)
             have = {p["n"]: p["etag"] for p in listed}
             missing = [n for n in range(1, self._num_parts(rec) + 1) if n not in have]

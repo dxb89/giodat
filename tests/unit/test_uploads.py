@@ -178,6 +178,21 @@ def test_multipart_complete_assembles_parts(c, alice):
     assert c.store.get_bytes(c.settings.untrusted_bucket, key) == data
 
 
+def test_multipart_complete_retried_before_verification(c, alice):
+    # the first complete assembled the parts but its response was lost; the
+    # client retries while the file is still pending (the finalizer hasn't run)
+    data = bytes(range(256)) * 6  # 1536 bytes -> 4 parts
+    resp = c.uploads.init_upload(alice, init_body("big.txt", data), None)
+    size = resp["upload"]["part_size"]
+    for p in resp["upload"]["parts"]:
+        c.store.upload_url(p["url"], data[(p["n"] - 1) * size:p["n"] * size])
+    first = c.uploads.complete(alice, resp["file_id"])
+    again = c.uploads.complete(alice, resp["file_id"])
+    assert first["verification"] == again["verification"] == "queued"
+    c.finalizer.finalize(resp["file_id"], 1)
+    assert c.repo.get(resp["file_id"]).status == FileStatus.UPLOADED
+
+
 def test_multipart_missing_parts_reported_and_resumable(c, alice):
     data = b"y" * 1500
     resp = c.uploads.init_upload(alice, init_body("big.txt", data), None)
