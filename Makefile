@@ -1,4 +1,4 @@
-.PHONY: up down test test-fast e2e logs web-test web-e2e admin-e2e lock migrate
+.PHONY: up down test test-fast e2e logs web-test web-e2e admin-e2e alerts-test lock migrate
 up: lock
 	docker compose up -d --build
 down:
@@ -15,6 +15,8 @@ web-test:
 	npm install && npm test && npm run typecheck   # all JS workspaces
 web-e2e:
 	cd apps/web && npx playwright install chromium && npm run e2e   # needs `make up`
+alerts-test:   # unit tests for observability/alerts.yml (promtool from the Prometheus image)
+	docker run --rm -v "$(CURDIR)/observability:/obs:ro" --entrypoint promtool prom/prometheus:v2.54.1 test rules /obs/alerts.test.yml
 admin-e2e:
 	cd apps/admin-web && npx playwright install chromium && npm run e2e   # needs `make up`
 migrate:       # apply pending migrations to the compose database

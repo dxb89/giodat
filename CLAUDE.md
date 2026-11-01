@@ -177,7 +177,7 @@ WebKit skips the two download checks (`downloadsTextInline`: Linux WebKit shows 
 Admin console Playwright (`apps/admin-web/e2e`, 4 tests × 3 browsers, 60/60 over 5 runs): role gating, deactivate/
 activate/purge (typed confirm) with the API refusing the user and the audit log, tenant settings + suspend enforced.
 Consumer lag: Prometheus scrapes `kafka-exporter` (up); `kafka_consumergroup_lag_sum` per `searchsvc-*` stage group;
-`ConsumerLagGrowing` / `KafkaLagUnmonitored` loaded and healthy (`searchsvc-retrier` appears once it commits an offset).
+`ConsumerLagHigh` / `KafkaLagUnmonitored` loaded and healthy (`searchsvc-retrier` appears once it commits an offset).
 CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not CI's pinned 0.11.32).
 
 ## Unverified
@@ -194,7 +194,8 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
   (local builds against the overlay stack, across two token expiries; refresh tokens rotate). Real IdPs differ.
   Several Next instances need sticky sessions for refresh dedupe (see `packages/shared/src/oidc.ts`); the
   `deploy/edge-nginx.conf` web upstream does that (`hash $remote_addr consistent`), untested with real nginx.
-- The consumer-lag alerts have never fired: thresholds (100 messages, growing for 15 min) are untuned guesses.
+- Consumer-lag alerts: fire/no-fire cases are unit-tested (`make alerts-test`), but they've never fired on real lag;
+  the thresholds (over 100 messages for 15 min) are untuned until there's production traffic.
 - Downloads in WebKit/Safari: skipped in the browser tests (see above); Safari on macOS is expected
   to honor `Content-Disposition: attachment`, untested.
 - The CI workflows (`ci.yml`, `e2e.yml`) have never run: the repo has no remote. `ci.yml` triggers

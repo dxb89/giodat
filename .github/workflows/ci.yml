@@ -63,3 +63,12 @@ jobs:
           uv pip compile requirements.in -o /tmp/req.txt --generate-hashes --python-version 3.12 --quiet
           diff <(grep -v '^#' requirements.txt) <(grep -v '^#' /tmp/req.txt) \
             || { echo "adapter/requirements.txt is stale: run make lock"; exit 1; }
+
+  alerts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Alert rules unit tests (promtool)
+        run: >-
+          docker run --rm -v "$PWD/observability:/obs:ro" --entrypoint promtool
+          prom/prometheus:v2.54.1 test rules /obs/alerts.test.yml

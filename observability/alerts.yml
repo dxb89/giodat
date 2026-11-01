@@ -73,19 +73,17 @@ groups:
         annotations:
           summary: "{{ $labels.stage }} p95 above 60s"
 
-      # Lag = messages a stage hasn't processed yet. Short bursts are normal (uploads
-      # arrive in batches); lag that keeps growing means the stage can't keep up or is
-      # stuck. The retrier is left out: holding retries until they're due is its job
-      # (RetrierLagging covers it falling behind).
-      - alert: ConsumerLagGrowing
+      # Lag = messages a stage hasn't processed yet. Bursts drain within minutes;
+      # a backlog that hasn't cleared for 15 minutes means the stage is stuck (lag
+      # flat) or can't keep up (lag growing). The retrier is left out: holding
+      # retries until they're due is its job (RetrierLagging covers it).
+      - alert: ConsumerLagHigh
         expr: |
           sum by (consumergroup) (kafka_consumergroup_lag_sum{consumergroup=~"searchsvc-.*", consumergroup!="searchsvc-retrier"}) > 100
-          and
-          sum by (consumergroup) (delta(kafka_consumergroup_lag_sum{consumergroup=~"searchsvc-.*", consumergroup!="searchsvc-retrier"}[10m])) > 0
         for: 15m
         labels: {severity: ticket}
         annotations:
-          summary: "{{ $labels.consumergroup }} is {{ $value }} messages behind and falling further behind: add workers or check the stage"
+          summary: "{{ $labels.consumergroup }} has been over 100 messages behind for 15m ({{ $value }} now): the stage is stuck or too slow"
 
       - alert: KafkaLagUnmonitored
         expr: up{job="kafka"} == 0

@@ -1,0 +1,47 @@
+# Unit tests for alerts.yml (synthetic series, no stack needed):
+#   make alerts-test
+rule_files: [alerts.yml]
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      # stuck: the index worker is down with 500 messages queued and nothing new arriving
+      - series: 'kafka_consumergroup_lag_sum{consumergroup="searchsvc-index", topic="files.extracted"}'
+        values: '500x40'
+      # a burst of uploads that the scan stage drains in a few minutes
+      - series: 'kafka_consumergroup_lag_sum{consumergroup="searchsvc-scan", topic="files.uploaded"}'
+        values: '400 300 200 100 0x36'
+      # held retries: normal for the retrier
+      - series: 'kafka_consumergroup_lag_sum{consumergroup="searchsvc-retrier", topic="files.retry.10m"}'
+        values: '500x40'
+      - series: 'up{job="kafka", instance="kafka-exporter:9308"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 10m           # still within 15 min: nothing yet
+        alertname: ConsumerLagHigh
+        exp_alerts: []
+      - eval_time: 20m           # only the stuck stage
+        alertname: ConsumerLagHigh
+        exp_alerts:
+          - exp_labels: {severity: ticket, consumergroup: searchsvc-index}
+            exp_annotations:
+              summary: "searchsvc-index has been over 100 messages behind for 15m (500 now): the stage is stuck or too slow"
+      - eval_time: 20m
+        alertname: KafkaLagUnmonitored
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="kafka", instance="kafka-exporter:9308"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: KafkaLagUnmonitored
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: KafkaLagUnmonitored
+        exp_alerts:
+          - exp_labels: {severity: ticket, job: kafka, instance: "kafka-exporter:9308"}
+            exp_annotations:
+              summary: "kafka-exporter is down: consumer lag isn't being measured"
