@@ -3,7 +3,7 @@ import Link from "next/link";
 import { formatBytes, relativeTime } from "@searchsvc/shared/format";
 import type { ApiError } from "@searchsvc/shared/http";
 import type { FileItem } from "@searchsvc/shared/types";
-import { processingLabel, reasonMessage } from "@searchsvc/shared/upload";
+import { FAILED_SERVER, processingLabel, reasonMessage } from "@searchsvc/shared/upload";
 
 const TYPE_LABELS: Record<string, string> = {
   "application/pdf": "PDF",
@@ -16,11 +16,9 @@ export function typeLabel(mime: string): string {
   return TYPE_LABELS[mime] ?? mime;
 }
 
-const FAILED = ["rejected", "failed", "expired"];
-
 export function StatusBadge({ file }: { file: Pick<FileItem, "status" | "reason_code" | "reason" | "current_version" | "version"> }) {
   if (file.status === "indexed") return <span className="badge ok">Ready</span>;
-  if (FAILED.includes(file.status)) {
+  if (FAILED_SERVER.has(file.status)) {
     const msg = reasonMessage(file.reason_code, file.reason);
     // a failed *new version* doesn't make the file unusable
     return (
@@ -57,7 +55,7 @@ export function FileTable({ files, showOwner = false }: { files: FileItem[]; sho
             <td className="nowrap">{formatBytes(f.size)}</td>
             <td>
               <StatusBadge file={f} />
-              {FAILED.includes(f.status) ? (
+              {FAILED_SERVER.has(f.status) ? (
                 <div className="muted small">{reasonMessage(f.reason_code, f.reason)}</div>
               ) : null}
             </td>

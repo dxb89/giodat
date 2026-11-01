@@ -8,7 +8,7 @@ import { tryApi } from "@/lib/api";
 import { formatBytes, formatTime, relativeTime } from "@searchsvc/shared/format";
 import { ApiError } from "@searchsvc/shared/http";
 import type { AuditEvent, FileItem, FileVersion, ShareEntry } from "@searchsvc/shared/types";
-import { reasonMessage } from "@searchsvc/shared/upload";
+import { FAILED_SERVER, reasonMessage } from "@searchsvc/shared/upload";
 
 type Props = {
   params: Promise<{ id: string }>;
@@ -41,7 +41,7 @@ export default async function FilePage({ params, searchParams }: Props) {
     isOwner ? tryApi<{ shares: ShareEntry[] }>(`/v1/files/${fid}/shares`) : null,
     canWrite ? tryApi<{ events: AuditEvent[] }>(`/v1/files/${fid}/activity`, { query: { limit: 20 } }) : null,
   ]);
-  const failedLatest = ["rejected", "failed", "expired"].includes(file.status);
+  const failedLatest = FAILED_SERVER.has(file.status);
 
   return (
     <>

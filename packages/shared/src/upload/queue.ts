@@ -30,7 +30,8 @@ export const TERMINAL_STATES: ReadonlySet<UploadState> = new Set([
   "ready", "duplicate", "rejected", "failed", "canceled", "conflict",
 ]);
 const ACTIVE_STATES: ReadonlySet<UploadState> = new Set(["hashing", "starting", "uploading", "completing"]);
-const FAILED_SERVER = new Set(["rejected", "failed", "expired"]);
+/** Server statuses that mean a version failed (shared by the queue and the UI). */
+export const FAILED_SERVER: ReadonlySet<string> = new Set(["rejected", "failed", "expired"]);
 /** Max ids per GET /v1/uploads?ids= (server limit). */
 export const STATUS_BATCH = 100;
 
