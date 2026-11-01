@@ -7,19 +7,19 @@ import { redirect } from "next/navigation";
 
 import { auth } from "@/auth";
 
-import { ApiError, request, type RequestOptions } from "@searchsvc/shared/http";
+import { ApiError, forwardedClientIp, request, type RequestOptions } from "@searchsvc/shared/http";
 
 const API_URL = process.env.API_URL ?? "http://localhost:8001";
 
 /** Pass the browser's address on to the API, which limits requests per client
  *  IP before checking tokens. Without it every user would share this server's
  *  address (one user's expired tokens could lock everyone out). The API only
- *  believes it when this server is in its TRUSTED_PROXIES. */
+ *  believes it when this server is in its TRUSTED_PROXIES, and it's only right
+ *  when a proxy in front of this server sets X-Forwarded-For (see forwardedClientIp). */
 async function withClientIp(opts: RequestOptions): Promise<RequestOptions> {
-  const h = await headers();
-  const forwarded = h.get("x-forwarded-for") ?? h.get("x-real-ip");
-  if (!forwarded) return opts;
-  return { ...opts, headers: { ...opts.headers, "X-Forwarded-For": forwarded.slice(0, 512) } };
+  const ip = forwardedClientIp((await headers()).get("x-forwarded-for"));
+  if (!ip) return opts;
+  return { ...opts, headers: { ...opts.headers, "X-Forwarded-For": ip } };
 }
 
 export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T> {

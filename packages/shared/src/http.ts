@@ -83,3 +83,13 @@ export async function request<T>(
   }
   return data as T;
 }
+
+/** The client address a Next server should pass on to the API: the *last*
+ *  X-Forwarded-For hop, the one the proxy in front of it added. Anything
+ *  earlier (and X-Real-IP) arrives from the browser and can be forged; Next.js
+ *  keeps a browser-sent X-Forwarded-For as is. So the web apps must sit behind
+ *  a proxy that sets or appends it (deploy/edge-nginx.conf). */
+export function forwardedClientIp(xForwardedFor: string | null | undefined): string | null {
+  const last = (xForwardedFor ?? "").split(",").pop()?.trim() ?? "";
+  return last && last.length <= 45 ? last : null; // 45: longest textual IPv6 address
+}

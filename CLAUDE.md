@@ -106,7 +106,9 @@ Always run the unit + integration suite after a change. Add tests with every cha
     `/metrics` lives on `METRICS_PORT`, not the API port; `/docs` only with `API_DOCS_ENABLED`.
     Per-IP limits run **before** token verification (`IpGuard`, `api.ip_guard` middleware); keep
     limiter I/O off the event loop (`anyio.to_thread`). Client IP = rightmost non-`TRUSTED_PROXIES`
-    hop of X-Forwarded-For; web apps forward the browser's IP (`withClientIp` in their `lib/api.ts`).
+    hop of X-Forwarded-For; web apps forward the browser's IP (`withClientIp` in their `lib/api.ts`):
+    only the *last* hop (`forwardedClientIp`), because Next.js keeps a browser-sent X-Forwarded-For.
+    So a proxy in front of the web apps must *replace* it (`$remote_addr`, `deploy/edge-nginx.conf`).
 12. **Next apps:** API tokens stay server-side (server components/actions only; `/api/auth/session`
     is blocked in `middleware.ts`). Never call the API from client components; the only browser→
     elsewhere traffic is file bytes to storage (presigned) and downloads from the download origin.
@@ -166,8 +168,9 @@ uploads to SeaweedFS, Web Worker hashing, and the re-auth popup + `Next-Action` 
 
 - The Anthropic API call in `ask.py` (`test_ask_end_to_end` passed, but not necessarily with
   `ANTHROPIC_API_KEY` set; otherwise only a mocked HTTP session).
-- `deploy/edge-nginx.conf` (not used by compose; never run through `nginx -t`), Next.js forwarding of
-  `x-forwarded-for` (`next/headers`).
+- `deploy/edge-nginx.conf` (not used by compose; never run through `nginx -t`; its web-app block that
+  replaces `X-Forwarded-For` is untested). Compose exposes the web apps directly, so there a browser can
+  still choose the forwarded address (local dev only).
 - In a browser: folder drag-drop (`webkitGetAsEntry`; tests use the file input), admin-web pages/charts
   (no Playwright suite; its dev-login fix is only type-checked and built).
 - OIDC refresh against a real IdP (refresh logic is unit-tested with a fake IdP; the Auth.js wiring isn't).
@@ -179,10 +182,6 @@ uploads to SeaweedFS, Web Worker hashing, and the re-auth popup + `Next-Action` 
 ## Open items / next steps
 
 - Known bugs from the 2026-11-01 audit (not fixed yet):
-  - Client IP is forgeable through the web apps: Next.js keeps a browser-sent `X-Forwarded-For`
-    (`??=`), `withClientIp` forwards it (and `x-real-ip`), and the API trusts the web container. A user
-    can lock an office IP out via the auth-failure bucket or dodge per-IP limits. Front the web apps with
-    a proxy that sets `X-Forwarded-For $remote_addr`; forward only the last hop.
   - Email change to an address an old account still holds: `IdentityService._load` → `update_account`
     hits the unique (tenant, lower(email)) index → 500 on every request. Memory adapter doesn't mirror it.
   - `find_dedupe` matches old (non-current) versions: re-uploading v1's content as a new file is reported

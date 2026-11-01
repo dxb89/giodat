@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { ApiError, buildUrl, request } from "./http.ts";
+import { ApiError, buildUrl, forwardedClientIp, request } from "./http.ts";
 
 type Call = { url: string; init: RequestInit };
 
@@ -61,4 +61,15 @@ test("extra headers are sent but can't override the bearer token", async () => {
   const h = calls[0].init.headers as Record<string, string>;
   assert.equal(h["If-Match"], "3");
   assert.equal(h.Authorization, "Bearer tok");
+});
+
+test("forwardedClientIp: only the hop the nearest proxy added", () => {
+  assert.equal(forwardedClientIp("203.0.113.7"), "203.0.113.7");
+  // a browser-sent value first, the proxy's append last: the forged part is dropped
+  assert.equal(forwardedClientIp("1.2.3.4, 203.0.113.7"), "203.0.113.7");
+  assert.equal(forwardedClientIp(" 2001:db8::1 "), "2001:db8::1");
+  assert.equal(forwardedClientIp(null), null);
+  assert.equal(forwardedClientIp(""), null);
+  assert.equal(forwardedClientIp("203.0.113.7, "), null); // empty last hop: trust nothing
+  assert.equal(forwardedClientIp("x".repeat(46)), null);
 });

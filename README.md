@@ -282,6 +282,7 @@ Token buckets in Redis (one atomic Lua script per check, using Redis server time
 - IPv6 clients are limited per /64.
 - `X-Forwarded-For` is only believed from `TRUSTED_PROXIES` (CIDRs); the client is the rightmost address that isn't a trusted proxy.
 - The web apps call the API from their own servers and forward the browser's address. **List them in `TRUSTED_PROXIES`.** Otherwise all their users share one bucket. Use `IP_LIMIT_EXEMPT` for internal callers that can't forward one.
+- **Put a proxy in front of the web apps that replaces `X-Forwarded-For` with the client address** (`proxy_set_header X-Forwarded-For $remote_addr`, see `deploy/edge-nginx.conf`). The web apps forward only the last hop, but Next.js keeps whatever `X-Forwarded-For` the browser sent, so without such a proxy a user can pick any address: dodge the per-IP limits, or fill another address's auth-failure bucket and lock its users out.
 - The cheapest place to drop floods is still the edge. `deploy/edge-nginx.conf` has an nginx example with `limit_req`, real-IP handling, and blocking `/metrics` and `/docs`.
 
 Override with `RATE_<GROUP>_<USER|TENANT>="per_minute/burst"`, e.g. `RATE_SEARCH_USER=60/20`. Responses carry `X-RateLimit-Limit` / `X-RateLimit-Remaining`; rejections are `429` with `Retry-After`. If Redis is unreachable the limiter fails open by default (`RATE_LIMIT_FAIL_OPEN`), so a Redis outage doesn't take the API down.
