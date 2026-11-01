@@ -28,13 +28,18 @@ async function withClientIp(opts: RequestOptions): Promise<RequestOptions> {
   return { ...opts, headers: { ...opts.headers, "X-Forwarded-For": ip } };
 }
 
+async function signInAgain(): Promise<never> {
+  const here = (await headers()).get("x-pathname") ?? "/files"; // set by middleware.ts
+  redirect(`/login?expired=1&next=${encodeURIComponent(here)}`);
+}
+
 export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   const token = await currentToken();
-  if (!token) redirect("/login?expired=1");
+  if (!token) return signInAgain();
   try {
     return await request<T>(API_URL, token, path, await withClientIp(opts));
   } catch (err) {
-    if (err instanceof ApiError && err.isAuth) redirect("/login?expired=1");
+    if (err instanceof ApiError && err.isAuth) return signInAgain();
     throw err;
   }
 }

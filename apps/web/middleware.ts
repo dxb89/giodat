@@ -21,7 +21,10 @@ export default auth((req) => {
     if (req.method === "GET" && pathname !== "/") login.searchParams.set("next", pathname + req.nextUrl.search);
     return NextResponse.redirect(login);
   }
-  return NextResponse.next();
+  // lib/api.ts sends an expired session back here after sign-in (always set, so never the browser's)
+  const headers = new Headers(req.headers);
+  headers.set("x-pathname", pathname + req.nextUrl.search);
+  return NextResponse.next({ request: { headers } });
 });
 
 export const config = {
