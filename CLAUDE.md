@@ -164,6 +164,9 @@ FastAPI tests in `tests/unit/test_api.py` run. Both Next apps pass `npm run type
 Playwright (`apps/web/e2e`): all 13 tests pass in Chromium against a local production build of `apps/web`
 (`WEB_URL=http://localhost:5173`, an origin `seaweedfs/cors.json` allows) plus the stack, covering browser
 uploads to SeaweedFS, Web Worker hashing, and the re-auth popup + `Next-Action` bypass with dev login.
+The same 13 pass in Firefox. Admin console (local build, dev login as tenant + platform admin): every page
+(`/`, users, audit, usage, platform, platform/[tenant]) renders with its charts, no errors or 5xx.
+CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not CI's pinned 0.11.32).
 
 ## Unverified
 
@@ -172,13 +175,15 @@ uploads to SeaweedFS, Web Worker hashing, and the re-auth popup + `Next-Action` 
 - `deploy/edge-nginx.conf` (not used by compose; never run through `nginx -t`; its web-app block that
   replaces `X-Forwarded-For` is untested). Compose exposes the web apps directly, so there a browser can
   still choose the forwarded address (local dev only).
-- In a browser: folder drag-drop (`webkitGetAsEntry`; tests use the file input), admin-web pages/charts
-  (no Playwright suite; its dev-login fix is only type-checked and built).
+- In a browser: folder drag-drop (`webkitGetAsEntry` can't be faked by Playwright; tests use the file
+  input). Admin console actions (deactivate, purge, suspend) beyond rendering; it has no Playwright suite.
 - OIDC refresh against a real IdP (refresh logic is unit-tested with a fake IdP; the Auth.js wiring isn't).
   Several Next instances need sticky sessions for refresh dedupe (see `packages/shared/src/oidc.ts`).
-- Playwright in Firefox and WebKit (`npm run e2e:all -w apps/web`), and `make web-e2e` against the
-  rebuilt `web` container (the Chromium pass above used a local build).
-- The CI workflows (`ci.yml`, `e2e.yml`) have never run.
+- Playwright in WebKit: this machine lacks its system libraries
+  (`cd apps/web && sudo env "PATH=$PATH" npx playwright install-deps webkit`). Also `make web-e2e`
+  against the rebuilt `web` container (the passes above used a local build).
+- The CI workflows (`ci.yml`, `e2e.yml`) have never run: the repo has no remote. `ci.yml` triggers
+  pushes on `main`, but the working branch is `master`. Not linted with `actionlint`.
 
 ## Open items / next steps
 

@@ -57,6 +57,9 @@ jobs:
       - name: adapter/requirements.txt is up to date with requirements.in
         run: |
           cd adapter
+          # start from the committed pins: uv keeps them as preferences, so only a change to
+          # requirements.in fails this (a fresh compile would fail on every upstream release)
+          cp requirements.txt /tmp/req.txt
           uv pip compile requirements.in -o /tmp/req.txt --generate-hashes --python-version 3.12 --quiet
           diff <(grep -v '^#' requirements.txt) <(grep -v '^#' /tmp/req.txt) \
             || { echo "adapter/requirements.txt is stale: run make lock"; exit 1; }
