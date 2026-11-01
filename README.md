@@ -23,7 +23,7 @@ client ──POST /v1/uploads──► API ──presigned URL──► client �
    failures       ─► files.dlq
 ```
 
-`POST /complete` never reads the object: it finalizes multipart if needed, does a `HEAD`, queues a finalize request and returns `202` with `"verification": "queued"`. The finalizer worker verifies size and SHA-256. With `S3_SIGN_CHECKSUM=true` (AWS S3) the store rejects bad bytes on `PUT` and stores the checksum, so verification is a single `HEAD`. Otherwise (SeaweedFS), the worker streams and hashes the object.
+`POST /complete` never reads the object: it finalizes multipart if needed, does a `HEAD`, queues a finalize request and returns `202` with `"verification": "queued"`. Retrying it is safe: if the parts were already assembled, it just queues verification again. The finalizer worker verifies size and SHA-256. With `S3_SIGN_CHECKSUM=true` (AWS S3) the store rejects bad bytes on `PUT` and stores the checksum, so verification is a single `HEAD`. Otherwise (SeaweedFS), the worker streams and hashes the object.
 
 Every stage is idempotent: it checks the record's status, does its work, and advances with a conditional `UPDATE ... WHERE status = ANY(...)`. Redelivered messages are no-ops.
 
@@ -44,7 +44,7 @@ Every stage is idempotent: it checks the record's status, does its work, and adv
 | `migrations/` | Postgres schema (applied on first Postgres start) |
 | `tests/unit`, `tests/integration` | run anywhere, no infrastructure |
 | `tests/e2e` | run against the compose stack |
-| `packages/shared` | TypeScript shared by the web apps: API client, formatting, types, the upload engine |
+| `packages/shared` | TypeScript shared by the web apps: API client, formatting, types, the upload engine, sign-in helpers (dev tokens, OIDC refresh) |
 | `apps/web` | end-user Next.js app (http://localhost:3001) |
 | `apps/admin-web` | admin console (http://localhost:3000) |
 
