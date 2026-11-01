@@ -50,6 +50,11 @@ jobs:
         env:
           CI: "true"
 
+      - name: Admin console e2e (Playwright, Chromium)
+        run: npm run e2e -w apps/admin-web
+        env:
+          CI: "true"
+
       - name: Upload Playwright report (traces, videos, screenshots)
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4

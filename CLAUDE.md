@@ -22,6 +22,7 @@ python -m searchsvc admin --help             # tenant/user admin (run inside an 
 npm install && npm test && npm run typecheck      # JS workspaces: packages/shared, apps/web, apps/admin-web
 npm run dev -w apps/web                      # user app on :3001 (admin console: -w apps/admin-web, :3000)
 make web-e2e                                 # Playwright browser tests against the running stack
+make admin-e2e                               # admin console Playwright suite (apps/admin-web/e2e)
 docker compose -f docker-compose.yml -f docker-compose.oidc.yml up -d   # SSO via a mock OIDC provider (dev login off)
 ```
 
@@ -173,6 +174,8 @@ All 39 (13 × Chromium, Firefox, WebKit) pass against the rebuilt `web` containe
 after the Node.js-runtime middleware change, with `make e2e` 30/30;
 WebKit skips the two download checks (`downloadsTextInline`: Linux WebKit shows text/plain attachments inline). Admin console (local build, dev login as tenant + platform admin): every page
 (`/`, users, audit, usage, platform, platform/[tenant]) renders with its charts, no errors or 5xx.
+Admin console Playwright (`apps/admin-web/e2e`, 4 tests × 3 browsers, 60/60 over 5 runs): role gating, deactivate/
+activate/purge (typed confirm) with the API refusing the user and the audit log, tenant settings + suspend enforced.
 CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not CI's pinned 0.11.32).
 
 ## Unverified
@@ -183,7 +186,7 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
   replaces `X-Forwarded-For` is untested). Compose exposes the web apps directly, so there a browser can
   still choose the forwarded address (local dev only).
 - In a browser: folder drag-drop (`webkitGetAsEntry` can't be faked by Playwright; tests use the file
-  input). Admin console actions (deactivate, purge, suspend) beyond rendering; it has no Playwright suite.
+  input).
 - OIDC refresh against a real IdP (refresh logic is unit-tested with a fake IdP; the Auth.js wiring isn't).
   With the mock-provider overlay (`docker-compose.oidc.yml`) SSO sign-in and quiet refresh work in both apps
   (local builds against the overlay stack, across two token expiries; refresh tokens rotate). Real IdPs differ.
@@ -197,7 +200,7 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
 ## Open items / next steps
 
 - Kafka consumer-lag metrics (add kafka-exporter).
-- Next apps: Playwright for the admin console, in-browser PDF preview, upload notifications (SSE instead of polling).
+- Next apps: in-browser PDF preview, upload notifications (SSE instead of polling).
 - OIDC: a token refresh against a real IdP is still unchecked (use the mock-provider overlay first, then
   your IdP). Several instances of either Next app need sticky sessions (refreshes are deduplicated per
   process; an IdP that rotates refresh tokens may sign a user out if two instances present one): the

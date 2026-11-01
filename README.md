@@ -332,6 +332,7 @@ TEST_DATABASE_URL=postgresql://postgres:dev@localhost:5432/postgres uv run pytes
 docker compose up -d --build
 make e2e                                   # = E2E_API_URL=http://localhost:8000 uv run pytest tests/e2e -m e2e
 make web-e2e                               # Playwright: the web app in a real browser
+make admin-e2e                             # Playwright: the admin console
 ```
 
 Run e2e from the host, as your own user (no sudo): presigned URLs are signed for `localhost:8333`.
