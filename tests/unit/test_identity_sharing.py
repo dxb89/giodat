@@ -75,6 +75,17 @@ def test_duplicate_email_in_tenant_does_not_block_login(c):
     assert ident.account.email is None  # first owner of the address keeps it
 
 
+def test_email_change_to_a_taken_address_does_not_block_login(c):
+    # e.g. the IdP renames a user to an address a former colleague's account still holds
+    c.identity.resolve(BOB)
+    c.identity.resolve(User("carol", "acme", email="carol@acme.com"))
+    c.identity.invalidate()
+    ident = c.identity.resolve(User("carol", "acme", email="bob@acme.com", name="Carol C"))
+    assert ident.account.email == "carol@acme.com"  # the address stays with its first owner
+    assert ident.account.display_name == "Carol C"  # other profile changes still apply
+    assert c.repo.find_account_by_email("acme", "bob@acme.com").user_id == "bob"
+
+
 def test_rate_multiplier_scales_limits(c):
     from searchsvc.config import RateLimit
     c.identity.resolve(ALICE)

@@ -354,9 +354,12 @@ class PostgresRepo:
         if not fields:
             return False
         sets = ", ".join(f"{k} = %s" for k in fields)
-        with self.pool.connection() as conn:
-            cur = conn.execute(f"UPDATE {table} SET {sets} WHERE {key_col} = %s",
-                               [_value(v) for v in fields.values()] + [key])
+        try:
+            with self.pool.connection() as conn:
+                cur = conn.execute(f"UPDATE {table} SET {sets} WHERE {key_col} = %s",
+                                   [_value(v) for v in fields.values()] + [key])
+        except self._unique_violation as exc:
+            raise Conflict(f"{table}: a unique value is already taken") from exc
         return cur.rowcount == 1
 
     # ================================================================ shares

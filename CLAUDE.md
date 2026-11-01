@@ -182,8 +182,6 @@ uploads to SeaweedFS, Web Worker hashing, and the re-auth popup + `Next-Action` 
 ## Open items / next steps
 
 - Known bugs from the 2026-11-01 audit (not fixed yet):
-  - Email change to an address an old account still holds: `IdentityService._load` → `update_account`
-    hits the unique (tenant, lower(email)) index → 500 on every request. Memory adapter doesn't mirror it.
   - `find_dedupe` matches old (non-current) versions: re-uploading v1's content as a new file is reported
     "Already uploaded" though search/download serve only the current version.
   - `Uploader.tsx` refresh: a file that fails or is blocked while processing leaves both counts at 0, so

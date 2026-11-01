@@ -546,6 +546,10 @@ class MemoryRepo:
             a = self.accounts.get(user_id)
             if not a:
                 return False
+            email = fields.get("email")
+            if email and any(o.user_id != user_id and o.tenant_id == a.tenant_id
+                             and (o.email or "").lower() == email.lower() for o in self.accounts.values()):
+                raise Conflict("users: a unique value is already taken")  # unique (tenant, lower(email))
             for k, v in fields.items():
                 setattr(a, k, v)
             return True

@@ -16,7 +16,7 @@ from typing import Callable, Optional
 
 from .config import RateLimit, Settings
 from .domain import (
-    Account, AccountStatus, Forbidden, Tenant, TenantStatus, User, normalize_email,
+    Account, AccountStatus, Conflict, Forbidden, Tenant, TenantStatus, User, normalize_email,
 )
 from .ports import DirectoryRepo
 
@@ -94,7 +94,14 @@ class IdentityService:
             if now - account.last_seen_at > self.s.last_seen_resolution_s:
                 changes["last_seen_at"] = now  # coarse: avoid a write per request
             if changes:
-                self.directory.update_account(user.user_id, **changes)
+                try:
+                    self.directory.update_account(user.user_id, **changes)
+                except Conflict:
+                    # another account in the tenant holds that address (unique per
+                    # tenant): keep ours, as create_account does, and apply the rest
+                    changes.pop("email")
+                    if changes:
+                        self.directory.update_account(user.user_id, **changes)
                 account = self.directory.get_account(user.user_id)
         return tenant, account
 
