@@ -14,7 +14,7 @@ npm run dev -w apps/web              # http://localhost:3001
 ```
 
 The API (`make up` or `python -m searchsvc api`) must be on `API_URL`. With
-`ALLOW_DEV_LOGIN=1` the login page offers a dev form that mints a JWT signed
+`ALLOW_DEV_LOGIN=true` the login page offers a dev form that mints a JWT signed
 with `DEV_JWT_SECRET` (must match the API's).
 
 ## How it's put together

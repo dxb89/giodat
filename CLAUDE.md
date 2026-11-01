@@ -146,6 +146,8 @@ Always run the unit + integration suite after a change. Add tests with every cha
   `@pytest.mark.memory_only` (avoid adding more; assert through public methods).
 - CI sets `SEARCHSVC_REQUIRE_POSTGRES=1`, so the Postgres variants can't silently skip.
 - `tests/unit/test_migrate.py` covers the tool and upgrading a database with data (005's move).
+- Hybrid search always returns the nearest documents (no similarity cutoff), so browser tests check
+  `expectNotInResults` (a word absent from results), not "No matches.", unless the user has no documents.
 
 ## Verified (2026-11-01)
 
@@ -156,6 +158,9 @@ ClamAV (EICAR), Redis rate limits, `/readyz` against every dependency, metrics o
 guard, storage CORS and the platform-API switch. Unit + integration: 563 passed on both backends with
 real psycopg against Postgres 16; migrations 001–007 applied by the compose `migrate` service; the
 FastAPI tests in `tests/unit/test_api.py` run. Both Next apps pass `npm run typecheck` and `npm run build`.
+Playwright (`apps/web/e2e`): all 13 tests pass in Chromium against a local production build of `apps/web`
+(`WEB_URL=http://localhost:5173`, an origin `seaweedfs/cors.json` allows) plus the stack, covering browser
+uploads to SeaweedFS, Web Worker hashing, and the re-auth popup + `Next-Action` bypass with dev login.
 
 ## Unverified
 
@@ -163,17 +168,29 @@ FastAPI tests in `tests/unit/test_api.py` run. Both Next apps pass `npm run type
   `ANTHROPIC_API_KEY` set; otherwise only a mocked HTTP session).
 - `deploy/edge-nginx.conf` (not used by compose; never run through `nginx -t`), Next.js forwarding of
   `x-forwarded-for` (`next/headers`).
-- The Next apps in a real browser: Web Worker bundling of `lib/hash.worker.ts`, folder drag-drop
-  (`webkitGetAsEntry`), XHR uploads to SeaweedFS from the browser, admin-web pages/charts.
-- Re-auth popup + `Next-Action` middleware bypass + OIDC refresh against a real IdP (refresh logic is
-  unit-tested with a fake IdP; the Auth.js wiring isn't). Several Next instances need sticky sessions
-  for refresh dedupe (see `packages/shared/src/oidc.ts`).
-- Playwright suite (`apps/web/e2e`, 13 tests × 3 browsers): loads (`playwright test --list`) but has never
-  run against the stack (`make web-e2e`). First run will likely need selector/timing fixes.
+- In a browser: folder drag-drop (`webkitGetAsEntry`; tests use the file input), admin-web pages/charts
+  (no Playwright suite; its dev-login fix is only type-checked and built).
+- OIDC refresh against a real IdP (refresh logic is unit-tested with a fake IdP; the Auth.js wiring isn't).
+  Several Next instances need sticky sessions for refresh dedupe (see `packages/shared/src/oidc.ts`).
+- Playwright in Firefox and WebKit (`npm run e2e:all -w apps/web`), and `make web-e2e` against the
+  rebuilt `web` container (the Chromium pass above used a local build).
 - The CI workflows (`ci.yml`, `e2e.yml`) have never run.
 
 ## Open items / next steps
 
+- Known bugs from the 2026-11-01 audit (not fixed yet):
+  - Client IP is forgeable through the web apps: Next.js keeps a browser-sent `X-Forwarded-For`
+    (`??=`), `withClientIp` forwards it (and `x-real-ip`), and the API trusts the web container. A user
+    can lock an office IP out via the auth-failure bucket or dodge per-IP limits. Front the web apps with
+    a proxy that sets `X-Forwarded-For $remote_addr`; forward only the last hop.
+  - Email change to an address an old account still holds: `IdentityService._load` → `update_account`
+    hits the unique (tenant, lower(email)) index → 500 on every request. Memory adapter doesn't mirror it.
+  - `find_dedupe` matches old (non-current) versions: re-uploading v1's content as a new file is reported
+    "Already uploaded" though search/download serve only the current version.
+  - `Uploader.tsx` refresh: a file that fails or is blocked while processing leaves both counts at 0, so
+    the server-rendered list keeps showing "Scanning for threats…".
+  - Cleanups: `apps/*/auth.ts` and `apps/*/lib/api.ts` are near-copies (move shared parts to
+    `packages/shared`); the failed-status list exists 3× (export `FAILED_SERVER`).
 - Kafka consumer-lag metrics (add kafka-exporter).
 - Next apps: OIDC token refresh in admin-web (apps/web has it), Playwright for the admin console, a mock OIDC
   provider in compose, in-browser PDF preview, upload notifications (SSE instead of polling).

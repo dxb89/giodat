@@ -52,6 +52,8 @@ Every stage is idempotent: it checks the record's status, does its work, and adv
 
 ```bash
 make up                             # generates lock files if missing, then docker compose up --build
+                                    # (locks are committed, so `docker compose up -d --build` works too;
+                                    # prefix either with sudo if your user can't reach Docker)
                                     # first start: ClamAV needs a few minutes to load signatures
 curl localhost:8000/healthz
 open http://localhost:3001          # user app: dev login, upload, search, ask
@@ -312,12 +314,21 @@ Files larger than `MULTIPART_THRESHOLD` get `upload.type = "multipart"` with one
 uv sync
 uv run pytest tests/unit tests/integration # memory + Postgres backends
 SEARCHSVC_TEST_BACKENDS=memory uv run pytest   # in-memory only (fast, nothing else needed)
+# Postgres variants against the compose database (no Docker access needed; uses its own temp DB):
+TEST_DATABASE_URL=postgresql://postgres:dev@localhost:5432/postgres uv run pytest tests/unit tests/integration
 docker compose up -d --build
-E2E_API_URL=http://localhost:8000 pytest tests/e2e -m e2e
+uv run make e2e                            # = E2E_API_URL=http://localhost:8000 pytest tests/e2e -m e2e
 make web-e2e                               # Playwright: the web app in a real browser
 ```
 
-Run e2e from the host: presigned URLs are signed for `localhost:8333`.
+Run e2e from the host, as your own user (no sudo): presigned URLs are signed for `localhost:8333`.
+
+Playwright's first run on Linux may need the browser's system libraries, once. `sudo` resets `PATH`,
+so an nvm-installed `npx` must be passed through:
+
+```bash
+cd apps/web && sudo env "PATH=$PATH" npx playwright install-deps chromium
+```
 
 **Both repository backends, one suite.** Every service test runs against the in-memory repository and the real Postgres adapter. The Postgres side uses a temporary database migrated with the real migration tool, found in this order:
 
@@ -397,5 +408,4 @@ Scale the API with more processes or replicas. Keep `DB_POOL_MAX × processes` u
 ## Known limitations
 
 - OCR (tesseract) runs in the worker process, not inside the extraction sandbox.
-- File versioning exists in the data model and index (`delete_file(below_version=...)`), but the API always creates a new file.
 - Keep `MAX_FILE_BYTES` under ClamAV's `StreamMaxLength` (25 MB default), or raise both.
