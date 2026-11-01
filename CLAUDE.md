@@ -169,7 +169,8 @@ FastAPI tests in `tests/unit/test_api.py` run. Both Next apps pass `npm run type
 Playwright (`apps/web/e2e`): all 13 tests pass in Chromium against a local production build of `apps/web`
 (`WEB_URL=http://localhost:5173`, an origin `seaweedfs/cors.json` allows) plus the stack, covering browser
 uploads to SeaweedFS, Web Worker hashing, and the re-auth popup + `Next-Action` bypass with dev login.
-All 39 (13 × Chromium, Firefox, WebKit) pass against the rebuilt `web` container (`npm run e2e:all -w apps/web`);
+All 39 (13 × Chromium, Firefox, WebKit) pass against the rebuilt `web` container (`npm run e2e:all -w apps/web`), again
+after the Node.js-runtime middleware change, with `make e2e` 30/30;
 WebKit skips the two download checks (`downloadsTextInline`: Linux WebKit shows text/plain attachments inline). Admin console (local build, dev login as tenant + platform admin): every page
 (`/`, users, audit, usage, platform, platform/[tenant]) renders with its charts, no errors or 5xx.
 CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not CI's pinned 0.11.32).
@@ -186,7 +187,8 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
 - OIDC refresh against a real IdP (refresh logic is unit-tested with a fake IdP; the Auth.js wiring isn't).
   With the mock-provider overlay (`docker-compose.oidc.yml`) SSO sign-in and quiet refresh work in both apps
   (local builds against the overlay stack, across two token expiries; refresh tokens rotate). Real IdPs differ.
-  Several Next instances need sticky sessions for refresh dedupe (see `packages/shared/src/oidc.ts`).
+  Several Next instances need sticky sessions for refresh dedupe (see `packages/shared/src/oidc.ts`); the
+  `deploy/edge-nginx.conf` web upstream does that (`hash $remote_addr consistent`), untested with real nginx.
 - Downloads in WebKit/Safari: skipped in the browser tests (see above); Safari on macOS is expected
   to honor `Content-Disposition: attachment`, untested.
 - The CI workflows (`ci.yml`, `e2e.yml`) have never run: the repo has no remote. `ci.yml` triggers
@@ -197,8 +199,9 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
 - Kafka consumer-lag metrics (add kafka-exporter).
 - Next apps: Playwright for the admin console, in-browser PDF preview, upload notifications (SSE instead of polling).
 - OIDC: a token refresh against a real IdP is still unchecked (use the mock-provider overlay first, then
-  your IdP). Several instances of either Next app need sticky sessions: refreshes are deduplicated per
-  process, and an IdP that rotates refresh tokens may sign a user out if two instances present one.
+  your IdP). Several instances of either Next app need sticky sessions (refreshes are deduplicated per
+  process; an IdP that rotates refresh tokens may sign a user out if two instances present one): the
+  edge-nginx example is sticky; other front ends need their own affinity, or move the refresh cache to Redis.
 - Search pagination (cursor), Elasticsearch routing by tenant for large deployments.
 - Production swaps listed in README (JWKS auth, S3 + bucket notifications, CDN download domain,
   managed Kafka/Postgres/ES/Redis, gVisor sandbox for extraction, OCR inside the sandbox).
