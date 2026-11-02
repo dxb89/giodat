@@ -323,17 +323,16 @@ def create_app(container: Container) -> FastAPI:
         return c.uploads.delete(user, file_id)
 
     @app.get("/v1/me", tags=["account"], responses=ERRORS, summary="Who am I, and my organisation's plan")
-    def me(request: Request, user: User = Depends(rate_limit("read"))):
+    def me(request: Request, user: User = Depends(rate_limit("read")), c: Container = Depends(get_container)):
         ident: Identity = request.state.identity
         t, a = ident.tenant, ident.account
         return {"user": {"user_id": a.user_id, "email": a.email, "display_name": a.display_name,
                          "is_admin": ident.is_admin,
                          # only where the platform routes exist (the operator console's API)
-                         "is_platform_admin": ident.is_platform_admin
-                         and request.app.state.container.settings.platform_api_enabled},
+                         "is_platform_admin": ident.is_platform_admin and c.settings.platform_api_enabled},
                 "tenant": {"tenant_id": t.tenant_id, "name": t.name, "plan": t.plan,
                            "quota_bytes": t.quota_bytes,
-                           "used_bytes": request.app.state.container.repo.reserved_bytes(t.tenant_id)}}
+                           "used_bytes": c.uploads.used_bytes(user)}}
 
     @app.get("/v1/files/{file_id}/shares", tags=["sharing"], responses=ERRORS,
              summary="List who a file is shared with (owner only)")

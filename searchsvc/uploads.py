@@ -223,6 +223,10 @@ class UploadService:
         except Exception:  # noqa: BLE001 - don't mask the original error
             log.warning("couldn't abort multipart upload %s for %s", rec.upload_id, rec.file_id, exc_info=True)
 
+    def used_bytes(self, user: User) -> int:
+        """Bytes the caller's tenant has reserved against its quota."""
+        return self.repo.reserved_bytes(user.tenant_id)
+
     def _precheck_quota(self, tenant_id: str, size: int) -> None:
         # cheap pre-check so we don't create a multipart upload for nothing;
         # the authoritative check-and-reserve is atomic inside the repo
