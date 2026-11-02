@@ -1,11 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import {
-  first, formatBytes, formatNumber, formatPct, formatTime, gbToBytes, parseDays, quotaLevel, relativeTime,
-  shortDay, trend,
-  safeNextPath,
-} from "./format.ts";
+import { first, formatBytes, formatNumber, formatPct, formatTime, gbToBytes, parseDays, quotaLevel, relativeTime, safeNextPath, shortDay, text, trend } from "./format.ts";
 import type { UsagePoint } from "./types.ts";
 
 test("formatBytes", () => {
@@ -76,4 +72,13 @@ test("safeNextPath only allows paths on this site", () => {
     assert.equal(safeNextPath(bad), "/files", String(bad));
   }
   assert.equal(safeNextPath("//x", "/login"), "/login");
+});
+
+test("text: only strings pass; a File posted where a field was expected becomes empty, not '[object File]'", () => {
+  assert.equal(text("alice"), "alice");
+  assert.equal(text(new File(["x"], "evil.txt")), "");
+  for (const v of [null, undefined, 42, { a: 1 }, ["a"]]) assert.equal(text(v), "");
+  const form = new FormData();
+  form.set("email", new File(["x"], "x.html"));
+  assert.equal(text(form.get("email")), "");
 });

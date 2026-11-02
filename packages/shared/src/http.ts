@@ -63,7 +63,7 @@ export async function request<T>(
       body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
       cache: "no-store",
       signal: AbortSignal.timeout(opts.timeoutMs ?? 10_000),
-    } as RequestInit);
+    });
   } catch (err) {
     throw new ApiError(503, "unreachable", `API unreachable: ${(err as Error).message}`);
   }

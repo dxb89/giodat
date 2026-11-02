@@ -22,6 +22,7 @@ npm install
 npm run dev                  # http://localhost:3000
 npm test                     # unit tests for lib/ (node:test via tsx)
 npm run typecheck
+npm run lint                 # from the repo root: ESLint for all workspaces
 npm run gen:api              # regenerate lib/openapi.d.ts from the API's OpenAPI schema
 ```
 

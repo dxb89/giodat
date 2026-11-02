@@ -10,7 +10,7 @@ function fakeIdp(opts: { fail?: number; down?: boolean } = {}) {
   let n = 0;
   const used = new Set<string>();
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
-    const url = String(input);
+    const url = input instanceof Request ? input.url : String(input);
     calls.push({ url, form: init?.body instanceof URLSearchParams ? init.body : undefined });
     if (url.endsWith("/.well-known/openid-configuration")) {
       return Response.json({ token_endpoint: "https://idp.test/token" });
@@ -80,7 +80,7 @@ test("failures aren't cached, so the next request can retry", async () => {
   const ok = fakeIdp();
   const bad = fakeIdp({ fail: 503 });
   const refresh = createRefresher({ issuer: "https://idp.test", clientId: "web",
-    fetch: ((i: string | URL | Request, init?: RequestInit) => (fail ? bad.fetchImpl : ok.fetchImpl)(i, init)) as typeof fetch });
+    fetch: ((i: string | URL | Request, init?: RequestInit) => (fail ? bad.fetchImpl : ok.fetchImpl)(i, init)) });
   await assert.rejects(refresh("rt0"));
   fail = false;
   assert.equal((await refresh("rt0")).accessToken, "at1");

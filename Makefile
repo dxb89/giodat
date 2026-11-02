@@ -17,7 +17,7 @@ e2e:
 logs:
 	docker compose logs -f api worker-finalizer worker-scan worker-extract worker-index
 web-test:
-	npm install && npm test && npm run typecheck   # all JS workspaces
+	npm install && npm test && npm run typecheck && npm run lint   # all JS workspaces (lint: ESLint, eslint.config.mjs)
 web-e2e:
 	cd apps/web && npx playwright install chromium && npm run e2e   # needs `make up`
 alerts-test:   # unit tests for observability/alerts.yml (promtool from the Prometheus image)

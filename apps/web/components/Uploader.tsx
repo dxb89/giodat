@@ -126,10 +126,10 @@ export function Uploader({ mode = { kind: "new" }, compact = false }: Props) {
           setDragging(true);
         }}
         onDragLeave={() => setDragging(false)}
-        onDrop={async (e) => {
+        onDrop={(e) => {
           e.preventDefault();
           setDragging(false);
-          add(await filesFromDrop(e.dataTransfer));
+          filesFromDrop(e.dataTransfer).then(add, (err: unknown) => console.warn("couldn't read the dropped files", err));
         }}
       >
         <strong>{mode.kind === "version" ? "Drop the new version here" : "Drop files or folders here"}</strong>

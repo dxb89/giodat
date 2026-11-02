@@ -48,7 +48,8 @@ jobs:
       - name: Install exactly what package-lock.json pins (fails if it's missing or out of date)
         run: npm ci
       - run: npm test
-      - run: npm run typecheck
+      - run: npm run typecheck  # app code, shared tests and e2e specs
+      - run: npm run lint  # ESLint (type-aware), eslint.config.mjs
       - run: npm run build
 
   adapter-lock:

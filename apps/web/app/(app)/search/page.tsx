@@ -32,7 +32,7 @@ export default async function SearchPage({ searchParams }: Props) {
     <>
       <h1>Search</h1>
       <form className="filters search-form" method="get">
-        <input name="q" placeholder="Search your documents" defaultValue={params.q} maxLength={512} autoFocus />
+        <input name="q" placeholder="Search your documents" defaultValue={params.q} maxLength={512} />
         <select name="scope" defaultValue={params.scope} aria-label="Scope">
           <option value="">Everything</option>
           <option value="mine">My files</option>

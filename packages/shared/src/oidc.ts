@@ -1,6 +1,7 @@
 // OIDC access-token refresh (refresh_token grant), framework-free so it can be
 // unit-tested; apps/*/auth.ts call it from the Auth.js jwt callback.
 import { type Env, uiClaims } from "./auth.ts";
+import { text } from "./format.ts";
 
 export type Refreshed = { accessToken: string; expiresAt: number; refreshToken: string };
 
@@ -12,7 +13,8 @@ export class RefreshError extends Error {
   }
 }
 
-type Inflight = Map<string, { result: Promise<Refreshed>; until: number }>;
+type InflightEntry = { result: Promise<Refreshed>; until: number };
+type Inflight = Map<string, InflightEntry>;
 
 export type RefresherOptions = {
   issuer: string;
@@ -42,7 +44,7 @@ export function createRefresher(o: RefresherOptions): (refreshToken: string) => 
   const reuseMs = o.reuseMs ?? 60_000;
   const timeoutMs = o.timeoutMs ?? 10_000;
   const issuer = o.issuer.replace(/\/+$/, "");
-  const inflight: Inflight = o.inflight ?? new Map();
+  const inflight: Inflight = o.inflight ?? new Map<string, InflightEntry>();
   let endpoint: Promise<string> | null = null;
 
   const tokenEndpoint = () =>
@@ -75,7 +77,7 @@ export function createRefresher(o: RefresherOptions): (refreshToken: string) => 
     }
     const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (!res.ok || typeof body.access_token !== "string") {
-      throw new RefreshError(`refresh failed: HTTP ${res.status} ${String(body.error ?? "")}`.trim(), res.status < 500);
+      throw new RefreshError(`refresh failed: HTTP ${res.status} ${text(body.error)}`.trim(), res.status < 500);
     }
     const expiresIn = Number(body.expires_in);
     return {
@@ -113,7 +115,7 @@ export function refresherFromEnv(env: Env): ((refreshToken: string) => Promise<R
   // refresh token and the IdP rejects the second (invalid_grant). Needs the middleware on
   // the Node.js runtime: the edge runtime has its own globalThis.
   const g = globalThis as typeof globalThis & { __searchsvcRefreshes?: Map<string, Inflight> };
-  const all = (g.__searchsvcRefreshes ??= new Map());
+  const all = (g.__searchsvcRefreshes ??= new Map<string, Inflight>());
   const key = `${env.OIDC_ISSUER}|${env.OIDC_CLIENT_ID ?? ""}`;
   if (!all.has(key)) all.set(key, new Map());
   return createRefresher({ issuer: env.OIDC_ISSUER, clientId: env.OIDC_CLIENT_ID ?? "",

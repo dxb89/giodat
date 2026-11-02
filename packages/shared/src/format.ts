@@ -89,6 +89,12 @@ export function gbToBytes(input: string): number | null {
   return Math.round(gb * 1024 ** 3);
 }
 
+/** A text value from a form or other untyped input. Anything else (a File posted where a
+ *  field was expected, an object, a missing value) is "", never "[object File]". */
+export function text(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
 export function first(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
 }
@@ -98,6 +104,7 @@ export function first(value: string | string[] | undefined): string | undefined 
 export function safeNextPath(value: unknown, fallback = "/files"): string {
   if (typeof value !== "string" || value.length > 512) return fallback;
   if (!value.startsWith("/") || value.startsWith("//") || value.startsWith("/\\")) return fallback;
+  // eslint-disable-next-line no-control-regex -- rejecting control characters is the point
   if (/[\u0000-\u001f]/.test(value)) return fallback;
   return value;
 }

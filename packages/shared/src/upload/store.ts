@@ -32,7 +32,7 @@ export class IndexedDbResumeStore implements ResumeStore {
       const req = indexedDB.open(name, 1);
       req.onupgradeneeded = () => req.result.createObjectStore("resume");
       req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
+      req.onerror = () => reject(req.error ?? new Error("IndexedDB open failed"));
     });
   }
 
@@ -41,7 +41,7 @@ export class IndexedDbResumeStore implements ResumeStore {
     return new Promise((resolve, reject) => {
       const req = fn(db.transaction("resume", mode).objectStore("resume"));
       req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
+      req.onerror = () => reject(req.error ?? new Error("IndexedDB request failed"));
     });
   }
 

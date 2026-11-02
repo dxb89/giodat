@@ -7,7 +7,7 @@
     "dev": "next dev -p 3000",
     "build": "next build",
     "start": "next start -p 3000",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p e2e/tsconfig.json",
     "test": "npm test -w @searchsvc/shared",
     "gen:api": "openapi-typescript ${API_URL:-http://localhost:8001}/openapi.json -o lib/openapi.d.ts",
     "e2e": "playwright test --project=chromium",

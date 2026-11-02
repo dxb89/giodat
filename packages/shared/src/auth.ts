@@ -2,6 +2,8 @@
 // The Auth.js wiring (providers, callbacks, type augmentation) stays in apps/*/auth.ts.
 import { SignJWT, decodeJwt } from "jose";
 
+import { text } from "./format.ts";
+
 export type Env = Record<string, string | undefined>;
 
 /** Lifetime of a dev token, and of the session that holds it. */
@@ -49,12 +51,12 @@ export async function mintDevToken(
 ): Promise<DevUser | null> {
   const secret = env.DEV_JWT_SECRET;
   if (!secret) throw new Error("DEV_JWT_SECRET is not set");
-  const userId = String(input.user_id ?? "").trim();
-  const tenantId = String(input.tenant_id ?? "").trim();
+  const userId = text(input.user_id).trim();
+  const tenantId = text(input.tenant_id).trim();
   if (!ID.test(userId) || !ID.test(tenantId)) return null;
-  const roles = String(input.roles ?? "").split(",").map((r) => r.trim()).filter((r) => allowedRoles.has(r));
-  const email = String(input.email ?? "").trim() || undefined;
-  const name = String(input.name ?? "").trim().slice(0, 100) || userId;
+  const roles = text(input.roles).split(",").map((r) => r.trim()).filter((r) => allowedRoles.has(r));
+  const email = text(input.email).trim() || undefined;
+  const name = text(input.name).trim().slice(0, 100) || userId;
   const now = Math.floor(nowMs / 1000);
   const token = await new SignJWT({ tenant_id: tenantId, roles, email, name })
     .setProtectedHeader({ alg: "HS256" })
@@ -72,7 +74,7 @@ export function uiClaims(accessToken: string): { userId: string; tenantId: strin
   const claims = decodeJwt(accessToken);
   return {
     userId: String(claims.sub ?? ""),
-    tenantId: String(claims.tenant_id ?? ""),
+    tenantId: text(claims.tenant_id),
     roles: Array.isArray(claims.roles) ? claims.roles.map(String) : [],
   };
 }

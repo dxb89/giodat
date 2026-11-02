@@ -9,6 +9,20 @@
     "test": "npm test -w @searchsvc/shared",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "build": "npm run build -w apps/admin-web && npm run build -w apps/web",
-    "e2e": "npm run e2e -w apps/web"
+    "e2e": "npm run e2e -w apps/web",
+    "lint": "eslint ."
+  },
+  "overrides": {
+    "eslint-plugin-jsx-a11y": {
+      "eslint": "$eslint"
+    }
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@next/eslint-plugin-next": "^15.5.28",
+    "eslint": "^10.14.0",
+    "eslint-plugin-jsx-a11y": "^6.10.2",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "typescript-eslint": "^8.72.1"
   }
 }

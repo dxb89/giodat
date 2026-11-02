@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 
 import { signIn, signOut } from "@/auth";
 import { api, apiForUploads } from "@/lib/api";
-import { safeNextPath } from "@searchsvc/shared/format";
+import { safeNextPath, text } from "@searchsvc/shared/format";
 import { ApiError } from "@searchsvc/shared/http";
 import type { AskResponse } from "@searchsvc/shared/types";
 import type { ActionResult, FileBody, InitMeta } from "@searchsvc/shared/upload";
@@ -109,8 +109,8 @@ export async function deleteVersion(fileId: string, version: number): Promise<vo
 export type FormState = { ok: boolean; message: string } | null;
 
 export async function shareFile(_prev: FormState, formData: FormData): Promise<FormState> {
-  const fileId = String(formData.get("file_id") ?? "");
-  const email = String(formData.get("email") ?? "").trim();
+  const fileId = text(formData.get("file_id"));
+  const email = text(formData.get("email")).trim();
   const role = formData.get("role") === "editor" ? "editor" : "viewer";
   if (!email) return { ok: false, message: "Enter an email address." };
   const r = await result(() => api<{ result: string }>(`/v1/files/${enc(fileId)}/shares`, {

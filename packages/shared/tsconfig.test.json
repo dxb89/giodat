@@ -1,0 +1,7 @@
+{
+  // The tests (node:test) need Node's types; the library itself mustn't see them.
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "types": ["node"] },
+  "include": ["src/**/*.ts"],
+  "exclude": []
+}

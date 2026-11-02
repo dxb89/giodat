@@ -5,7 +5,7 @@ import { ConfirmButton, DownloadButton, ShareForm } from "@/components/FileActio
 import { Uploader } from "@/components/Uploader";
 import { ErrorNotice, StatusBadge, typeLabel } from "@/components/ui";
 import { tryApi } from "@/lib/api";
-import { formatBytes, formatTime, relativeTime } from "@searchsvc/shared/format";
+import { first, formatBytes, formatTime, relativeTime } from "@searchsvc/shared/format";
 import { ApiError } from "@searchsvc/shared/http";
 import type { AuditEvent, FileItem, FileVersion, ShareEntry } from "@searchsvc/shared/types";
 import { FAILED_SERVER, reasonMessage } from "@searchsvc/shared/upload";
@@ -29,7 +29,7 @@ const ACTION_LABELS: Record<string, string> = {
 
 export default async function FilePage({ params, searchParams }: Props) {
   const { id } = await params;
-  const page = (await searchParams).page;
+  const page = first((await searchParams).page);
   const fid = encodeURIComponent(id);
   const file = await tryApi<FileItem & { role: string }>(`/v1/uploads/${fid}`);
   if (file instanceof ApiError) return <ErrorNotice error={file} />;

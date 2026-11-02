@@ -20,14 +20,14 @@ python -m searchsvc migrate [--status|--check|--baseline N]   # schema migration
 make e2e                                     # = E2E_API_URL=... uv run pytest tests/e2e -m e2e; needs the stack, no sudo
 python -m searchsvc token --user alice --tenant acme --email a@acme.test   # dev JWT
 python -m searchsvc admin --help             # tenant/user admin (run inside an app container)
-npm install && npm test && npm run typecheck      # JS workspaces: packages/shared, apps/web, apps/admin-web
+npm install && npm test && npm run typecheck && npm run lint   # JS workspaces: packages/shared, apps/web, apps/admin-web
 npm run dev -w apps/web                      # user app on :3001 (admin console: -w apps/admin-web, :3000; compose: tenant :3000, operator :3002)
 make web-e2e                                 # Playwright browser tests against the running stack
 make admin-e2e                               # admin console Playwright suite (apps/admin-web/e2e)
 docker compose -f docker-compose.yml -f docker-compose.oidc.yml up -d   # SSO via a mock OIDC provider (dev login off)
 ```
 
-Always run the unit + integration suite, `make lint` and `make typecheck` after a change. Add tests with every change.
+Always run the unit + integration suite, `make lint` and `make typecheck` after a change (for TypeScript: `make web-test`). Add tests with every change.
 
 ## Layout
 
@@ -69,7 +69,7 @@ Always run the unit + integration suite, `make lint` and `make typecheck` after 
   `searchUntilFound()`). Every test is a fresh user in a fresh tenant; selectors are roles/labels/headings
   plus a few class names (`.upload-row`, `.results`, `.answer`, `.share-list`). Rename those → update fixtures.
 - `.github/workflows/ci.yml` — lock files present/up to date, unit + integration (Postgres required),
-  npm test/typecheck/build; `e2e.yml` — compose up, then pytest e2e + Playwright on every PR
+  npm test/typecheck/lint/build; `e2e.yml` — compose up, then pytest e2e + Playwright on every PR
 - `apps/admin-web/` — Next.js 15 + Auth.js v5 admin console; same BFF pattern. Compose runs it as the tenant
   console (`admin-web`, :3000, public API) and the operator console (`operator-web`, :3002, `api-internal`,
   `SESSION_MAX_AGE_S`=7200); its Playwright suite uses both (`ADMIN_URL`, `OPERATOR_URL`)
@@ -159,6 +159,9 @@ Always run the unit + integration suite, `make lint` and `make typecheck` after 
   through outbox payloads automatically (`obs.stamp`).
 - Config: add to `Settings` + `Settings.from_env()` in `config.py`; document in README.
 - Keep services free of infrastructure imports; heavy client libs are imported lazily in adapters.
+- TypeScript: `npm run typecheck` (tsc, strict) covers app code, `packages/shared` tests (`tsconfig.test.json`) and
+  both e2e folders; `npm run lint` is ESLint 10 (type-aware typescript-eslint, Next.js, classic React hook rules,
+  jsx-a11y). Untyped input (FormData, JWT claims, postMessage data) goes through `text()` / a type guard, never `String()`.
 - Types: ty checks `searchsvc`, `tests`, `adapter` with no ignores. Services that need more than `FileRepo` take
   `ports.Repo`; dynamic SQL in `postgres.py` goes through `_q()` (built from constants only); re-reading a record
   a request just wrote uses `UploadService._reload` (404 if deleted meanwhile), not a bare `repo.get(...).x`.

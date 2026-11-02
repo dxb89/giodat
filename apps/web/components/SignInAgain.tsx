@@ -7,18 +7,22 @@ import { AUTH_CHANNEL, REAUTH_URL, SIGNED_IN_MESSAGE } from "@/lib/authChannel";
 /** Banner shown when the login expires mid-upload. Signing in happens in a
  *  popup so this page (and the files the user picked, which only exist in its
  *  memory) survives; the popup reports back and uploads resume. */
+function isSignedIn(data: unknown): boolean {
+  return typeof data === "object" && data !== null && (data as { type?: unknown }).type === SIGNED_IN_MESSAGE;
+}
+
 export function SignInAgain({ waiting, onSignedIn }: { waiting: number; onSignedIn: () => void }) {
   const [blocked, setBlocked] = useState(false);
 
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
-      if (e.origin === window.location.origin && e.data?.type === SIGNED_IN_MESSAGE) onSignedIn();
+      if (e.origin === window.location.origin && isSignedIn(e.data)) onSignedIn();
     };
     window.addEventListener("message", onMessage);
     let ch: BroadcastChannel | null = null;
     try {
       ch = new BroadcastChannel(AUTH_CHANNEL);
-      ch.onmessage = (e) => e.data?.type === SIGNED_IN_MESSAGE && onSignedIn();
+      ch.onmessage = (e) => isSignedIn(e.data) && onSignedIn();
     } catch {
       ch = null;
     }
