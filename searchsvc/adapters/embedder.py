@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+from itertools import pairwise
 from typing import Sequence
 
 _TOKEN = re.compile(r"\w+", re.UNICODE)
@@ -23,7 +24,7 @@ class HashingEmbedder:
     def _features(self, text: str) -> list[str]:
         toks = [t.lower() for t in _TOKEN.findall(text)]
         feats = list(toks)
-        feats += [f"{a}_{b}" for a, b in zip(toks, toks[1:])]
+        feats += [f"{a}_{b}" for a, b in pairwise(toks)]
         for t in toks:
             padded = f"#{t}#"
             feats += [f"c:{padded[i:i + 3]}" for i in range(len(padded) - 2)]

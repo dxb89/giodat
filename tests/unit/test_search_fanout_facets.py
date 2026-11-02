@@ -5,11 +5,12 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from helpers import drain, upload
+from test_audit_facets_ask import ALICE, BOB, corpus
+
 from searchsvc.adapters.memory import MemorySearchIndex
 from searchsvc.domain import User
 from searchsvc.obs import current_trace_id, trace
 from searchsvc.search import SearchFilters, SearchService
-from test_audit_facets_ask import ALICE, BOB, corpus
 
 
 def facet_counts(res):
@@ -90,7 +91,7 @@ class SlowIndex(MemorySearchIndex):
 
 class SlowEmbedder:
     def __init__(self, inner, delay):
-        self.inner, self.delay = inner, delay
+        self.inner, self.delay, self.dims = inner, delay, inner.dims
 
     def embed(self, texts):
         time.sleep(self.delay)

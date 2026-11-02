@@ -51,14 +51,15 @@ def _pg_bin(name: str):
 
 def _from_url(url: str):
     import psycopg
+    from psycopg import sql
     db = f"searchsvc_test_{uuid.uuid4().hex[:10]}"
     with psycopg.connect(url, autocommit=True) as admin:
-        admin.execute(f'CREATE DATABASE "{db}"')
+        admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(db)))
     try:
         yield _with_db(url, db)
     finally:
         with psycopg.connect(url, autocommit=True) as admin:
-            admin.execute(f'DROP DATABASE IF EXISTS "{db}" WITH (FORCE)')
+            admin.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(db)))
 
 
 def _from_binaries(tmp):
@@ -116,21 +117,26 @@ def pg_dsn(tmp_path_factory):
 def pg_pool_repo(pg_dsn):
     from searchsvc.adapters.postgres import PostgresRepo
     repo = PostgresRepo(pg_dsn, max_size=8, pool_timeout_s=10, statement_timeout_ms=10_000)
-    with repo.pool.connection() as conn:
-        tables = [r[0] for r in conn.execute(
-            "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'schema_migrations'"
-        ).fetchall()]
-    repo._test_tables = tables
     yield repo
     repo.close()
 
 
+@pytest.fixture(scope="session")
+def pg_truncate(pg_pool_repo):
+    """TRUNCATE of every table except the migration history (built once per session)."""
+    from psycopg import sql
+    with pg_pool_repo.pool.connection() as conn:
+        tables = [r[0] for r in conn.execute(
+            "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'schema_migrations'"
+        ).fetchall()]
+    return sql.SQL("TRUNCATE {} RESTART IDENTITY CASCADE").format(sql.SQL(", ").join(map(sql.Identifier, tables)))
+
+
 @pytest.fixture
-def pg_repo(pg_pool_repo):
+def pg_repo(pg_pool_repo, pg_truncate):
     """A PostgresRepo on an empty database (schema kept, data truncated)."""
     with pg_pool_repo.pool.connection() as conn:
-        conn.execute("TRUNCATE " + ", ".join(f'"{t}"' for t in pg_pool_repo._test_tables)
-                     + " RESTART IDENTITY CASCADE")
+        conn.execute(pg_truncate)
     # a fresh object per test (sharing the pool), so a test that patches a
     # method on its repo can't leak the patch into the next test
     repo = object.__new__(type(pg_pool_repo))

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import signal
+from typing import Optional
 
 from .bootstrap import Container
 from .config import Settings
@@ -40,7 +41,7 @@ def run_admin(container: Container, args) -> dict:
 
 
 def mint_dev_token(settings: Settings, user: str, tenant: str, ttl: int = 3600,
-                   email: str = None, name: str = None) -> str:
+                   email: Optional[str] = None, name: Optional[str] = None) -> str:
     import time
 
     import jwt
@@ -121,7 +122,7 @@ def main(argv=None) -> None:
             applied = migrator.migrate(baseline=args.baseline)
             print("applied: " + ", ".join(applied) if applied else "database is up to date")
         except MigrationError as exc:
-            raise SystemExit(f"migrate: {exc}")
+            raise SystemExit(f"migrate: {exc}") from None
         return
 
     if args.cmd == "token":
@@ -140,6 +141,7 @@ def main(argv=None) -> None:
 
     if args.cmd == "api":
         import uvicorn
+
         from .api import create_app
         uvicorn.run(create_app(container), host=args.host, port=args.port)
         return

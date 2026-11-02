@@ -5,7 +5,7 @@ import json
 from typing import Optional, Sequence
 
 from ..domain import PermanentError
-from ..ports import Hit, FacetBucket
+from ..ports import FacetBucket, Hit
 
 
 def security_filter(filters: dict) -> list[dict]:

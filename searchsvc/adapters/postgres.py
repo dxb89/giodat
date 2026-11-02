@@ -4,11 +4,20 @@ from __future__ import annotations
 
 import json
 import time
-from typing import Iterable, Optional, Sequence
+from typing import Iterable, LiteralString, Optional, Sequence, cast
 
 from .. import metrics
 from ..domain import (
-    DEAD, Account, AccountStatus, Conflict, FileRecord, FileStatus, NotFound, QuotaExceeded, Share, Tenant,
+    DEAD,
+    Account,
+    AccountStatus,
+    Conflict,
+    FileRecord,
+    FileStatus,
+    NotFound,
+    QuotaExceeded,
+    Share,
+    Tenant,
     TenantStatus,
 )
 from ..obs import stamp
@@ -43,7 +52,7 @@ _ACCOUNT_UPDATABLE = {"email", "display_name", "status", "last_seen_at"}
 
 
 def _record(row) -> FileRecord:
-    d = dict(zip((name for name, _ in _FIELDS), row))
+    d = dict(zip((name for name, _ in _FIELDS), row, strict=True))
     d["status"] = FileStatus(d["status"])
     d["acl"] = list(d["acl"] or [])
     return FileRecord(**d)
@@ -52,6 +61,12 @@ def _record(row) -> FileRecord:
 def _value(v):
     return v.value if hasattr(v, "value") else v
 
+
+
+def _q(sql: str) -> LiteralString:
+    """SQL assembled from code constants and allowlisted column names only, never from input.
+    psycopg's types require literal SQL to make injection visible: this marks the dynamic spots."""
+    return cast(LiteralString, sql)
 
 class PostgresRepo:
     def __init__(self, dsn: str, min_size: int = 1, max_size: int = 10,
@@ -77,7 +92,7 @@ class PostgresRepo:
     # ================================================================ files
     def _fetch(self, where: str, params: Sequence, many: bool = False):
         with self.pool.connection() as conn:
-            cur = conn.execute(f"{_SELECT} WHERE {where}", params)
+            cur = conn.execute(_q(f"{_SELECT} WHERE {where}"), params)
             if many:
                 return [_record(r) for r in cur.fetchall()]
             row = cur.fetchone()
@@ -134,7 +149,7 @@ class PostgresRepo:
                                         "WHERE file_id = %s FOR UPDATE", (rec.file_id,)).fetchone()
                     if head is None or head[1] is not None:
                         raise NotFound("file not found")
-                    version, owner_id, tenant_id = head[0], head[2], head[3]
+                    version, tenant_id = head[0], head[3]
                     if expected_latest is not None and expected_latest != version - 1:
                         raise Conflict(f"file changed: latest version is {version - 1}")
                     self._reserve(conn, tenant_id, rec.size)
@@ -143,7 +158,9 @@ class PostgresRepo:
                     self._insert_version(conn, rec, version)
         except self._unique_violation as exc:
             raise Conflict("duplicate idempotency key") from exc
-        return self.get(rec.file_id, version)
+        created = self.get(rec.file_id, version)
+        assert created is not None  # committed just above
+        return created
 
     def get(self, file_id: str, version: Optional[int] = None) -> Optional[FileRecord]:
         if version is None:
@@ -199,7 +216,7 @@ class PostgresRepo:
                 if old_status != to_status and "attempts" not in fields:
                     fields["attempts"] = 0
                 sets = ", ".join(["status = %s"] + [f"{k} = %s" for k in fields])
-                conn.execute(f"UPDATE file_versions SET {sets} WHERE file_id = %s AND version = %s",
+                conn.execute(_q(f"UPDATE file_versions SET {sets} WHERE file_id = %s AND version = %s"),
                              [to_status.value, *fields.values(), file_id, ver])
                 if old_status not in DEAD and to_status in DEAD:
                     self._release(conn, tenant_id, size)
@@ -221,8 +238,9 @@ class PostgresRepo:
                 if head is None:
                     return False
                 live = conn.execute("SELECT COALESCE(SUM(size), 0) FROM file_versions "
-                                    "WHERE file_id = %s AND status <> ALL(%s)", (file_id, _DEAD)).fetchone()[0]
-                self._release(conn, head[0], int(live))
+                                    "WHERE file_id = %s AND status <> ALL(%s)", (file_id, _DEAD)).fetchone()
+                assert live is not None  # an aggregate: always one row
+                self._release(conn, head[0], int(live[0]))
                 conn.execute("UPDATE file_versions SET status = 'deleted', updated_at = %s, reason_code = %s, "
                              "reason = COALESCE(NULLIF(%s, ''), reason) WHERE file_id = %s AND status <> 'deleted'",
                              (now, reason_code, reason, file_id))
@@ -279,7 +297,7 @@ class PostgresRepo:
         with self.pool.connection() as conn:
             row = conn.execute("SELECT EXTRACT(EPOCH FROM now() - MIN(created_at)) FROM outbox "
                                "WHERE sent_at IS NULL").fetchone()
-        return float(row[0] or 0.0)
+        return float(row[0] or 0.0) if row else 0.0
 
     def purge_outbox(self, sent_before: float) -> int:
         with self.pool.connection() as conn:
@@ -299,7 +317,7 @@ class PostgresRepo:
                                (tenant_id,)).fetchone()
         if not row:
             return None
-        d = dict(zip(_TENANT_COLS, row))
+        d = dict(zip(_TENANT_COLS, row, strict=True))
         d["status"] = TenantStatus(d["status"])
         return Tenant(**d)
 
@@ -314,7 +332,7 @@ class PostgresRepo:
 
     # ================================================================ users
     def _account(self, row) -> Account:
-        d = dict(zip(_ACCOUNT_COLS, row))
+        d = dict(zip(_ACCOUNT_COLS, row, strict=True))
         d["status"] = AccountStatus(d["status"])
         return Account(**d)
 
@@ -360,7 +378,7 @@ class PostgresRepo:
         sets = ", ".join(f"{k} = %s" for k in fields)
         try:
             with self.pool.connection() as conn:
-                cur = conn.execute(f"UPDATE {table} SET {sets} WHERE {key_col} = %s",
+                cur = conn.execute(_q(f"UPDATE {table} SET {sets} WHERE {key_col} = %s"),
                                    [_value(v) for v in fields.values()] + [key])
         except self._unique_violation as exc:
             raise Conflict(f"{table}: a unique value is already taken") from exc
@@ -480,8 +498,8 @@ class PostgresRepo:
             like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
             params += [like, like, like]
         with self.pool.connection() as conn:
-            rows = conn.execute(f"SELECT {', '.join(_ACCOUNT_COLS)} FROM users WHERE {' AND '.join(where)} "
-                                "ORDER BY user_id LIMIT %s", params + [limit]).fetchall()
+            rows = conn.execute(_q(f"SELECT {', '.join(_ACCOUNT_COLS)} FROM users WHERE {' AND '.join(where)} "
+                                   "ORDER BY user_id LIMIT %s"), params + [limit]).fetchall()
         return [self._account(r) for r in rows]
 
     def list_tenants(self, *, q=None, status=None, after=None, limit=50) -> list[Tenant]:
@@ -497,11 +515,11 @@ class PostgresRepo:
             like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
             params += [like, like]
         with self.pool.connection() as conn:
-            rows = conn.execute(f"SELECT {', '.join(_TENANT_COLS)} FROM tenants WHERE {' AND '.join(where)} "
-                                "ORDER BY tenant_id LIMIT %s", params + [limit]).fetchall()
+            rows = conn.execute(_q(f"SELECT {', '.join(_TENANT_COLS)} FROM tenants WHERE {' AND '.join(where)} "
+                                   "ORDER BY tenant_id LIMIT %s"), params + [limit]).fetchall()
         out = []
         for row in rows:
-            d = dict(zip(_TENANT_COLS, row))
+            d = dict(zip(_TENANT_COLS, row, strict=True))
             d["status"] = TenantStatus(d["status"])
             out.append(Tenant(**d))
         return out
@@ -518,9 +536,9 @@ class PostgresRepo:
 
     def tenant_stats(self, tenant_id: str) -> dict:
         with self.pool.connection() as conn:
-            row = conn.execute(self._STATS_SQL, (_DEAD, tenant_id)).fetchone()
+            row = conn.execute(_q(self._STATS_SQL), (_DEAD, tenant_id)).fetchone()
         keys = ("files", "versions", "users_active", "users_deactivated", "storage_bytes")
-        return dict(zip(keys, (int(x) for x in row))) if row else dict.fromkeys(keys, 0)
+        return dict(zip(keys, (int(x) for x in row), strict=True)) if row else dict.fromkeys(keys, 0)
 
     def rollup_usage(self, day, snapshot: bool) -> int:
         from ..usage import day_bounds
@@ -570,7 +588,8 @@ class PostgresRepo:
                 rows = conn.execute(
                     f"SELECT day::text, {', '.join(f'sum({c})::bigint' for c in cols)} FROM tenant_usage_daily "
                     "WHERE day BETWEEN %s AND %s GROUP BY day ORDER BY day", (since, until)).fetchall()
-        return [UsageDay(tenant_id=tenant_id or "*", day=r[0], **{c: int(v or 0) for c, v in zip(cols, r[1:])})
+        return [UsageDay(tenant_id=tenant_id or "*", day=r[0],
+                         **{c: int(v or 0) for c, v in zip(cols, r[1:], strict=True)})
                 for r in rows]
 
     # ================================================================ audit
@@ -581,6 +600,7 @@ class PostgresRepo:
                 "VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id",
                 (event.tenant_id, event.actor_id, event.action, event.file_id, json.dumps(event.details, default=str),
                  event.trace_id, event.created_at)).fetchone()
+        assert row is not None  # INSERT ... RETURNING: always one row
         event.id = row[0]
 
     def list_audit(self, tenant_id: str, *, before_id=None, limit=50, file_id=None, actor_id=None,
@@ -594,9 +614,9 @@ class PostgresRepo:
                 where.append(clause)
                 params.append(value)
         with self.pool.connection() as conn:
-            rows = conn.execute(
+            rows = conn.execute(_q(
                 "SELECT id, tenant_id, actor_id, action, file_id, details, trace_id, created_at FROM audit_events "
-                f"WHERE {' AND '.join(where)} ORDER BY id DESC LIMIT %s", params + [limit]).fetchall()
+                f"WHERE {' AND '.join(where)} ORDER BY id DESC LIMIT %s"), params + [limit]).fetchall()
         return [AuditEvent(id=r[0], tenant_id=r[1], actor_id=r[2], action=r[3], file_id=r[4],
                            details=r[5] if isinstance(r[5], dict) else json.loads(r[5] or "{}"),
                            trace_id=r[6], created_at=r[7]) for r in rows]

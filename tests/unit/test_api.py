@@ -3,6 +3,7 @@ import pytest
 pytest.importorskip("fastapi")
 
 from helpers import AsgiClient, drain, init_body  # noqa: E402
+
 from searchsvc.api import create_app  # noqa: E402
 
 DATA = b"distributed search with kafka and elasticsearch " * 3

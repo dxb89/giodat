@@ -11,6 +11,7 @@ user-facing description and `docs/DESIGN_LOG.md` for why things are the way they
 ```bash
 uv sync                                      # exactly what uv.lock pins (make lock regenerates locks)
 uv run pytest tests/unit tests/integration   # memory + Postgres backends (see "Tests" below)
+make lint && make typecheck                  # ruff + ty (config in pyproject.toml; CI runs both); make check = both + tests
 SEARCHSVC_TEST_BACKENDS=memory uv run pytest # fast: in-memory only
 TEST_DATABASE_URL=postgresql://postgres:dev@localhost:5432/postgres uv run pytest tests/unit tests/integration
                                              # Postgres variants via the compose DB (no Docker access needed; uses its own temp DB)
@@ -26,7 +27,7 @@ make admin-e2e                               # admin console Playwright suite (a
 docker compose -f docker-compose.yml -f docker-compose.oidc.yml up -d   # SSO via a mock OIDC provider (dev login off)
 ```
 
-Always run the unit + integration suite after a change. Add tests with every change.
+Always run the unit + integration suite, `make lint` and `make typecheck` after a change. Add tests with every change.
 
 ## Layout
 
@@ -156,6 +157,9 @@ Always run the unit + integration suite after a change. Add tests with every cha
   through outbox payloads automatically (`obs.stamp`).
 - Config: add to `Settings` + `Settings.from_env()` in `config.py`; document in README.
 - Keep services free of infrastructure imports; heavy client libs are imported lazily in adapters.
+- Types: ty checks `searchsvc`, `tests`, `adapter` with no ignores. Services that need more than `FileRepo` take
+  `ports.Repo`; dynamic SQL in `postgres.py` goes through `_q()` (built from constants only); re-reading a record
+  a request just wrote uses `UploadService._reload` (404 if deleted meanwhile), not a bare `repo.get(...).x`.
 
 ## Tests
 

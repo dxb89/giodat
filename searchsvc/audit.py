@@ -85,7 +85,8 @@ class AuditService:
 
     def _page(self, tenant_id: str, limit: int, cursor: Optional[str], **filters) -> dict:
         limit = max(1, min(int(limit), MAX_PAGE))
-        events = self.repo.list_audit(tenant_id, before_id=decode_cursor(cursor, lambda d: int(d["before"])), limit=limit + 1, **filters)
+        before_id = decode_cursor(cursor, lambda d: int(d["before"]))
+        events = self.repo.list_audit(tenant_id, before_id=before_id, limit=limit + 1, **filters)
         more = len(events) > limit
         events = events[:limit]
         return {"events": [e.public() for e in events],

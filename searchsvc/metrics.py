@@ -21,7 +21,7 @@ def _escape(v: str) -> str:
 
 
 def _fmt_labels(names: Sequence[str], values: Sequence[str], extra: str = "") -> str:
-    parts = [f'{n}="{_escape(v)}"' for n, v in zip(names, values)]
+    parts = [f'{n}="{_escape(v)}"' for n, v in zip(names, values, strict=True)]
     if extra:
         parts.append(extra)
     return "{" + ",".join(parts) + "}" if parts else ""
@@ -50,6 +50,9 @@ class _Metric:
 
     def header(self) -> list[str]:
         return [f"# HELP {self.name} {self.help}", f"# TYPE {self.name} {self.kind}"]
+
+    def render(self) -> list[str]:
+        raise NotImplementedError
 
 
 class Counter(_Metric):
@@ -117,7 +120,7 @@ class Histogram(_Metric):
             items = sorted((k, list(v)) for k, v in self._data.items())
         for key, d in items:
             cumulative = 0
-            for b, n in zip(self.buckets, d):
+            for b, n in zip(self.buckets, d, strict=False):  # d ends with [sum, count]
                 cumulative += n
                 le = 'le="' + _num(b) + '"'
                 out.append(f"{self.name}_bucket{_fmt_labels(self.labelnames, key, le)} {cumulative}")
@@ -191,7 +194,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def log_message(self, *args):  # keep scrape noise out of the logs
+    def log_message(self, format: str, *args) -> None:  # keep scrape noise out of the logs
         pass
 
 

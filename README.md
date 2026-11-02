@@ -358,6 +358,8 @@ Files larger than `MULTIPART_THRESHOLD` get `upload.type = "multipart"` with one
 ```bash
 uv sync
 uv run pytest tests/unit tests/integration # memory + Postgres backends
+make lint                                  # ruff: pyflakes, pycodestyle, bugbear, import order (pyproject.toml)
+make typecheck                             # ty over searchsvc, tests, adapter (CI runs both)
 SEARCHSVC_TEST_BACKENDS=memory uv run pytest   # in-memory only (fast, nothing else needed)
 # Postgres variants against the compose database (no Docker access needed; uses its own temp DB):
 TEST_DATABASE_URL=postgresql://postgres:dev@localhost:5432/postgres uv run pytest tests/unit tests/integration

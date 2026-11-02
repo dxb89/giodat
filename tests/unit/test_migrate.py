@@ -47,15 +47,17 @@ def test_the_repo_migrations_are_well_formed():
 @pytest.fixture
 def fresh_db(pg_dsn):
     """A brand-new empty database on the test server (not the shared, migrated one)."""
-    import psycopg
     from urllib.parse import urlparse, urlunparse
+
+    import psycopg
+    from psycopg import sql
     admin = urlunparse(urlparse(pg_dsn)._replace(path="/postgres"))
     name = f"mig_{uuid.uuid4().hex[:10]}"
     with psycopg.connect(admin, autocommit=True) as conn:
-        conn.execute(f'CREATE DATABASE "{name}"')
+        conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
     yield urlunparse(urlparse(pg_dsn)._replace(path="/" + name))
     with psycopg.connect(admin, autocommit=True) as conn:
-        conn.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+        conn.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name)))
 
 
 def q(dsn, sql, params=None):
@@ -127,7 +129,8 @@ def test_a_migration_older_than_the_newest_applied_is_refused(fresh_db, tmp_path
 
 def test_no_transaction_migrations(fresh_db, tmp_path):
     d = write(tmp_path, {"001_t.sql": "CREATE TABLE t (a int);",
-                         "002_idx.sql": "-- migrate: no-transaction\nCREATE INDEX CONCURRENTLY IF NOT EXISTS t_a ON t (a);"})
+                         "002_idx.sql": "-- migrate: no-transaction\n"
+                                        "CREATE INDEX CONCURRENTLY IF NOT EXISTS t_a ON t (a);"})
     assert migrator(fresh_db, discover(d)).migrate() == ["001_t", "002_idx"]
     assert q(fresh_db, "SELECT count(*) FROM pg_indexes WHERE indexname = 't_a'")[0][0] == 1
 
@@ -209,8 +212,9 @@ def test_upgrade_moves_existing_files_into_versions(fresh_db, tmp_path):
     from searchsvc.adapters.postgres import PostgresRepo
     repo = PostgresRepo(fresh_db, max_size=2)
     try:
-        rec = repo.get("f-indexed")
+        rec, deleted = repo.get("f-indexed"), repo.get("f-deleted")
+        assert rec is not None and deleted is not None
         assert rec.filename == "f-indexed.txt" and rec.current_version == 1 and rec.acl == ["alice"]
-        assert repo.get("f-deleted").deleted
+        assert deleted.deleted
     finally:
         repo.close()

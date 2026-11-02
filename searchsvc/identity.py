@@ -16,7 +16,14 @@ from typing import Callable, Optional
 
 from .config import RateLimit, Settings
 from .domain import (
-    Account, AccountStatus, Conflict, Forbidden, Tenant, TenantStatus, User, normalize_email,
+    Account,
+    AccountStatus,
+    Conflict,
+    Forbidden,
+    Tenant,
+    TenantStatus,
+    User,
+    normalize_email,
 )
 from .ports import DirectoryRepo
 
@@ -110,6 +117,8 @@ class IdentityService:
                     if changes:
                         self.directory.update_account(user.user_id, **changes)
                 account = self.directory.get_account(user.user_id)
+        # created above when missing; only a concurrent purge could remove them in between
+        assert tenant is not None and account is not None, user
         return tenant, account
 
     def invalidate(self, tenant_id: Optional[str] = None, user_id: Optional[str] = None) -> None:

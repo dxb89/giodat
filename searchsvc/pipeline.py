@@ -10,12 +10,20 @@ import json
 import logging
 import time
 from datetime import datetime, timezone
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
 from .config import Settings
 from .domain import (
-    MIME_DOCX, MIME_PDF, Chunk, FileRecord, FileStatus, PermanentError, ReasonCode,
-    check_zip_limits, mime_compatible, sniff_mime,
+    MIME_DOCX,
+    MIME_PDF,
+    Chunk,
+    FileRecord,
+    FileStatus,
+    PermanentError,
+    ReasonCode,
+    check_zip_limits,
+    mime_compatible,
+    sniff_mime,
 )
 from .ports import Embedder, Extractor, FileRepo, ObjectStore, OcrEngine, OutboxMessage, Scanner, SearchIndex
 
@@ -212,7 +220,7 @@ class IndexStage(_Stage):
         for i in range(0, len(chunks), self.BATCH):
             batch = chunks[i:i + self.BATCH]
             vectors = self.embedder.embed([c["text"] for c in batch])
-            for c, vec in zip(batch, vectors):
+            for c, vec in zip(batch, vectors, strict=True):  # one vector per chunk, or fail
                 docs.append({
                     "_id": f"{rec.file_id}:{rec.version}:{c['chunk_no']}",
                     "file_id": rec.file_id, "version": rec.version, "chunk_no": c["chunk_no"],
@@ -251,7 +259,7 @@ class IndexStage(_Stage):
     def handle_deleted(self, payload: dict) -> None:
         """Idempotent purge: a whole file (scope=file) or specific versions."""
         file_id = payload["file_id"]
-        versions = payload.get("versions")
+        versions: list[dict[str, Any]] | None = payload.get("versions")
         if versions is None:  # legacy single-version payload
             versions = [{"version": None, "key": payload["key"], "upload_id": payload.get("upload_id")}]
         if payload.get("scope", "file") == "file":

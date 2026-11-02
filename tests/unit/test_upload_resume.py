@@ -1,6 +1,7 @@
 """Re-adding a file whose upload never finished resumes it (it used to be
 reported as "already uploaded" while it had no bytes, then expire)."""
 from helpers import drain, init_body, upload
+
 from searchsvc.domain import FileStatus, User
 
 ALICE = User("alice", "acme", email="alice@acme.com")

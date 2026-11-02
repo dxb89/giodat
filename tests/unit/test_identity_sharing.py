@@ -1,9 +1,18 @@
 import pytest
-
 from helpers import drain, upload
+
 from searchsvc.domain import (
-    AccountStatus, Conflict, FileStatus, Forbidden, NotFound, TenantStatus, User, ValidationError,
-    content_disposition, download_content_type, normalize_email,
+    AccountStatus,
+    Conflict,
+    FileStatus,
+    Forbidden,
+    NotFound,
+    TenantStatus,
+    User,
+    ValidationError,
+    content_disposition,
+    download_content_type,
+    normalize_email,
 )
 
 ALICE = User("alice", "acme", email="Alice@Acme.com", name="Alice A")
@@ -105,6 +114,7 @@ def test_rate_multiplier_scales_limits(c):
 
 def test_per_tenant_quota(c):
     from helpers import init_body
+
     from searchsvc.domain import QuotaExceeded
     c.identity.resolve(ALICE)
     c.admin.update_tenant("acme", quota_bytes=100)

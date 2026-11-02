@@ -20,7 +20,16 @@ import time
 from typing import Callable, Optional
 
 from .config import Settings
-from .domain import AccountStatus, Forbidden, NotFound, TenantStatus, User, ValidationError, decode_cursor, encode_cursor
+from .domain import (
+    AccountStatus,
+    Forbidden,
+    NotFound,
+    TenantStatus,
+    User,
+    ValidationError,
+    decode_cursor,
+    encode_cursor,
+)
 from .finalizer import deletion_message
 from .identity import Identity, IdentityService
 from .sharing import acl_message

@@ -2,8 +2,8 @@ import time
 from urllib.parse import quote
 
 import pytest
-
 from helpers import init_body, upload
+
 from searchsvc.domain import FileStatus
 
 DATA = b"some text content " * 5
@@ -176,7 +176,7 @@ def test_reconciler_requeues_stuck_stage_then_fails(c, alice):
 
     assert c.reconciler.run_once()["stuck"] == 0  # updated_at bumped: not stuck yet
 
-    for i in range(2, 4):
+    for _ in range(2, 4):
         t += c.settings.stuck_after_s + 1
         c.reconciler.run_once()
     final = c.repo.get(rec.file_id)

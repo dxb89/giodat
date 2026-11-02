@@ -1,4 +1,4 @@
-.PHONY: up down test test-fast e2e logs web-test web-e2e admin-e2e alerts-test lock migrate
+.PHONY: up down test test-fast lint typecheck check e2e logs web-test web-e2e admin-e2e alerts-test lock migrate
 up: lock
 	docker compose up -d --build
 down:
@@ -7,6 +7,11 @@ test:          # memory + Postgres backends (temporary Postgres: TEST_DATABASE_U
 	uv run pytest tests/unit tests/integration
 test-fast:     # in-memory backend only
 	SEARCHSVC_TEST_BACKENDS=memory uv run pytest tests/unit tests/integration
+lint:          # ruff (rules in pyproject.toml); `uv run ruff check --fix ...` fixes import order etc.
+	uv run ruff check searchsvc tests adapter
+typecheck:     # ty (pre-1.0; version pinned by uv.lock)
+	uv run ty check
+check: lint typecheck test
 e2e:
 	E2E_API_URL=http://localhost:8000 uv run pytest tests/e2e -m e2e   # needs the stack; no sudo
 logs:
@@ -26,9 +31,10 @@ migrate:       # apply pending migrations to the compose database
 # Builds install exactly what these files pin. They're regenerated when their
 # inputs change (make compares timestamps), with the tools in containers so
 # nothing needs installing locally. Commit the results.
-UV_IMAGE   := ghcr.io/astral-sh/uv:0.11.32-python3.12-bookworm-slim
+UV_IMAGE   := ghcr.io/astral-sh/uv:0.11.32-python3.12-trixie-slim  # same uv as CI; no bookworm tag for 0.11.32
 NODE_IMAGE := node:22-alpine
-AS_ME      := --user $(shell id -u):$(shell id -g) -e HOME=/tmp -e UV_CACHE_DIR=/tmp/uv -e npm_config_cache=/tmp/npm
+# under sudo, write the files as the real user, not root
+AS_ME      := --user $(or $(SUDO_UID),$(shell id -u)):$(or $(SUDO_GID),$(shell id -g)) -e HOME=/tmp -e UV_CACHE_DIR=/tmp/uv -e npm_config_cache=/tmp/npm
 
 lock: uv.lock package-lock.json adapter/requirements.txt
 

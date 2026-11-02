@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import time
-from typing import Callable, Optional, Sequence
+from typing import Any, Callable, Optional, Sequence
 
 from ..config import KAFKA_MAX_POLL_INTERVAL_S
 from ..worker import Message
@@ -57,7 +57,7 @@ class KafkaConsumer:
             "max.poll.interval.ms": KAFKA_MAX_POLL_INTERVAL_S * 1000,  # OCR fits in it (OCR_BUDGET_S)
         })
         self.clock = clock
-        self._held: dict[tuple[str, int], tuple[float, object]] = {}  # (topic, partition) -> (until, TopicPartition)
+        self._held: dict[tuple[str, int], tuple[float, Any]] = {}  # (topic, partition) -> (until, TopicPartition)
         # A rebalance drops pause state; a held partition that comes back starts
         # from its committed offset (before the held message) and is re-checked.
         self.consumer.subscribe(list(topics), on_revoke=self._on_revoke, on_lost=self._on_revoke)
@@ -100,14 +100,14 @@ class KafkaConsumer:
         if raw.error():
             log.warning("kafka error: %s", raw.error())
             return None
+        data, key = raw.value() or b"", raw.key()
         try:
-            value = json.loads(raw.value())
-        except (TypeError, ValueError):
+            value = json.loads(data)
+        except ValueError:
             # not JSON: hand it on as text, so the runner dead-letters it (inspectable) instead of losing it
             log.error("undecodable message at %s[%s]@%s", raw.topic(), raw.partition(), raw.offset())
-            value = (raw.value() or b"").decode("utf-8", "replace")
-        key = raw.key().decode() if raw.key() else None
-        return Message(topic=raw.topic(), key=key, value=value, raw=raw)
+            value = data.decode("utf-8", "replace")
+        return Message(topic=raw.topic() or "", key=key.decode() if key else None, value=value, raw=raw)
 
     def commit(self, msg: Message) -> None:
         self.consumer.commit(message=msg.raw, asynchronous=False)

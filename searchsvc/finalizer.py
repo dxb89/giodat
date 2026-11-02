@@ -13,7 +13,7 @@ from urllib.parse import unquote_plus
 from . import metrics
 from .config import Settings
 from .domain import FileRecord, FileStatus, ReasonCode, ValidationError, parse_object_key
-from .ports import FileRepo, ObjectInfo, ObjectStore, OutboxMessage, Publisher
+from .ports import FileRepo, ObjectInfo, ObjectStore, OutboxMessage, Publisher, Repo
 
 log = logging.getLogger(__name__)
 
@@ -217,7 +217,7 @@ class Housekeeper:
     """Periodic jobs: outbox/idempotency/audit cleanup, version retention,
     daily usage rollups."""
 
-    def __init__(self, settings: Settings, repo: FileRepo, clock: Callable[[], float] = time.time, usage=None,
+    def __init__(self, settings: Settings, repo: Repo, clock: Callable[[], float] = time.time, usage=None,
                  store=None):
         self.s = settings
         self.repo = repo

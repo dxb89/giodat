@@ -10,9 +10,8 @@ import signal
 import time
 from urllib.parse import quote
 
-from confluent_kafka import Consumer, Producer
-
 import filer_pb2  # generated from filer.proto at image build time
+from confluent_kafka import Consumer, Producer
 
 BOOTSTRAP = os.environ.get("KAFKA_BOOTSTRAP", "localhost:19092")
 IN_TOPIC = os.environ.get("IN_TOPIC", "seaweedfs_filer")
@@ -73,19 +72,20 @@ def main():
             ev.ParseFromString(msg.value())
         except Exception as exc:  # malformed: skip, don't block the partition
             print("bad message, skipping:", exc)
-            consumer.commit(msg)
+            consumer.commit(message=msg)
             continue
 
         # creation (or overwrite) of a file: new_entry present and not a directory
         if ev.HasField("new_entry") and not ev.new_entry.is_directory:
-            path = msg.key().decode() if msg.key() else ""
+            key = msg.key()
+            path = key.decode() if key else ""
             rec = to_s3_record(path, ev.new_entry.attributes.file_size, ev.new_entry.attributes.mtime)
             if rec:
                 producer.produce(OUT_TOPIC, key=path.encode(), value=json.dumps({"Records": [rec]}).encode())
                 producer.flush(5)
                 print("forwarded", path)
 
-        consumer.commit(msg)
+        consumer.commit(message=msg)
 
     consumer.close()
 

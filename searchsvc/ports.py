@@ -223,6 +223,10 @@ class AuditRepo(Protocol):
     def purge_audit(self, created_before: float) -> int: ...
 
 
+class Repo(FileRepo, DirectoryRepo, AdminRepo, AuditRepo, Protocol):
+    """Everything MemoryRepo and PostgresRepo implement, for services that use several parts."""
+
+
 class Publisher(Protocol):
     def publish(self, topic: str, key: str, value: dict) -> None: ...
     def flush(self) -> None: ...

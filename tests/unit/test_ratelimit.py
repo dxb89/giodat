@@ -9,7 +9,12 @@ import pytest
 
 from searchsvc.config import RateLimit, RateLimits, _parse_limit
 from searchsvc.ratelimit import (
-    Decision, MemoryRateLimiter, RateLimited, RedisRateLimiter, enforce, headers_for,
+    Decision,
+    MemoryRateLimiter,
+    RateLimited,
+    RedisRateLimiter,
+    enforce,
+    headers_for,
 )
 
 LIMIT = RateLimit(per_minute=60, burst=3)  # 1 token/s, bucket of 3

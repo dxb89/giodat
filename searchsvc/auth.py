@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Callable, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional
 
 from .config import Settings
 from .domain import User
@@ -44,6 +44,7 @@ class JwtAuthenticator:
         self.algorithms = [a.strip() for a in settings.jwt_algorithms.split(",") if a.strip()]
         if not self.algorithms or "none" in (a.lower() for a in self.algorithms):
             raise ValueError("JWT_ALGORITHMS must list real algorithms")
+        self._key: Callable[[str], Any]  # token -> verification key (secret or public key)
         if key_resolver is not None:
             self._key = key_resolver
         elif settings.jwt_jwks_url:

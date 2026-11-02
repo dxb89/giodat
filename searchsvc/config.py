@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from itertools import pairwise
 
 
 def _env(name: str, default: str) -> str:
@@ -73,7 +74,7 @@ def parse_retry_tiers(value: str) -> tuple[RetryTier, ...]:
         if not all(ch.isalnum() for ch in label):
             raise ValueError(f"retry tier {label!r}: use durations like 30s, 2m, 1h")
         tiers.append(RetryTier(label, parse_duration(label)))
-    if any(b.delay_s < a.delay_s for a, b in zip(tiers, tiers[1:])):
+    if any(b.delay_s < a.delay_s for a, b in pairwise(tiers)):
         raise ValueError("retry tiers must not get shorter: " + value)
     return tuple(tiers)
 

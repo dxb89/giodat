@@ -1,10 +1,20 @@
 import pytest
-
 from helpers import make_docx, make_pdf
+
 from searchsvc.domain import (
-    MIME_DOCX, MIME_MARKDOWN, MIME_PDF, MIME_TEXT, InitRequest, ValidationError,
-    build_object_key, check_zip_limits, mime_compatible, parse_object_key,
-    sanitize_filename, sniff_mime, validate_init,
+    MIME_DOCX,
+    MIME_MARKDOWN,
+    MIME_PDF,
+    MIME_TEXT,
+    InitRequest,
+    ValidationError,
+    build_object_key,
+    check_zip_limits,
+    mime_compatible,
+    parse_object_key,
+    sanitize_filename,
+    sniff_mime,
+    validate_init,
 )
 
 SHA = "a" * 64
@@ -30,7 +40,7 @@ class TestSanitizeFilename:
 
 class TestValidateInit:
     def ok(self, **kw):
-        base = dict(filename="r.pdf", size=10, mime=MIME_PDF, sha256=SHA)
+        base: dict = dict(filename="r.pdf", size=10, mime=MIME_PDF, sha256=SHA)
         base.update(kw)
         return validate_init(InitRequest(**base), max_bytes=100)
 
@@ -113,15 +123,15 @@ class TestZipLimits:
         assert check_zip_limits(make_docx(["hello world"])) is None
 
     def test_bomb_ratio(self):
-        assert "ratio" in check_zip_limits(self._zip({"a": b"0" * 5_000_000}))
+        assert "ratio" in str(check_zip_limits(self._zip({"a": b"0" * 5_000_000})))
 
     def test_too_many_entries(self):
         data = self._zip({f"f{i}": b"x" for i in range(20)})
-        assert "entries" in check_zip_limits(data, max_entries=10)
+        assert "entries" in str(check_zip_limits(data, max_entries=10))
 
     def test_total_size(self):
         data = self._zip({"a": bytes(range(256)) * 400})
-        assert "expands" in check_zip_limits(data, max_total=1000)
+        assert "expands" in str(check_zip_limits(data, max_total=1000))
 
     def test_corrupt(self):
         assert check_zip_limits(b"PK\x03\x04garbage") == "corrupt archive"

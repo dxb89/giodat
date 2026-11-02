@@ -1,6 +1,6 @@
 import pytest
-
 from helpers import init_body, sha, upload
+
 from searchsvc.domain import Conflict, FileStatus, NotFound, QuotaExceeded, ValidationError
 
 DATA = b"hello world " * 10  # 120 bytes, below the 1000-byte multipart threshold
@@ -166,7 +166,8 @@ def test_signed_checksum_fast_path(settings, alice):
 
     c.store.upload_post(resp["upload"], DATA)
     c.uploads.complete(alice, resp["file_id"])
-    assert c.finalizer.finalize(resp["file_id"]).status == FileStatus.UPLOADED
+    rec = c.finalizer.finalize(resp["file_id"])
+    assert rec is not None and rec.status == FileStatus.UPLOADED
     assert c.store.stream_reads == 0  # verified with a HEAD only
 
 
@@ -210,7 +211,8 @@ def test_multipart_missing_parts_reported_and_resumable(c, alice):
         n = p["n"]
         c.store.upload_url(p["url"], data[(n - 1) * 400:n * 400])
     assert c.uploads.complete(alice, resp["file_id"])["verification"] == "queued"
-    assert c.finalizer.finalize(resp["file_id"]).status == FileStatus.UPLOADED
+    rec = c.finalizer.finalize(resp["file_id"])
+    assert rec is not None and rec.status == FileStatus.UPLOADED
 
 
 def test_other_users_and_tenants_get_404(c, alice, bob, mallory):

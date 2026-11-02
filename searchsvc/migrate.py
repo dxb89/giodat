@@ -23,7 +23,7 @@ import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
 log = logging.getLogger(__name__)
 
@@ -79,7 +79,7 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 class Migrator:
     """`connect()` returns a psycopg connection with autocommit on."""
 
-    def __init__(self, connect: Callable[[], object], migrations: list[Migration],
+    def __init__(self, connect: Callable[[], Any], migrations: list[Migration],
                  lock_timeout: str = "60s", clock: Callable[[], float] = time.monotonic):
         self.connect = connect
         self.migrations = migrations
@@ -155,7 +155,7 @@ class Migrator:
 
     def _verify(self, applied: dict) -> None:
         by_version = {m.version: m for m in self.migrations}
-        for v, (name, recorded, _) in sorted(applied.items()):
+        for v, (_name, recorded, _) in sorted(applied.items()):
             m = by_version.get(v)
             if m is None:
                 continue  # applied by a newer release: fine, nothing to do

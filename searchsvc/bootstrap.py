@@ -4,11 +4,12 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from functools import cached_property
+from typing import Any
 
 from .config import Settings
 from .finalizer import Finalizer, Housekeeper, OutboxRelay, Reconciler
-from .pipeline import ExtractStage, IndexStage, ScanStage
 from .identity import IdentityService
+from .pipeline import ExtractStage, IndexStage, ScanStage
 from .search import SearchService
 from .sharing import ShareService
 from .uploads import UploadService
@@ -141,7 +142,8 @@ class Container:
         topic, handler = self.stage(name)
         consumer = consumer or self.consumer(group_id=f"searchsvc-{name}", topics=[topic])
         s = self.settings
-        kw = {"retry_tiers": s.retry_tiers, "quick_retries": s.quick_retries, "quick_backoff_s": s.quick_backoff_s}
+        kw: dict[str, Any] = {"retry_tiers": s.retry_tiers, "quick_retries": s.quick_retries,
+                              "quick_backoff_s": s.quick_backoff_s}
         kw.update(overrides)
         return StageRunner(name, consumer, handler, self.bus, s.topics.dlq, **kw)
 

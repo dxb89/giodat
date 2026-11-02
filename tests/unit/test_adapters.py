@@ -6,8 +6,8 @@ import struct
 import threading
 
 import pytest
-
 from helpers import make_docx, make_pdf
+
 from searchsvc.adapters.clamav import ClamdScanner, parse_reply
 from searchsvc.adapters.elastic import ElasticIndex, security_filter
 from searchsvc.adapters.embedder import HashingEmbedder
@@ -120,7 +120,7 @@ def test_hashing_embedder_properties():
     a, b, c, empty = e.embed(["kafka consumer groups", "kafka consumer group", "banana bread recipe", ""])
     assert len(a) == 128
     assert math.isclose(sum(x * x for x in a), 1.0, rel_tol=1e-9)
-    cos = lambda u, v: sum(x * y for x, y in zip(u, v))  # noqa: E731
+    cos = lambda u, v: sum(x * y for x, y in zip(u, v, strict=True))  # noqa: E731
     assert cos(a, b) > cos(a, c)
     assert e.embed(["kafka consumer groups"])[0] == a  # deterministic
     assert any(empty)  # never a zero vector (ES cosine rejects those)
@@ -227,7 +227,7 @@ def test_es_bulk_uses_long_timeout():
     calls = []
 
     class S(FakeSession):
-        def post(self, url, data, headers, params, timeout):
+        def post(self, url, data=None, headers=None, params=None, timeout=None):
             calls.append(timeout)
             return FakeResponse({"errors": False, "items": []})
     ElasticIndex("http://es", "c", session=S(None), timeout=30, search_timeout=2).bulk_index([{"_id": "a"}])

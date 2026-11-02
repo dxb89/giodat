@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 import time
 from contextlib import asynccontextmanager
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 import anyio
 import anyio.to_thread
@@ -22,11 +22,19 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from . import metrics
-from .bootstrap import Container
 from .ask import LLMUnavailable
 from .auth import Unauthorized
+from .bootstrap import Container
 from .domain import (
-    AccountStatus, Conflict, DomainError, Forbidden, NotFound, QuotaExceeded, TenantStatus, User, ValidationError,
+    AccountStatus,
+    Conflict,
+    DomainError,
+    Forbidden,
+    NotFound,
+    QuotaExceeded,
+    TenantStatus,
+    User,
+    ValidationError,
 )
 from .identity import Identity
 from .obs import log_fields, trace
@@ -51,7 +59,7 @@ class ErrorBody(BaseModel):
     message: str
 
 
-ERRORS = {s: {"model": ErrorBody} for s in (400, 401, 403, 404, 409, 413, 429)}
+ERRORS: dict[int | str, dict[str, Any]] = {s: {"model": ErrorBody} for s in (400, 401, 403, 404, 409, 413, 429)}
 
 # HTTP status per error type. Services raise typed errors; only this layer knows HTTP.
 # isinstance order: put a subclass before its parent. Any other DomainError is a 400.
@@ -202,7 +210,8 @@ def create_app(container: Container) -> FastAPI:
             headers = headers_for(exc.decision)
         elif isinstance(exc, Unauthorized):  # 403s (suspended etc.) carry no challenge
             headers = {"WWW-Authenticate": 'Bearer error="invalid_token"'}
-        return JSONResponse({"error": exc.code, "message": str(exc)}, status_code=http_status(exc),
+        code = getattr(exc, "code", "error")  # every registered type has one
+        return JSONResponse({"error": code, "message": str(exc)}, status_code=http_status(exc),
                             headers=headers)
 
     # business errors, plus the auth / rate-limit / LLM errors that share their response shape

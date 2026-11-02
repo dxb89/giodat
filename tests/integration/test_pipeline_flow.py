@@ -1,8 +1,8 @@
 """Whole pipeline in-process: API services -> outbox -> relay -> every stage ->
 index -> search, with real extractors (in the sandbox) and in-memory infra."""
 import pytest
-
 from helpers import drain, init_body, make_docx, make_pdf, sha, upload
+
 from searchsvc.adapters.extractors import SandboxedExtractor
 from searchsvc.adapters.memory import EICAR
 from searchsvc.domain import FileStatus, User

@@ -95,18 +95,20 @@ def upload(c: Container, user: User, filename: str, data: bytes, mime: Optional[
 
 def drain(c: Container, max_rounds: int = 20) -> None:
     """Run relay + every stage consumer until the in-memory pipeline is idle."""
-    if not hasattr(c, "_runners"):
-        c._runners = [c.stage_runner(name, quick_retries=0, sleep=lambda s: None)
-                      for name in ("finalizer", "scan", "extract", "index", "deleter", "acl")]
+    state = vars(c)  # the runners live on the container: their consumer offsets must survive between drains
+    if "_test_workers" not in state:
+        runners = [c.stage_runner(name, quick_retries=0, sleep=lambda s: None)
+                   for name in ("finalizer", "scan", "extract", "index", "deleter", "acl")]
         # retries are released immediately here (no waiting in tests)
         tiers = [t.topic for t in c.settings.retry_tiers]
-        c._retrier = c.retrier(c.consumer("g-retrier", tiers, clock=lambda: float("inf")),
-                               clock=lambda: float("inf"))
+        state["_test_workers"] = runners, c.retrier(c.consumer("g-retrier", tiers, clock=lambda: float("inf")),
+                                                    clock=lambda: float("inf"))
+    runners, retrier = state["_test_workers"]
     for _ in range(max_rounds):
         moved = c.relay.run_once()
-        for r in c._runners:
+        for r in runners:
             moved += r.run(max_messages=100)
-        moved += c._retrier.run(max_messages=100)
+        moved += retrier.run(max_messages=100)
         if not moved:
             return
     raise AssertionError("pipeline did not settle")

@@ -15,7 +15,7 @@ import re
 import sys
 import time
 import uuid
-from typing import Iterator, Optional
+from typing import Generator, Optional
 
 _trace: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar("trace_id", default=None)
 _VALID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
@@ -35,10 +35,11 @@ def clean_trace_id(value: Optional[str]) -> str:
 
 
 @contextlib.contextmanager
-def trace(trace_id: Optional[str] = None) -> Iterator[str]:
-    token = _trace.set(clean_trace_id(trace_id))
+def trace(trace_id: Optional[str] = None) -> Generator[str]:
+    tid = clean_trace_id(trace_id)
+    token = _trace.set(tid)
     try:
-        yield _trace.get()
+        yield tid
     finally:
         _trace.reset(token)
 

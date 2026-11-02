@@ -1,8 +1,8 @@
 """Stage worker retries: quick in-process retries, then delayed retry topics
 (so one failing message never blocks its partition), then the DLQ."""
 import pytest
-
 from helpers import drain, upload
+
 from searchsvc.adapters.memory import MemoryBus, MemoryConsumer
 from searchsvc.config import RetryTier, Settings, parse_duration, parse_retry_tiers
 from searchsvc.domain import FileStatus, PermanentError, User

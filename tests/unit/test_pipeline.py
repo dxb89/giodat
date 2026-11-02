@@ -2,8 +2,8 @@ import json
 from dataclasses import replace
 
 import pytest
-
 from helpers import make_docx, make_pdf, upload
+
 from searchsvc.adapters.memory import EICAR
 from searchsvc.domain import FileStatus, PermanentError
 from searchsvc.pipeline import chunk_pages

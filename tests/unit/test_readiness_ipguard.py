@@ -102,7 +102,10 @@ def test_ipv6_clients_are_limited_per_64():
 
 
 # ------------------------------------------------------------------ guard
-def guard(per_ip=RateLimit(per_minute=60, burst=5), fail=RateLimit(per_minute=6, burst=3), **kw):
+PER_IP, AUTH_FAIL = RateLimit(per_minute=60, burst=5), RateLimit(per_minute=6, burst=3)
+
+
+def guard(per_ip=PER_IP, fail=AUTH_FAIL, **kw):
     now = [0.0]
     return IpGuard(MemoryRateLimiter(clock=lambda: now[0]), per_ip, fail, **kw), now
 

@@ -15,8 +15,8 @@ from typing import Callable, Iterable, Iterator, Optional, Sequence
 from urllib.parse import parse_qs, urlparse
 
 from .. import metrics
-from ..obs import stamp
 from ..domain import Account, Conflict, FileRecord, FileStatus, NotFound, QuotaExceeded, Share, Tenant
+from ..obs import stamp
 from ..ports import FacetBucket, Hit, ObjectInfo, OutboxMessage, ScanResult
 from ..worker import Message
 
@@ -301,9 +301,16 @@ class MemoryRepo:
             return None
         return self.versions.get((file_id, head["next_version"] - 1))
 
+    def _head_latest(self, file_id: str) -> FileRecord:
+        """Latest version of a file known to have a head (every head has at least version 1)."""
+        rec = self._latest(file_id)
+        assert rec is not None, file_id
+        return rec
+
     def _push(self, m):
-        msg = OutboxMessage(m.topic, m.key, stamp(copy.deepcopy(m.payload)), next(self._ids))
-        self.created_at[msg.id] = time.time()
+        msg_id = next(self._ids)
+        msg = OutboxMessage(m.topic, m.key, stamp(copy.deepcopy(m.payload)), msg_id)
+        self.created_at[msg_id] = time.time()
         self.outbox.append(msg)
 
     def _reserve(self, rec: FileRecord) -> None:
@@ -328,7 +335,7 @@ class MemoryRepo:
     def files(self) -> dict[str, FileRecord]:
         """Test convenience: latest version of every file."""
         with self.lock:
-            return {fid: self._view(self._latest(fid)) for fid in self.heads}
+            return {fid: self._view(self._head_latest(fid)) for fid in self.heads}
 
     # ---------------------------------------------------------------- files
     def create(self, rec: FileRecord) -> None:
@@ -480,8 +487,9 @@ class MemoryRepo:
             if not batch:
                 return 0
             send(batch)  # raises -> nothing marked sent
-            self.sent.update(m.id for m in batch)
             for m in batch:
+                assert m.id is not None  # set by _push
+                self.sent.add(m.id)
                 self.sent_at[m.id] = time.time()
             return len(batch)
 
@@ -607,7 +615,7 @@ class MemoryRepo:
 
     def files_owned_by(self, owner_id):
         with self.lock:
-            return [self._view(self._latest(fid)) for fid, h in self.heads.items()
+            return [self._view(self._head_latest(fid)) for fid, h in self.heads.items()
                     if h["owner_id"] == owner_id and not h["deleted"]]
 
     def visible_file_ids(self, tenant_id, user_id, file_ids):
@@ -637,7 +645,7 @@ class MemoryRepo:
                 if not ((scope == "mine" and mine) or (scope == "shared" and shared)
                         or (scope == "all" and (mine or shared))):
                     continue
-                v = self._latest(fid)
+                v = self._head_latest(fid)
                 if statuses and v.status not in statuses:
                     continue
                 if q and q not in v.filename.lower():
@@ -817,7 +825,7 @@ class MemorySearchIndex:
         def cos(a, b):
             na = math.sqrt(sum(x * x for x in a)) or 1.0
             nb = math.sqrt(sum(x * x for x in b)) or 1.0
-            return sum(x * y for x, y in zip(a, b)) / (na * nb)
+            return sum(x * y for x, y in zip(a, b, strict=True)) / (na * nb)
 
         scored = [Hit(_id, cos(vector, d["embedding"]), {k2: v for k2, v in d.items() if k2 != "embedding"})
                   for _id, d in self.docs.items() if _visible(d, filters)]

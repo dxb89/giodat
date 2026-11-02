@@ -6,8 +6,8 @@ import threading
 import urllib.request
 
 import pytest
-
 from helpers import drain, init_body, upload
+
 from searchsvc import metrics
 from searchsvc.domain import FileStatus, QuotaExceeded, User
 from searchsvc.obs import JsonFormatter, clean_trace_id, current_trace_id, stamp, trace
@@ -158,6 +158,7 @@ def test_worker_metrics_http_endpoint():
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     server = metrics.serve(port, host="127.0.0.1")
+    assert server is not None
     try:
         body = urllib.request.urlopen(f"http://127.0.0.1:{port}/metrics", timeout=5).read().decode()
         assert "# TYPE searchsvc_http_requests_total counter" in body or "searchsvc_" in body

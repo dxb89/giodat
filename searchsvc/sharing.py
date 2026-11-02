@@ -8,10 +8,17 @@ from typing import Callable
 
 from .config import Settings
 from .domain import (
-    AccountStatus, Conflict, FileRecord, FileStatus, Forbidden, NotFound, Share, User, ValidationError,
+    AccountStatus,
+    Conflict,
+    FileRecord,
+    Forbidden,
+    NotFound,
+    Share,
+    User,
+    ValidationError,
     normalize_email,
 )
-from .ports import FileRepo, OutboxMessage
+from .ports import OutboxMessage, Repo
 
 ROLES = ("viewer", "editor")
 
@@ -25,9 +32,9 @@ def acl_message(topic: str, file_id: str) -> OutboxMessage:
 class ShareService:
     MAX_SHARES_PER_FILE = 500
 
-    def __init__(self, settings: Settings, repo: FileRepo, clock: Callable[[], float] = time.time, audit=None):
+    def __init__(self, settings: Settings, repo: Repo, clock: Callable[[], float] = time.time, audit=None):
         self.s = settings
-        self.repo = repo  # FileRepo + DirectoryRepo
+        self.repo = repo
         self.clock = clock
         self.audit = audit
 

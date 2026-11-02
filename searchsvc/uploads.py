@@ -18,12 +18,26 @@ from typing import Callable, Optional
 from . import metrics
 from .config import Settings
 from .domain import (
-    Conflict, FileRecord, FileStatus, Forbidden, InitRequest, NotFound, QuotaExceeded, ReasonCode, Role, Tenant,
+    Conflict,
+    FileRecord,
+    FileStatus,
+    Forbidden,
+    InitRequest,
+    NotFound,
+    QuotaExceeded,
+    ReasonCode,
+    Role,
+    Tenant,
     User,
-    ValidationError, decode_cursor, download_content_type, encode_cursor, new_file_id, validate_init,
+    ValidationError,
+    decode_cursor,
+    download_content_type,
+    encode_cursor,
+    new_file_id,
+    validate_init,
 )
 from .finalizer import deletion_message, finalize_request
-from .ports import FileRepo, ObjectStore, OutboxMessage
+from .ports import ObjectStore, OutboxMessage, Repo
 
 log = logging.getLogger(__name__)
 
@@ -50,13 +64,20 @@ def _decode_cursor(cursor: Optional[str], sort: str) -> Optional[tuple]:
 
 
 class UploadService:
-    def __init__(self, settings: Settings, repo: FileRepo, store: ObjectStore,
+    def __init__(self, settings: Settings, repo: Repo, store: ObjectStore,
                  clock: Callable[[], float] = time.time, audit=None):
         self.s = settings
         self.repo = repo
         self.store = store
         self.clock = clock
         self.audit = audit
+
+    def _reload(self, file_id: str, version: Optional[int] = None) -> FileRecord:
+        """Re-read a record this request just wrote: gone means deleted concurrently (404, not a crash)."""
+        rec = self.repo.get(file_id, version)
+        if rec is None:
+            raise NotFound("file not found")
+        return rec
 
     def _audit(self, user: User, action: str, file_id: Optional[str], **details) -> None:
         if self.audit is not None:
@@ -133,7 +154,7 @@ class UploadService:
             self._abort_quietly(rec)
             raise
         self._audit(user, "file.upload_started", rec.file_id, version=1, filename=rec.filename, size=rec.size)
-        return self._with_instructions(self.repo.get(rec.file_id, 1))
+        return self._with_instructions(self._reload(rec.file_id, 1))
 
     # ------------------------------------------------------------ new version
     def new_version(self, user: User, file_id: str, body: dict, idempotency_key: Optional[str],
@@ -171,7 +192,7 @@ class UploadService:
             except Exception:
                 self._abort_quietly(replace(rec, upload_id=upload_id))  # not recorded: nothing else can abort it
                 raise
-            rec = self.repo.get(file_id, rec.version)
+            rec = self._reload(file_id, rec.version)
         self._audit(user, "version.upload_started", file_id, version=rec.version, size=rec.size)
         return self._with_instructions(rec)
 
@@ -216,6 +237,8 @@ class UploadService:
                                            quota_bytes=self.s.tenant_quota_bytes,
                                            created_at=now, updated_at=now))
             tenant = self.repo.get_tenant(tenant_id)
+            if tenant is None:
+                raise NotFound("tenant not found")  # created just now: only a concurrent purge gets here
         return tenant.quota_bytes
 
     def _part_size_problem(self, rec: FileRecord, listed: list[dict]) -> Optional[str]:
@@ -366,7 +389,7 @@ class UploadService:
         for fid in ids:
             rec = recs.get(fid)
             role = Role.OWNER.value if rec and rec.owner_id == user.user_id else roles.get(fid)
-            if role is None:
+            if rec is None or role is None:
                 missing.append(fid)
                 continue
             body = rec.public()
@@ -422,7 +445,7 @@ class UploadService:
                                      version=rec.version, reason=problem, reason_code=ReasonCode.PART_SIZES,
                                      updated_at=self.clock())
                 metrics.UPLOAD_REJECTED.inc(reason=ReasonCode.PART_SIZES)
-                return self.repo.get(file_id, rec.version).public()
+                return self._reload(file_id, rec.version).public()
             parts = [{"n": n, "etag": have[n]} for n in sorted(have)]
             self.store.complete_multipart(self.s.untrusted_bucket, rec.object_key, rec.upload_id, parts)
 
@@ -464,7 +487,7 @@ class UploadService:
         self.repo.transition(file_id, [FileStatus.PENDING], FileStatus.EXTRACTED, outbox=[msg],
                              version=rec.version, updated_at=now)
         self._audit(user, "version.restore", file_id, version=rec.version, restored_from=version)
-        return self.repo.get(file_id, rec.version).public()
+        return self._reload(file_id, rec.version).public()
 
     # ------------------------------------------------------------ delete
     def delete_version(self, user: User, file_id: str, version: int) -> dict:
@@ -497,4 +520,4 @@ class UploadService:
         msg = deletion_message(self.s.topics.deleted, file_id, versions, scope="file")
         self.repo.delete_file(file_id, outbox=[msg], reason="deleted by owner")
         self._audit(user, "file.delete", file_id, versions=len(versions))
-        return self.repo.get(file_id).public()
+        return self._reload(file_id).public()

@@ -5,7 +5,7 @@ import logging
 import time
 import traceback
 from dataclasses import dataclass
-from typing import Callable, Iterable, Optional, Protocol, Sequence
+from typing import Any, Callable, Iterable, Optional, Protocol, Sequence
 
 from . import metrics
 from .config import RetryTier
@@ -20,8 +20,8 @@ log = logging.getLogger(__name__)
 class Message:
     topic: str
     key: Optional[str]
-    value: dict
-    raw: object = None  # adapter-specific handle used for commit
+    value: Any  # a dict; anything else (e.g. text that wasn't JSON) is dead-lettered by the runner
+    raw: Any = None  # adapter-specific handle used for commit
 
 
 class Consumer(Protocol):

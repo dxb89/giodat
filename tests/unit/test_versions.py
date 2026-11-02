@@ -1,8 +1,8 @@
 """Versioning + editor role."""
 import pytest
-
 from helpers import drain, init_body, upload
-from searchsvc.domain import Conflict, FileStatus, Forbidden, NotFound, QuotaExceeded, User
+
+from searchsvc.domain import Conflict, FileStatus, Forbidden, NotFound, QuotaExceeded, User, ValidationError
 
 ALICE = User("alice", "acme", email="alice@acme.com", name="Alice")
 BOB = User("bob", "acme", email="bob@acme.com", name="Bob")  # editor
@@ -162,7 +162,7 @@ def test_role_change_and_listing(c):
     roles = {s["user_id"]: s["role"] for s in c.sharing.list(ALICE, fid)["shares"]}
     assert roles == {"bob": "editor", "carol": "editor"}
     assert c.sharing.share(ALICE, fid, {"email": "carol@acme.com", "role": "editor"})["result"] == "unchanged"
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         c.sharing.share(ALICE, fid, {"email": "carol@acme.com", "role": "admin"})
 
 

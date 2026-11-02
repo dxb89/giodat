@@ -1,11 +1,17 @@
 """Audit log, search filters & facets, ask-your-documents."""
-import json
 
 import pytest
+from helpers import drain, make_docx, make_pdf, upload
 
-from helpers import drain, init_body, make_docx, make_pdf, upload
 from searchsvc.ask import (
-    NO_ANSWER, AnthropicLLM, AskService, ExtractiveLLM, LLMResult, LLMUnavailable, build_prompt, fence,
+    NO_ANSWER,
+    AnthropicLLM,
+    AskService,
+    ExtractiveLLM,
+    LLMResult,
+    LLMUnavailable,
+    build_prompt,
+    fence,
 )
 from searchsvc.domain import Forbidden, User, ValidationError
 from searchsvc.search import SearchFilters
@@ -20,9 +26,12 @@ def corpus(c):
     for u in (ALICE, BOB, ADMIN, EVE):
         c.identity.resolve(u)
     ids = {
-        "a_pdf": upload(c, ALICE, "budget.pdf", make_pdf(["The kraken budget for 2027 is 40 million dollars."]))["file_id"],
-        "a_txt": upload(c, ALICE, "notes.txt", b"kraken notes: the launch moved to March because of supplier delays.")["file_id"],
-        "b_docx": upload(c, BOB, "plan.docx", make_docx(["Kraken rollout plan owned by the platform team."]))["file_id"],
+        "a_pdf": upload(c, ALICE, "budget.pdf",
+                        make_pdf(["The kraken budget for 2027 is 40 million dollars."]))["file_id"],
+        "a_txt": upload(c, ALICE, "notes.txt",
+                        b"kraken notes: the launch moved to March because of supplier delays.")["file_id"],
+        "b_docx": upload(c, BOB, "plan.docx",
+                         make_docx(["Kraken rollout plan owned by the platform team."]))["file_id"],
         "eve": upload(c, EVE, "x.txt", b"kraken secrets from another tenant")["file_id"],
     }
     drain(c)
@@ -214,7 +223,7 @@ def test_context_budget_and_per_file_cap(c):
     from dataclasses import replace
     llm = FakeLLM("ok [1]")
     AskService(replace(c.settings, ask_max_chunks=2), c.search, llm).ask(ALICE, "kraken")
-    assert len(llm.seen[1]) == 2
+    assert llm.seen is not None and len(llm.seen[1]) == 2
     llm2 = FakeLLM("ok")
     AskService(replace(c.settings, ask_max_context_chars=10), c.search, llm2).ask(ALICE, "kraken")
     assert llm2.seen is None  # nothing fits: no LLM call

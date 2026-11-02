@@ -15,10 +15,9 @@ import uuid
 
 import pytest
 import requests
-
 from helpers import make_docx, make_pdf
 
-API = os.environ.get("E2E_API_URL")
+API = os.environ.get("E2E_API_URL", "")
 # must match the compose stack's JWT settings
 JWT_SECRET = os.environ.get("E2E_JWT_SECRET", "dev-only-secret-change-me-0123456789abcdef")
 pytestmark = [pytest.mark.e2e, pytest.mark.skipif(not API, reason="set E2E_API_URL to run e2e tests")]
@@ -311,7 +310,7 @@ def test_sharing_by_email_end_to_end():
     assert alice.wait(fid)["status"] == "indexed"
     assert bob.search(t) == []
 
-    r = alice.call("POST", f"/v1/files/{fid}/shares", json={"email": bob.email.upper()})
+    r = alice.call("POST", f"/v1/files/{fid}/shares", json={"email": f"bob-{t}@acme.test".upper()})
     assert r.status_code == 201, r.text
     hits = bob.wait_search(t, lambda res: bool(res))
     assert hits[0]["file_id"] == fid and hits[0]["owner_name"] == "Alice" and hits[0]["shared"]

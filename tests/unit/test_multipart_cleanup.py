@@ -6,8 +6,8 @@ import json
 from pathlib import Path
 
 import pytest
-
 from helpers import init_body
+
 from searchsvc.config import Settings
 from searchsvc.domain import User
 

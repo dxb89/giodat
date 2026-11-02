@@ -12,7 +12,14 @@ from typing import Optional, Sequence
 
 from . import metrics
 from .domain import (
-    MIME_DOCX, MIME_MARKDOWN, MIME_PDF, MIME_TEXT, User, ValidationError, decode_cursor, encode_cursor,
+    MIME_DOCX,
+    MIME_MARKDOWN,
+    MIME_PDF,
+    MIME_TEXT,
+    User,
+    ValidationError,
+    decode_cursor,
+    encode_cursor,
 )
 from .ports import Embedder, FacetBucket, Hit, SearchIndex
 
@@ -92,9 +99,9 @@ class SearchFilters:
         if owner is not None and not re.match(r"^[A-Za-z0-9_-]{1,64}$", owner):
             raise ValidationError("invalid owner")
         f = cls(types=parsed, owner=owner or None, scope=scope, after=after or None, before=before or None)
-        if f.after and f.before and _day(f.after, "after") >= _day(f.before, "before"):
+        start, end = _day(f.after, "after"), _day(f.before, "before")  # also validates both
+        if start and end and start >= end:
             raise ValidationError("after must be earlier than before")
-        _day(f.after, "after"), _day(f.before, "before")
         return f
 
     def without(self, *names: str) -> "SearchFilters":
@@ -286,7 +293,7 @@ class SearchService:
         types: dict[str, list] = {}
         for b in by_type:
             n, approx = recount(b)
-            t = types.setdefault(type_of(b.value), [0, False])
+            t = types.setdefault(type_of(b.value) or b.value, [0, False])
             t[0] += n
             t[1] = t[1] or approx
         owners = [(b.value, *recount(b)) for b in by_owner]

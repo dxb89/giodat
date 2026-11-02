@@ -29,7 +29,36 @@ embeddings = ["sentence-transformers>=3.0"]
 dev = [
     "pytest>=8.0",
     "testcontainers[postgres]>=4.8",  # temporary Postgres for the repository tests (Docker)
+    "ruff>=0.17",  # lint: make lint
+    "ty>=0.0.95",  # type check: make typecheck (pre-1.0: pinned exactly by uv.lock)
 ]
 
 [tool.uv]
 package = false  # an application: install dependencies, not the project itself
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+# pyflakes, pycodestyle, bugbear (likely bugs), import order
+select = ["E", "W", "F", "B", "I"]
+
+[tool.ruff.lint.per-file-ignores]
+"searchsvc/ask.py" = ["E501"]  # the LLM system prompt: its lines are content, not code
+
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI declares parameters with these in defaults (rate_limit builds a dependency); evaluated once on purpose
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Path", "fastapi.Header", "fastapi.Body",
+                          "searchsvc.api.rate_limit"]
+
+[tool.ty.environment]
+python-version = "3.12"
+
+[tool.ty.src]
+include = ["searchsvc", "tests", "adapter"]
+
+[tool.ty.analysis]
+# sentence_transformers: the `embeddings` extra (EMBEDDER=sentence-transformers), not installed by default;
+# filer_pb2: adapter/, generated from filer.proto when its image is built
+allowed-unresolved-imports = ["sentence_transformers", "filer_pb2"]
