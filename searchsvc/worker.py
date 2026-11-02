@@ -4,35 +4,15 @@ from __future__ import annotations
 import logging
 import time
 import traceback
-from dataclasses import dataclass
-from typing import Any, Callable, Iterable, Optional, Protocol, Sequence
+from typing import Callable, Iterable, Optional, Sequence
 
 from . import metrics
 from .config import RetryTier
 from .domain import PermanentError
 from .obs import log_fields, trace
-from .ports import Publisher
+from .ports import Consumer, Message, Publisher
 
 log = logging.getLogger(__name__)
-
-
-@dataclass
-class Message:
-    topic: str
-    key: Optional[str]
-    value: Any  # a dict; anything else (e.g. text that wasn't JSON) is dead-lettered by the runner
-    raw: Any = None  # adapter-specific handle used for commit
-
-
-class Consumer(Protocol):
-    def poll(self, timeout: float) -> Optional[Message]: ...
-    def commit(self, msg: Message) -> None: ...
-    def hold(self, msg: Message, until: float) -> None:
-        """Don't consume `msg` yet: deliver it (and what follows on its
-        partition) again once `until` (epoch seconds) has passed. Other
-        partitions/topics keep flowing; nothing is committed."""
-        ...
-    def close(self) -> None: ...
 
 
 def _file_id(value) -> Optional[str]:

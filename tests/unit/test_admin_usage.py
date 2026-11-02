@@ -4,8 +4,8 @@ from datetime import date
 import pytest
 from helpers import drain, upload
 
-from searchsvc.domain import AccountStatus, Forbidden, NotFound, TenantStatus, User, ValidationError
-from searchsvc.usage import UsageService, day_bounds
+from searchsvc.domain import AccountStatus, Forbidden, NotFound, TenantStatus, User, ValidationError, day_bounds
+from searchsvc.usage import UsageService
 
 ADMIN = User("root", "acme", email="root@acme.com", roles=("tenant_admin",))
 ALICE = User("alice", "acme", email="alice@acme.com", name="Alice")
@@ -147,8 +147,7 @@ def test_rollup_is_idempotent_and_platform_sums(c):
 @pytest.mark.memory_only  # inspects MemoryRepo internals
 def test_snapshots_carry_forward_and_counters_dont():
     from searchsvc.adapters.memory import MemoryRepo
-    from searchsvc.audit import AuditEvent
-    from searchsvc.domain import Tenant
+    from searchsvc.domain import AuditEvent, Tenant
     repo = MemoryRepo()
     repo.create_tenant(Tenant("acme", quota_bytes=100))
     d0 = date(2026, 10, 1)
@@ -165,8 +164,7 @@ def test_snapshots_carry_forward_and_counters_dont():
 
 def test_late_events_picked_up_by_rerolling_yesterday():
     from searchsvc.adapters.memory import MemoryRepo
-    from searchsvc.audit import AuditEvent
-    from searchsvc.domain import Tenant
+    from searchsvc.domain import AuditEvent, Tenant
     repo = MemoryRepo()
     repo.create_tenant(Tenant("acme", quota_bytes=100))
     day1 = date(2026, 10, 1)
@@ -199,3 +197,21 @@ def test_llm_tokens_counted(c):
     AskService(c.settings, c.search, Paid(), audit=c.audit).ask(ALICE, "are tokens counted?")
     c.usage.rollup()
     assert c.usage.series("acme", 1)["points"][0]["llm_tokens"] == 120
+
+
+def test_both_repositories_count_audit_actions_by_the_one_rule(c):
+    # domain.ACTION_COUNTERS is the only place that says which audit actions count;
+    # the Postgres rollup builds its SQL from it, the memory repo reads it directly
+    from searchsvc.domain import ACTION_COUNTERS, COUNTERS, LLM_TOKENS_ACTION, AuditEvent, Tenant
+    if c.repo.get_tenant("rule") is None:
+        c.repo.create_tenant(Tenant("rule", quota_bytes=100))
+    day = date(2026, 10, 1)
+    at = day_bounds(day)[0] + 60
+    for action in ACTION_COUNTERS:
+        c.repo.add_audit(AuditEvent("rule", "a", action, created_at=at, details={"tokens": 7}))
+    c.repo.add_audit(AuditEvent("rule", "a", "share.grant", created_at=at))  # not counted
+    c.repo.rollup_usage(day, snapshot=False)
+    row = c.repo.list_usage("rule", day.isoformat(), day.isoformat())[0]
+    expected = {k: list(ACTION_COUNTERS.values()).count(k) for k in COUNTERS if k != "llm_tokens"}
+    expected["llm_tokens"] = 7 * sum(1 for a in ACTION_COUNTERS if a == LLM_TOKENS_ACTION)
+    assert {k: getattr(row, k) for k in COUNTERS} == expected

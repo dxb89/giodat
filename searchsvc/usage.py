@@ -14,41 +14,13 @@ and it isn't a durable store of record.
 from __future__ import annotations
 
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Callable, Optional
 
-from .domain import ValidationError
+from .domain import COUNTERS, SNAPSHOTS, UsageDay, ValidationError
 
-COUNTERS = ("uploads", "downloads", "searches", "asks", "llm_tokens")
-SNAPSHOTS = ("storage_bytes", "files", "versions", "users")
 MAX_DAYS = 400
-
-# audit action(s) -> counter
-ACTION_COUNTERS = {
-    "file.upload_started": "uploads", "version.upload_started": "uploads",
-    "file.download": "downloads", "search": "searches", "ask": "asks",
-}
-
-
-@dataclass
-class UsageDay:
-    tenant_id: str
-    day: str  # YYYY-MM-DD (UTC)
-    storage_bytes: int = 0
-    files: int = 0
-    versions: int = 0
-    users: int = 0
-    uploads: int = 0
-    downloads: int = 0
-    searches: int = 0
-    asks: int = 0
-    llm_tokens: int = 0
-
-
-def day_bounds(d: date) -> tuple[float, float]:
-    start = datetime(d.year, d.month, d.day, tzinfo=timezone.utc).timestamp()
-    return start, start + 86400
 
 
 class UsageService:

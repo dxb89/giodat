@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Callable, Iterable, Iterator, Optional, Protocol, Sequence
+from typing import Any, Callable, Iterable, Iterator, Optional, Protocol, Sequence
 
 from .domain import Account, FileRecord, FileStatus, Share, Tenant
 
@@ -225,6 +225,26 @@ class AuditRepo(Protocol):
 
 class Repo(FileRepo, DirectoryRepo, AdminRepo, AuditRepo, Protocol):
     """Everything MemoryRepo and PostgresRepo implement, for services that use several parts."""
+
+
+@dataclass
+class Message:
+    """One consumed message (the messaging port)."""
+    topic: str
+    key: Optional[str]
+    value: Any  # a dict; anything else (e.g. text that wasn't JSON) is dead-lettered by the runner
+    raw: Any = None  # adapter-specific handle used for commit
+
+
+class Consumer(Protocol):
+    def poll(self, timeout: float) -> Optional[Message]: ...
+    def commit(self, msg: Message) -> None: ...
+    def hold(self, msg: Message, until: float) -> None:
+        """Don't consume `msg` yet: deliver it (and what follows on its
+        partition) again once `until` (epoch seconds) has passed. Other
+        partitions/topics keep flowing; nothing is committed."""
+        ...
+    def close(self) -> None: ...
 
 
 class Publisher(Protocol):

@@ -10,6 +10,7 @@ import unicodedata
 import uuid
 import zipfile
 from dataclasses import dataclass, field, replace
+from datetime import date, datetime, timezone
 from enum import Enum
 from typing import Callable, Optional, TypeVar
 
@@ -445,3 +446,53 @@ def mime_compatible(declared: str, sniffed: Optional[str]) -> bool:
     if declared in (MIME_TEXT, MIME_MARKDOWN):
         return sniffed == MIME_TEXT
     return declared == sniffed
+
+
+# ---------------------------------------------------------------- audit + usage
+@dataclass
+class AuditEvent:
+    tenant_id: str
+    actor_id: str
+    action: str
+    file_id: Optional[str] = None
+    details: dict = field(default_factory=dict)
+    trace_id: Optional[str] = None
+    created_at: float = field(default_factory=time.time)
+    id: Optional[int] = None
+
+    def public(self) -> dict:
+        return {"id": self.id, "at": self.created_at, "actor": self.actor_id, "action": self.action,
+                "file_id": self.file_id, "details": self.details, "trace_id": self.trace_id}
+
+
+# Daily usage per tenant. Counters are counted from audit events (the rule below is the
+# only place that says which actions count; both repositories use it), snapshots are
+# taken from current state.
+COUNTERS = ("uploads", "downloads", "searches", "asks", "llm_tokens")
+SNAPSHOTS = ("storage_bytes", "files", "versions", "users")
+ACTION_COUNTERS = {  # audit action -> counter
+    "file.upload_started": "uploads", "version.upload_started": "uploads",
+    "file.download": "downloads", "search": "searches", "ask": "asks",
+}
+LLM_TOKENS_ACTION = "ask"  # llm_tokens = sum of details["tokens"] of these events
+
+
+@dataclass
+class UsageDay:
+    tenant_id: str
+    day: str  # YYYY-MM-DD (UTC)
+    storage_bytes: int = 0
+    files: int = 0
+    versions: int = 0
+    users: int = 0
+    uploads: int = 0
+    downloads: int = 0
+    searches: int = 0
+    asks: int = 0
+    llm_tokens: int = 0
+
+
+def day_bounds(d: date) -> tuple[float, float]:
+    """[start, end) of a UTC day, as epoch seconds."""
+    start = datetime(d.year, d.month, d.day, tzinfo=timezone.utc).timestamp()
+    return start, start + 86400

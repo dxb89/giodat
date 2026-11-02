@@ -8,9 +8,14 @@ from typing import Iterable, LiteralString, Optional, Sequence, cast
 
 from .. import metrics
 from ..domain import (
+    ACTION_COUNTERS,
+    COUNTERS,
     DEAD,
+    LLM_TOKENS_ACTION,
+    SNAPSHOTS,
     Account,
     AccountStatus,
+    AuditEvent,
     Conflict,
     FileRecord,
     FileStatus,
@@ -19,6 +24,8 @@ from ..domain import (
     Share,
     Tenant,
     TenantStatus,
+    UsageDay,
+    day_bounds,
 )
 from ..obs import stamp
 from ..ports import OutboxMessage
@@ -541,17 +548,13 @@ class PostgresRepo:
         return dict(zip(keys, (int(x) for x in row), strict=True)) if row else dict.fromkeys(keys, 0)
 
     def rollup_usage(self, day, snapshot: bool) -> int:
-        from ..usage import day_bounds
         start, end = day_bounds(day)
-        counters = """
-            counts AS (
-              SELECT tenant_id,
-                count(*) FILTER (WHERE action IN ('file.upload_started', 'version.upload_started')) AS uploads,
-                count(*) FILTER (WHERE action = 'file.download') AS downloads,
-                count(*) FILTER (WHERE action = 'search') AS searches,
-                count(*) FILTER (WHERE action = 'ask') AS asks,
-                COALESCE(sum((details->>'tokens')::bigint) FILTER (WHERE action = 'ask'), 0) AS llm_tokens
-              FROM audit_events WHERE created_at >= %s AND created_at < %s GROUP BY tenant_id)"""
+        # which actions count comes from domain.ACTION_COUNTERS (the memory repo uses it too)
+        actions = {c: [a for a, k in ACTION_COUNTERS.items() if k == c] for c in COUNTERS if c != "llm_tokens"}
+        exprs = [f"count(*) FILTER (WHERE action = ANY(%s)) AS {c}" for c in actions]
+        exprs.append("COALESCE(sum((details->>'tokens')::bigint) FILTER (WHERE action = %s), 0) AS llm_tokens")
+        counters = (f"counts AS (SELECT tenant_id, {', '.join(exprs)} FROM audit_events "
+                    "WHERE created_at >= %s AND created_at < %s GROUP BY tenant_id)")
         snap_cols = snap_vals = snap_set = ""
         if snapshot:
             snap_cols = ", storage_bytes, files, versions, users"
@@ -563,20 +566,17 @@ class PostgresRepo:
             snap_set = (", storage_bytes = EXCLUDED.storage_bytes, files = EXCLUDED.files, "
                         "versions = EXCLUDED.versions, users = EXCLUDED.users")
         sql = f"""WITH {counters}
-            INSERT INTO tenant_usage_daily (tenant_id, day, uploads, downloads, searches, asks, llm_tokens{snap_cols})
-            SELECT t.tenant_id, %s::date, COALESCE(c.uploads, 0), COALESCE(c.downloads, 0),
-                   COALESCE(c.searches, 0), COALESCE(c.asks, 0), COALESCE(c.llm_tokens, 0){snap_vals}
+            INSERT INTO tenant_usage_daily (tenant_id, day, {', '.join(COUNTERS)}{snap_cols})
+            SELECT t.tenant_id, %s::date, {', '.join(f"COALESCE(c.{k}, 0)" for k in COUNTERS)}{snap_vals}
             FROM tenants t LEFT JOIN counts c ON c.tenant_id = t.tenant_id
             ON CONFLICT (tenant_id, day) DO UPDATE SET
-              uploads = EXCLUDED.uploads, downloads = EXCLUDED.downloads, searches = EXCLUDED.searches,
-              asks = EXCLUDED.asks, llm_tokens = EXCLUDED.llm_tokens{snap_set}"""
-        params = [start, end, day.isoformat()] + ([_DEAD] if snapshot else [])
+              {', '.join(f"{k} = EXCLUDED.{k}" for k in COUNTERS)}{snap_set}"""
+        params = [*actions.values(), LLM_TOKENS_ACTION, start, end, day.isoformat()] + ([_DEAD] if snapshot else [])
         with self.pool.connection() as conn:
-            cur = conn.execute(sql, params)
+            cur = conn.execute(_q(sql), params)
         return cur.rowcount
 
     def list_usage(self, tenant_id, since: str, until: str) -> list:
-        from ..usage import COUNTERS, SNAPSHOTS, UsageDay
         cols = COUNTERS + SNAPSHOTS
         with self.pool.connection() as conn:
             if tenant_id is not None:
@@ -605,7 +605,6 @@ class PostgresRepo:
 
     def list_audit(self, tenant_id: str, *, before_id=None, limit=50, file_id=None, actor_id=None,
                    action=None, since=None, until=None) -> list:
-        from ..audit import AuditEvent
 
         where, params = ["tenant_id = %s"], [tenant_id]
         for clause, value in (("id < %s", before_id), ("file_id = %s", file_id), ("actor_id = %s", actor_id),

@@ -15,10 +15,24 @@ from typing import Callable, Iterable, Iterator, Optional, Sequence
 from urllib.parse import parse_qs, urlparse
 
 from .. import metrics
-from ..domain import Account, Conflict, FileRecord, FileStatus, NotFound, QuotaExceeded, Share, Tenant
+from ..domain import (
+    ACTION_COUNTERS,
+    COUNTERS,
+    LLM_TOKENS_ACTION,
+    SNAPSHOTS,
+    Account,
+    Conflict,
+    FileRecord,
+    FileStatus,
+    NotFound,
+    QuotaExceeded,
+    Share,
+    Tenant,
+    UsageDay,
+    day_bounds,
+)
 from ..obs import stamp
-from ..ports import FacetBucket, Hit, ObjectInfo, OutboxMessage, ScanResult
-from ..worker import Message
+from ..ports import FacetBucket, Hit, Message, ObjectInfo, OutboxMessage, ScanResult
 
 EICAR = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
 from ..domain import DEAD  # noqa: E402
@@ -222,7 +236,6 @@ class MemoryRepo:
             }
 
     def rollup_usage(self, day, snapshot):
-        from ..usage import ACTION_COUNTERS, COUNTERS, UsageDay, day_bounds
         start, end = day_bounds(day)
         key_day = day.isoformat()
         with self.lock:
@@ -232,7 +245,7 @@ class MemoryRepo:
                     c = counts.setdefault(e.tenant_id, {k: 0 for k in COUNTERS})
                     if e.action in ACTION_COUNTERS:
                         c[ACTION_COUNTERS[e.action]] += 1
-                    if e.action == "ask":
+                    if e.action == LLM_TOKENS_ACTION:
                         c["llm_tokens"] += int(e.details.get("tokens", 0) or 0)
             for tid in self.tenants:
                 row = self.usage.get((tid, key_day)) or UsageDay(tenant_id=tid, day=key_day)
@@ -247,7 +260,6 @@ class MemoryRepo:
             return len(self.tenants)
 
     def list_usage(self, tenant_id, since, until):
-        from ..usage import COUNTERS, SNAPSHOTS, UsageDay
         with self.lock:
             rows = [r for (tid, d), r in self.usage.items()
                     if since <= d <= until and (tenant_id is None or tid == tenant_id)]

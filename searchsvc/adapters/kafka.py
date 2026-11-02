@@ -7,7 +7,7 @@ import time
 from typing import Any, Callable, Optional, Sequence
 
 from ..config import KAFKA_MAX_POLL_INTERVAL_S
-from ..worker import Message
+from ..ports import Message
 
 log = logging.getLogger(__name__)
 

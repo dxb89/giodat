@@ -14,11 +14,10 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass, field
 from typing import Callable, Optional
 
 from . import metrics
-from .domain import Forbidden, User, decode_cursor, encode_cursor
+from .domain import AuditEvent, Forbidden, User, decode_cursor, encode_cursor
 from .obs import current_trace_id
 
 log = logging.getLogger(__name__)
@@ -29,22 +28,6 @@ AUDIT_EVENTS = metrics.Counter("searchsvc_audit_events_total", "Audit events wri
 
 FAIL_CLOSED = {"file.download", "search", "ask"}
 MAX_PAGE = 200
-
-
-@dataclass
-class AuditEvent:
-    tenant_id: str
-    actor_id: str
-    action: str
-    file_id: Optional[str] = None
-    details: dict = field(default_factory=dict)
-    trace_id: Optional[str] = None
-    created_at: float = field(default_factory=time.time)
-    id: Optional[int] = None
-
-    def public(self) -> dict:
-        return {"id": self.id, "at": self.created_at, "actor": self.actor_id, "action": self.action,
-                "file_id": self.file_id, "details": self.details, "trace_id": self.trace_id}
 
 
 class AuditService:
