@@ -215,6 +215,9 @@ def test_jwt_mode_over_http(settings):
 def test_me_and_suspension(c, api):
     me = api.get("/v1/me").json()
     assert me["user"]["user_id"] == "alice" and me["tenant"]["tenant_id"] == "acme"
+    assert me["tenant"]["used_bytes"] == 0
+    api.post("/v1/uploads", json_body=init_body("a.txt", DATA))  # reserves its size against the quota
+    assert api.get("/v1/me").json()["tenant"]["used_bytes"] == len(DATA)
     from searchsvc.domain import TenantStatus
     c.admin.set_tenant_status("acme", TenantStatus.SUSPENDED)
     r = api.get("/v1/me")
