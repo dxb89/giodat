@@ -22,7 +22,6 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from . import metrics
-from .ask import LLMUnavailable
 from .auth import Unauthorized
 from .bootstrap import Container
 from .domain import (
@@ -38,6 +37,7 @@ from .domain import (
 )
 from .identity import Identity
 from .obs import log_fields, trace
+from .ports import LLMUnavailable
 from .ratelimit import RateLimited, enforce, headers_for
 from .search import SearchFilters
 

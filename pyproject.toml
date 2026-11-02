@@ -45,7 +45,7 @@ target-version = "py314"
 select = ["E", "W", "F", "B", "I"]
 
 [tool.ruff.lint.per-file-ignores]
-"searchsvc/ask.py" = ["E501"]  # the LLM system prompt: its lines are content, not code
+"searchsvc/prompting.py" = ["E501"]  # the LLM system prompt: its lines are content, not code
 
 [tool.ruff.lint.flake8-bugbear]
 # FastAPI declares parameters with these in defaults (rate_limit builds a dependency); evaluated once on purpose

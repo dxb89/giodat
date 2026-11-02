@@ -1,0 +1,75 @@
+"""LLM backends for ask (the LLM port): Claude over HTTPS, and an extractive fallback."""
+from __future__ import annotations
+
+import re
+from typing import Sequence
+
+from ..ports import LLMResult, LLMUnavailable
+from ..prompting import NO_ANSWER, SYSTEM_PROMPT, build_prompt
+
+
+class AnthropicLLM:
+    """Claude via the Messages API (plain HTTPS, no SDK dependency)."""
+
+    name = "anthropic"
+    URL = "https://api.anthropic.com/v1/messages"
+
+    def __init__(self, api_key: str, model: str, max_tokens: int = 800, timeout_s: float = 30, session=None):
+        if not api_key:
+            raise ValueError("ANTHROPIC_API_KEY is required for LLM_BACKEND=anthropic")
+        if session is None:
+            import requests
+            session = requests.Session()
+        self.api_key, self.model, self.max_tokens, self.timeout_s, self.http = \
+            api_key, model, max_tokens, timeout_s, session
+
+    def answer(self, question: str, sources: Sequence[dict]) -> LLMResult:
+        try:
+            resp = self.http.post(self.URL, timeout=self.timeout_s, headers={
+                "x-api-key": self.api_key, "anthropic-version": "2023-06-01", "content-type": "application/json",
+            }, json={
+                "model": self.model, "max_tokens": self.max_tokens, "system": SYSTEM_PROMPT,
+                "messages": [{"role": "user", "content": build_prompt(question, sources)}],
+            })
+        except Exception as exc:  # network error / timeout
+            raise LLMUnavailable("the answer service is unavailable, try again") from exc
+        if resp.status_code in (429, 500, 502, 503, 504, 529):
+            raise LLMUnavailable("the answer service is busy, try again")
+        resp.raise_for_status()
+        body = resp.json()
+        text = "".join(b.get("text", "") for b in body.get("content", []) if b.get("type") == "text")
+        usage = body.get("usage", {})
+        return LLMResult(text=text.strip(), model=body.get("model", self.model),
+                         input_tokens=int(usage.get("input_tokens", 0)),
+                         output_tokens=int(usage.get("output_tokens", 0)))
+
+
+class ExtractiveLLM:
+    """No-API fallback for dev/tests: quotes the source sentences that best
+    match the question, with citations. Same contract as a real model."""
+
+    name = "extractive"
+    _WORD = re.compile(r"\w+", re.UNICODE)
+    _STOP = {"the", "a", "an", "of", "to", "in", "is", "are", "what", "which", "who", "how", "for", "and",
+             "or", "on", "with", "do", "does", "did", "was", "were", "be", "it", "this", "that", "our", "we"}
+
+    def answer(self, question: str, sources: Sequence[dict]) -> LLMResult:
+        terms = {w.lower() for w in self._WORD.findall(question)} - self._STOP
+        scored = []
+        for s in sources:
+            for sentence in re.split(r"(?<=[.!?])\s+|\n+", s["text"]):
+                words = {w.lower() for w in self._WORD.findall(sentence)}
+                overlap = len(terms & words)
+                if overlap:
+                    scored.append((overlap, -s["n"], sentence.strip(), s["n"]))
+        if not scored:
+            return LLMResult(text=NO_ANSWER, model="extractive")
+        scored.sort(reverse=True)
+        picked, used = [], set()
+        for _, _, sentence, n in scored:
+            if sentence not in used:
+                used.add(sentence)
+                picked.append(f"{sentence} [{n}]")
+            if len(picked) == 2:
+                break
+        return LLMResult(text=" ".join(picked), model="extractive")

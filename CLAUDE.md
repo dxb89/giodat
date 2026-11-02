@@ -35,10 +35,11 @@ Always run the unit + integration suite, `make lint` and `make typecheck` after 
 - `searchsvc/ports.py` — interfaces; every adapter implements one
 - Services: `uploads.py` (files, versions, roles), `finalizer.py` (verification,
   reconciler, outbox relay, housekeeping), `pipeline.py` (scan/extract/index/acl/delete
-  stages), `search.py` (filters, facets, RRF, access check), `ask.py` (RAG + LLM adapters),
+  stages), `search.py` (filters, facets, RRF, access check), `ask.py` (RAG, citations, LLM cap),
+  `prompting.py` (pure: system prompt, fencing of untrusted text),
   `sharing.py`, `identity.py`, `audit.py`, `admin.py`, `ratelimit.py`, `auth.py`
 - `searchsvc/adapters/` — `memory.py` (reference implementation used by tests),
-  `postgres.py`, `s3.py`, `kafka.py`, `elastic.py`, `clamav.py`, `extractors.py` (+ `extract_child.py`,
+  `postgres.py`, `s3.py`, `kafka.py`, `elastic.py`, `clamav.py`, `llm.py` (Claude, extractive), `extractors.py` (+ `extract_child.py`,
   the rlimit'd extraction subprocess), `embedder.py`
 - `searchsvc/bootstrap.py` — `Container` wires everything; `Container(settings, memory=True)` for tests;
   `stage_runner(name)` / `retrier()` build workers with the configured retry policy
@@ -98,7 +99,7 @@ Always run the unit + integration suite, `make lint` and `make typecheck` after 
    all inside the same transaction (`tenants.used_bytes`).
 7. **Untrusted content**: uploaded files are hostile (scan before extract; extractor runs in a
    rlimit'd subprocess; downloads only from the separate origin with `Content-Disposition: attachment`).
-   Document text sent to the LLM is fenced and citations are validated (`ask.py`).
+   Document text sent to the LLM is fenced (`prompting.py`) and citations are validated (`ask.py`).
 8. **Users who can't see a file get 404; users who can see it but lack permission get 403.**
 9. The **memory adapters mirror Postgres semantics exactly**. When you change a repo method,
    change `adapters/memory.py` and `adapters/postgres.py` together; the shared suite checks both.
@@ -196,7 +197,7 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
 
 ## Unverified
 
-- The Anthropic API call in `ask.py` (`test_ask_end_to_end` passed, but not necessarily with
+- The Anthropic API call in `adapters/llm.py` (`test_ask_end_to_end` passed, but not necessarily with
   `ANTHROPIC_API_KEY` set; otherwise only a mocked HTTP session).
 - `deploy/edge-nginx.conf` (not used by compose; never run through `nginx -t`; its web-app block that
   replaces `X-Forwarded-For` is untested). Compose exposes the web apps directly, so there a browser can

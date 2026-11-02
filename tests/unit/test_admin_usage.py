@@ -184,7 +184,8 @@ def test_series_validation(c, days):
 
 
 def test_llm_tokens_counted(c):
-    from searchsvc.ask import AskService, LLMResult
+    from searchsvc.ask import AskService
+    from searchsvc.ports import LLMResult
     idents(c)
     upload(c, ALICE, "a.txt", b"tokens are counted per tenant")
     drain(c)
@@ -192,7 +193,7 @@ def test_llm_tokens_counted(c):
     class Paid:
         name = "paid"
 
-        def answer(self, q, sources):
+        def answer(self, question, sources):
             return LLMResult(text="yes [1]", model="m", input_tokens=100, output_tokens=20)
     AskService(c.settings, c.search, Paid(), audit=c.audit).ask(ALICE, "are tokens counted?")
     c.usage.rollup()

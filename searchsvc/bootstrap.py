@@ -196,8 +196,13 @@ class Container:
 
     @cached_property
     def llm(self):
-        from .ask import ExtractiveLLM, build_llm
-        return ExtractiveLLM() if self.memory else build_llm(self.settings)
+        from .adapters.llm import AnthropicLLM, ExtractiveLLM
+        s = self.settings
+        if self.memory or s.llm_backend == "extractive":
+            return ExtractiveLLM()
+        if s.llm_backend == "anthropic":
+            return AnthropicLLM(s.anthropic_api_key, s.anthropic_model, s.llm_max_tokens, s.llm_timeout_s)
+        raise ValueError(f"unknown LLM_BACKEND {s.llm_backend!r}")
 
     @cached_property
     def ask(self):

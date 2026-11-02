@@ -3,17 +3,11 @@
 import pytest
 from helpers import drain, make_docx, make_pdf, upload
 
-from searchsvc.ask import (
-    NO_ANSWER,
-    AnthropicLLM,
-    AskService,
-    ExtractiveLLM,
-    LLMResult,
-    LLMUnavailable,
-    build_prompt,
-    fence,
-)
+from searchsvc.adapters.llm import AnthropicLLM, ExtractiveLLM
+from searchsvc.ask import AskService
 from searchsvc.domain import Forbidden, User, ValidationError
+from searchsvc.ports import LLMResult, LLMUnavailable
+from searchsvc.prompting import NO_ANSWER, build_prompt, fence
 from searchsvc.search import SearchFilters
 
 ALICE = User("alice", "acme", email="alice@acme.com", name="Alice")

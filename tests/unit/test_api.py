@@ -398,8 +398,8 @@ def test_bad_token_flood_is_cut_off_before_verification(settings, monkeypatch):
 def test_http_status_lives_in_the_api_layer():
     from searchsvc import domain
     from searchsvc.api import HTTP_STATUS, http_status
-    from searchsvc.ask import LLMUnavailable
     from searchsvc.auth import Unauthorized
+    from searchsvc.ports import LLMUnavailable
     from searchsvc.ratelimit import Decision, RateLimited
 
     # every business error type has its own status (a new one must be added to HTTP_STATUS)

@@ -54,7 +54,7 @@ Every stage is idempotent: it checks the record's status, does its work, and adv
 | `searchsvc/pipeline.py` | scan / extract / index / delete stages, chunker |
 | `searchsvc/search.py` | hybrid search with RRF fusion and per-file collapsing |
 | `searchsvc/worker.py` | consume → handle → commit loop with retries + DLQ |
-| `searchsvc/adapters/` | S3 (boto3), Postgres (psycopg), Kafka, Elasticsearch (REST), ClamAV (INSTREAM), extractors + sandbox, embedders, in-memory fakes |
+| `searchsvc/adapters/` | S3 (boto3), Postgres (psycopg), Kafka, Elasticsearch (REST), ClamAV (INSTREAM), extractors + sandbox, embedders, LLMs (Claude, extractive), in-memory fakes |
 | `searchsvc/api.py` | FastAPI HTTP API (OpenAPI docs at `/docs`) |
 | `adapter/` | SeaweedFS filer events → S3-style events |
 | `migrations/` | Postgres schema (applied on first Postgres start) |

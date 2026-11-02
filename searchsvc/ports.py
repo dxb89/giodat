@@ -247,6 +247,25 @@ class Consumer(Protocol):
     def close(self) -> None: ...
 
 
+class LLMUnavailable(Exception):
+    """The LLM backend is down, overloaded or too slow (infrastructure, not a business rule)."""
+    code = "llm_unavailable"
+
+
+@dataclass
+class LLMResult:
+    text: str
+    model: str
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+
+class LLM(Protocol):
+    name: str
+
+    def answer(self, question: str, sources: Sequence[dict]) -> LLMResult: ...
+
+
 class Publisher(Protocol):
     def publish(self, topic: str, key: str, value: dict) -> None: ...
     def flush(self) -> None: ...
