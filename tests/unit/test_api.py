@@ -392,3 +392,21 @@ def test_bad_token_flood_is_cut_off_before_verification(settings, monkeypatch):
     assert statuses == [401, 401, 401, 429, 429, 429]
     assert len(verified) == 3  # the rest never reached token verification
     assert bad.get("/healthz").status_code == 200  # probes are never limited
+
+
+def test_http_status_lives_in_the_api_layer():
+    from searchsvc import domain
+    from searchsvc.api import HTTP_STATUS, http_status
+    from searchsvc.ask import LLMUnavailable
+    from searchsvc.auth import Unauthorized
+    from searchsvc.ratelimit import Decision, RateLimited
+
+    # every business error type has its own status (a new one must be added to HTTP_STATUS)
+    assert set(domain.DomainError.__subclasses__()) <= set(HTTP_STATUS)
+    assert not hasattr(domain.DomainError, "http_status")
+    cases = {domain.ValidationError("x"): 400, domain.Forbidden("x"): 403, domain.NotFound("x"): 404,
+             domain.Conflict("x"): 409, domain.QuotaExceeded("x"): 413, domain.DomainError("x"): 400,
+             Unauthorized("x"): 401, RateLimited(Decision(False, 1, 0, 1.0)): 429, LLMUnavailable("x"): 503}
+    assert {type(e).__name__: http_status(e) for e in cases} == {type(e).__name__: s for e, s in cases.items()}
+    # infrastructure errors aren't business rules
+    assert not any(issubclass(t, domain.DomainError) for t in (Unauthorized, RateLimited, LLMUnavailable))

@@ -146,7 +146,9 @@ Always run the unit + integration suite after a change. Add tests with every cha
 
 ## Conventions
 
-- Business errors subclass `DomainError` (`code`, `http_status`); pipeline errors are
+- Business errors subclass `DomainError` (a `code`, no HTTP); the API maps types to statuses in
+  `api.HTTP_STATUS` (add new types there). Auth/rate-limit/LLM errors are plain exceptions with a `code`,
+  formatted by the same handler. Pipeline errors are
   `PermanentError` (mark failed / DLQ, no retry) vs anything else (retried).
 - Metrics: add to `searchsvc/metrics.py` (dependency-free Prometheus registry); label by route
   *template*, never by ids.

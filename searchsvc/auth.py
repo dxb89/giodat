@@ -13,15 +13,15 @@ import re
 from typing import Callable, Mapping, Optional
 
 from .config import Settings
-from .domain import DomainError, User
+from .domain import User
 
 log = logging.getLogger(__name__)
 _ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
-class Unauthorized(DomainError):
+class Unauthorized(Exception):
+    """No valid credentials (not a business rule: authentication)."""
     code = "unauthorized"
-    http_status = 401
 
 
 class DevHeaderAuthenticator:

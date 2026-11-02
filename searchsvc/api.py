@@ -23,8 +23,11 @@ from pydantic import BaseModel, Field
 
 from . import metrics
 from .bootstrap import Container
+from .ask import LLMUnavailable
 from .auth import Unauthorized
-from .domain import AccountStatus, DomainError, TenantStatus, User
+from .domain import (
+    AccountStatus, Conflict, DomainError, Forbidden, NotFound, QuotaExceeded, TenantStatus, User, ValidationError,
+)
 from .identity import Identity
 from .obs import log_fields, trace
 from .ratelimit import RateLimited, enforce, headers_for
@@ -49,6 +52,17 @@ class ErrorBody(BaseModel):
 
 
 ERRORS = {s: {"model": ErrorBody} for s in (400, 401, 403, 404, 409, 413, 429)}
+
+# HTTP status per error type. Services raise typed errors; only this layer knows HTTP.
+# isinstance order: put a subclass before its parent. Any other DomainError is a 400.
+HTTP_STATUS: dict[type[Exception], int] = {
+    ValidationError: 400, Unauthorized: 401, Forbidden: 403, NotFound: 404, Conflict: 409,
+    QuotaExceeded: 413, RateLimited: 429, LLMUnavailable: 503,
+}
+
+
+def http_status(exc: Exception) -> int:
+    return next((status for cls, status in HTTP_STATUS.items() if isinstance(exc, cls)), 400)
 
 
 class ShareBody(BaseModel):
@@ -182,15 +196,18 @@ def create_app(container: Container) -> FastAPI:
         def metrics_endpoint():
             return PlainTextResponse(metrics.REGISTRY.render(), media_type=metrics.CONTENT_TYPE)
 
-    @app.exception_handler(DomainError)
-    async def domain_error(request: Request, exc: DomainError):
+    async def known_error(request: Request, exc: Exception):
         headers = {}
         if isinstance(exc, RateLimited):
             headers = headers_for(exc.decision)
         elif isinstance(exc, Unauthorized):  # 403s (suspended etc.) carry no challenge
             headers = {"WWW-Authenticate": 'Bearer error="invalid_token"'}
-        return JSONResponse({"error": exc.code, "message": str(exc)}, status_code=exc.http_status,
+        return JSONResponse({"error": exc.code, "message": str(exc)}, status_code=http_status(exc),
                             headers=headers)
+
+    # business errors, plus the auth / rate-limit / LLM errors that share their response shape
+    for error_type in (DomainError, Unauthorized, RateLimited, LLMUnavailable):
+        app.add_exception_handler(error_type, known_error)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):
@@ -252,7 +269,7 @@ def create_app(container: Container) -> FastAPI:
                      c: Container = Depends(get_container)):
         file_ids = [i.strip() for i in ids.split(",") if i.strip()]
         if any(len(i) != 32 or any(ch not in "0123456789abcdef" for ch in i) for i in file_ids):
-            raise DomainError("ids must be comma-separated file ids", code="invalid_request")
+            raise ValidationError("ids must be comma-separated file ids")
         return c.uploads.batch_status(user, file_ids)
 
     @app.post("/v1/uploads/{file_id}/cancel", tags=["uploads"], responses=ERRORS,
@@ -360,7 +377,7 @@ def create_app(container: Container) -> FastAPI:
             try:
                 expected = int(if_match.strip().strip('"'))
             except ValueError:
-                raise DomainError("If-Match must be a version number", code="invalid_request") from None
+                raise ValidationError("If-Match must be a version number") from None
         result = c.uploads.new_version(user, file_id, body.model_dump(), idempotency_key, expected)
         if result.get("unchanged"):
             return JSONResponse(result, status_code=200)

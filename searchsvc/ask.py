@@ -15,7 +15,7 @@ from typing import Optional, Protocol, Sequence
 
 from . import metrics
 from .config import Settings
-from .domain import DomainError, User, ValidationError
+from .domain import User, ValidationError
 from .search import SearchFilters, SearchService, snippet
 
 ASK_REQUESTS = metrics.Counter("searchsvc_ask_requests_total", "Ask requests by outcome", ["outcome"])
@@ -37,9 +37,9 @@ Rules:
 - Answer in the language of the question."""
 
 
-class LLMUnavailable(DomainError):
+class LLMUnavailable(Exception):
+    """The LLM backend is down, overloaded or too slow (infrastructure, not a business rule)."""
     code = "llm_unavailable"
-    http_status = 503
 
 
 @dataclass

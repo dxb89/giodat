@@ -50,8 +50,9 @@ _KEY_RE = re.compile(r"^(?P<tenant>[A-Za-z0-9_-]+)/(?P<file_id>[0-9a-f]{32})/v(?
 
 # ---------------------------------------------------------------- errors
 class DomainError(Exception):
+    """A business rule said no. `code` is the stable machine-readable reason; how it's
+    presented (e.g. the HTTP status) is up to the caller (api.py: HTTP_STATUS)."""
     code = "error"
-    http_status = 400
 
     def __init__(self, message: str, code: Optional[str] = None):
         super().__init__(message)
@@ -61,7 +62,6 @@ class DomainError(Exception):
 
 class ValidationError(DomainError):
     code = "invalid_request"
-    http_status = 400
 
 
 T = TypeVar("T")
@@ -85,22 +85,18 @@ def decode_cursor(cursor: Optional[str], read: Callable[[dict], T]) -> Optional[
 
 class NotFound(DomainError):
     code = "not_found"
-    http_status = 404
 
 
 class Conflict(DomainError):
     code = "conflict"
-    http_status = 409
 
 
 class QuotaExceeded(DomainError):
     code = "quota_exceeded"
-    http_status = 413
 
 
 class Forbidden(DomainError):
     code = "forbidden"
-    http_status = 403
 
 
 class PermanentError(Exception):

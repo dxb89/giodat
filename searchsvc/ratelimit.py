@@ -16,7 +16,6 @@ from typing import Callable, Iterable, Optional
 
 from . import metrics
 from .config import RateLimit
-from .domain import DomainError
 
 log = logging.getLogger(__name__)
 
@@ -29,9 +28,8 @@ class Decision:
     retry_after_s: float  # 0 when allowed
 
 
-class RateLimited(DomainError):
+class RateLimited(Exception):
     code = "rate_limited"
-    http_status = 429
 
     def __init__(self, decision: Decision):
         super().__init__(f"rate limit exceeded, retry in {decision.retry_after_s:.1f}s")
