@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 import time
 import traceback
-from typing import Callable, Iterable, Optional, Sequence
+from typing import Any, Callable, Iterable, Optional, Sequence
 
 from . import metrics
 from .config import RetryTier
@@ -15,7 +15,7 @@ from .ports import Consumer, Message, Publisher
 log = logging.getLogger(__name__)
 
 
-def _file_id(value) -> Optional[str]:
+def _file_id(value: Any) -> Optional[str]:
     if not isinstance(value, dict):
         return None
     return value.get("file_id") or value.get("finalize")
@@ -115,7 +115,7 @@ class StageRunner:
                     extra=log_fields(stage=self.name, file_id=_file_id(value), retry_tier=tier.label))
         return "retry"
 
-    def _dead_letter(self, msg: Message, value, exc: BaseException, meta: dict, calls: int) -> None:
+    def _dead_letter(self, msg: Message, value: Any, exc: BaseException, meta: dict, calls: int) -> None:
         attempts = int(meta.get("calls", 0)) + calls
         log.error("%s: sending message to DLQ after %d attempts: %s", self.name, attempts, exc)
         self.publisher.publish(self.dlq_topic, msg.key or "", {
@@ -141,7 +141,7 @@ class StageRunner:
                 break
         return handled
 
-    def stop(self, *_):
+    def stop(self, *_: object) -> None:
         self.running = False
 
 
@@ -205,7 +205,7 @@ class RetryRelay:
                 break
         return released
 
-    def stop(self, *_):
+    def stop(self, *_: object) -> None:
         self.running = False
 
 
@@ -233,5 +233,5 @@ class PeriodicRunner:
             n += 1
             self.sleep(self.interval_s)
 
-    def stop(self, *_):
+    def stop(self, *_: object) -> None:
         self.running = False

@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 import threading
 import time
-from typing import Optional
+from typing import TYPE_CHECKING, Optional, Sequence
 
 from . import metrics
 from .config import Settings
@@ -19,6 +19,9 @@ from .domain import User, ValidationError
 from .ports import LLM, LLMUnavailable
 from .prompting import NO_ANSWER
 from .search import SearchFilters, SearchService, snippet
+
+if TYPE_CHECKING:  # for annotations only
+    from .audit import AuditService
 
 ASK_REQUESTS = metrics.Counter("searchsvc_ask_requests_total", "Ask requests by outcome", ["outcome"])
 LLM_LATENCY = metrics.Histogram("searchsvc_llm_duration_seconds", "LLM call latency", ["backend"])
@@ -30,7 +33,7 @@ _CITE = re.compile(r"\[(\d{1,3})\]")
 
 
 class AskService:
-    def __init__(self, settings: Settings, search: SearchService, llm: LLM, audit=None):
+    def __init__(self, settings: Settings, search: SearchService, llm: LLM, audit: Optional[AuditService] = None):
         self.s = settings
         self.search = search
         self.llm = llm
@@ -38,7 +41,7 @@ class AskService:
         # per process: a busy instance refuses fast instead of queueing (the client retries)
         self._llm_slots = threading.BoundedSemaphore(settings.llm_slots)
 
-    def _select(self, fused) -> list[dict]:
+    def _select(self, fused: Sequence[tuple[str, float, dict]]) -> list[dict]:
         """Best chunks first, at most 3 per file, within the context budget."""
         sources, per_file, chars = [], {}, 0
         for _id, _score, src in fused:

@@ -16,15 +16,18 @@ from __future__ import annotations
 import time
 from dataclasses import asdict
 from datetime import date, datetime, timedelta, timezone
-from typing import Callable, Optional
+from typing import TYPE_CHECKING, Callable, Optional
 
 from .domain import COUNTERS, SNAPSHOTS, UsageDay, ValidationError
+
+if TYPE_CHECKING:  # for annotations only
+    from .ports import AdminRepo
 
 MAX_DAYS = 400
 
 
 class UsageService:
-    def __init__(self, repo, clock: Callable[[], float] = time.time):
+    def __init__(self, repo: AdminRepo, clock: Callable[[], float] = time.time):
         self.repo = repo
         self.clock = clock
 

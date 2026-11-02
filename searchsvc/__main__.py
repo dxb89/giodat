@@ -15,14 +15,14 @@ from __future__ import annotations
 
 import argparse
 import signal
-from typing import Optional
+from typing import Optional, Sequence
 
 from .bootstrap import Container
 from .config import Settings
 from .worker import PeriodicRunner
 
 
-def run_admin(container: Container, args) -> dict:
+def run_admin(container: Container, args: argparse.Namespace) -> dict:
     from .domain import AccountStatus, TenantStatus
     a, t = container.admin, args.target
     if args.action == "tenant-suspend":
@@ -60,7 +60,7 @@ def mint_dev_token(settings: Settings, user: str, tenant: str, ttl: int = 3600,
     return jwt.encode(claims, settings.jwt_secret, algorithm="HS256")
 
 
-def main(argv=None) -> None:
+def main(argv: Optional[Sequence[str]] = None) -> None:
     parser = argparse.ArgumentParser(prog="searchsvc")
     sub = parser.add_subparsers(dest="cmd", required=True)
     api = sub.add_parser("api")

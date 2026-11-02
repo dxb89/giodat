@@ -7,7 +7,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import time
-from typing import Callable, Optional
+from typing import TYPE_CHECKING, Callable, Optional
 from urllib.parse import unquote_plus
 
 from . import metrics
@@ -15,6 +15,9 @@ from .config import Settings
 from .domain import FileRecord, FileStatus, ReasonCode, ValidationError, parse_object_key
 from .messages import deletion_message, stage_message, uploaded_message
 from .ports import FileRepo, ObjectInfo, ObjectStore, OutboxMessage, Publisher, Repo
+
+if TYPE_CHECKING:  # for annotations only
+    from .usage import UsageService
 
 log = logging.getLogger(__name__)
 
@@ -197,8 +200,8 @@ class Housekeeper:
     """Periodic jobs: outbox/idempotency/audit cleanup, version retention,
     daily usage rollups."""
 
-    def __init__(self, settings: Settings, repo: Repo, clock: Callable[[], float] = time.time, usage=None,
-                 store=None):
+    def __init__(self, settings: Settings, repo: Repo, clock: Callable[[], float] = time.time,
+                 usage: Optional[UsageService] = None, store: Optional[ObjectStore] = None):
         self.s = settings
         self.repo = repo
         self.clock = clock

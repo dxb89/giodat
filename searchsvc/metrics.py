@@ -11,7 +11,7 @@ import bisect
 import math
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Optional, Sequence
+from typing import Any, Optional, Sequence
 
 DEFAULT_BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120)
 
@@ -58,7 +58,7 @@ class _Metric:
 class Counter(_Metric):
     kind = "counter"
 
-    def __init__(self, *a, **kw):
+    def __init__(self, *a: Any, **kw: Any) -> None:
         super().__init__(*a, **kw)
         self._values: dict[tuple, float] = {}
 
@@ -95,7 +95,8 @@ class Gauge(Counter):
 class Histogram(_Metric):
     kind = "histogram"
 
-    def __init__(self, name, help_, labelnames=(), buckets: Sequence[float] = DEFAULT_BUCKETS):
+    def __init__(self, name: str, help_: str, labelnames: Sequence[str] = (),
+                 buckets: Sequence[float] = DEFAULT_BUCKETS) -> None:
         super().__init__(name, help_, labelnames)
         self.buckets = tuple(sorted(buckets))
         self._data: dict[tuple, list] = {}  # key -> [bucket counts..., sum, count]
@@ -132,7 +133,7 @@ class Histogram(_Metric):
 
 
 class Registry:
-    def __init__(self):
+    def __init__(self) -> None:
         self._metrics: dict[str, _Metric] = {}
 
     def register(self, metric: _Metric) -> None:
@@ -183,7 +184,7 @@ UPLOAD_REJECTED = Counter("searchsvc_upload_rejected_total", "Uploads rejected a
 
 # ------------------------------------------------------------------ worker endpoint
 class _Handler(BaseHTTPRequestHandler):
-    def do_GET(self):  # noqa: N802
+    def do_GET(self) -> None:  # noqa: N802
         if self.path.split("?")[0] not in ("/metrics", "/healthz"):
             self.send_error(404)
             return

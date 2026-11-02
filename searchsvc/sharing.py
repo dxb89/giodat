@@ -4,7 +4,7 @@ rewrite the ACL on every Elasticsearch chunk so search respects it."""
 from __future__ import annotations
 
 import time
-from typing import Callable
+from typing import TYPE_CHECKING, Callable, Optional
 
 from .config import Settings
 from .domain import (
@@ -21,6 +21,9 @@ from .domain import (
 from .messages import acl_message
 from .ports import Repo
 
+if TYPE_CHECKING:  # for annotations only
+    from .audit import AuditService
+
 ROLES = ("viewer", "editor")
 
 
@@ -28,7 +31,8 @@ ROLES = ("viewer", "editor")
 class ShareService:
     MAX_SHARES_PER_FILE = 500
 
-    def __init__(self, settings: Settings, repo: Repo, clock: Callable[[], float] = time.time, audit=None):
+    def __init__(self, settings: Settings, repo: Repo, clock: Callable[[], float] = time.time,
+                 audit: Optional[AuditService] = None):
         self.s = settings
         self.repo = repo
         self.clock = clock

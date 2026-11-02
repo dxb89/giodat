@@ -14,11 +14,14 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Callable, Optional
+from typing import TYPE_CHECKING, Callable, Optional
 
 from . import metrics
 from .domain import AuditEvent, Forbidden, User, decode_cursor, encode_cursor
 from .obs import current_trace_id
+
+if TYPE_CHECKING:  # for annotations only
+    from .ports import AuditRepo
 
 log = logging.getLogger(__name__)
 
@@ -31,7 +34,7 @@ MAX_PAGE = 200
 
 
 class AuditService:
-    def __init__(self, repo, clock: Callable[[], float] = time.time, record_searches: bool = True):
+    def __init__(self, repo: AuditRepo, clock: Callable[[], float] = time.time, record_searches: bool = True):
         self.repo = repo
         self.clock = clock
         self.record_searches = record_searches

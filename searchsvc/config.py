@@ -270,7 +270,7 @@ class Settings:
 
     topics: Topics = field(default_factory=Topics)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         # The reconciler re-publishes files stuck for stuck_after_s. If a retry
         # could still be waiting in a tier by then, the file would get a second,
         # parallel retry chain. Keep the whole retry window inside it.

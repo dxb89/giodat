@@ -10,7 +10,7 @@ import json
 import logging
 import time
 from datetime import datetime, timezone
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterator, Optional
 
 from .config import Settings
 from .domain import (
@@ -51,7 +51,7 @@ def chunk_pages(pages: list[str], size: int, overlap: int) -> list[Chunk]:
     return chunks
 
 
-def _iter_slices(data: bytes, size: int = 1 << 20):
+def _iter_slices(data: bytes, size: int = 1 << 20) -> Iterator[bytes]:
     for i in range(0, len(data), size):
         yield data[i:i + size]
 
@@ -83,7 +83,8 @@ class _Stage:
 
 
 class ScanStage(_Stage):
-    def __init__(self, settings, repo, store, scanner: Scanner, clock=time.time):
+    def __init__(self, settings: Settings, repo: FileRepo, store: ObjectStore, scanner: Scanner,
+                 clock: Callable[[], float] = time.time):
         super().__init__(settings, repo, store, clock)
         self.scanner = scanner
 
@@ -140,7 +141,8 @@ class ScanStage(_Stage):
 
 
 class ExtractStage(_Stage):
-    def __init__(self, settings, repo, store, extractor: Extractor, ocr: OcrEngine, clock=time.time):
+    def __init__(self, settings: Settings, repo: FileRepo, store: ObjectStore, extractor: Extractor, ocr: OcrEngine,
+                 clock: Callable[[], float] = time.time):
         super().__init__(settings, repo, store, clock)
         self.extractor = extractor
         self.ocr = ocr
@@ -202,7 +204,8 @@ class ExtractStage(_Stage):
 class IndexStage(_Stage):
     BATCH = 64
 
-    def __init__(self, settings, repo, store, embedder: Embedder, index: SearchIndex, clock=time.time):
+    def __init__(self, settings: Settings, repo: FileRepo, store: ObjectStore, embedder: Embedder, index: SearchIndex,
+                 clock: Callable[[], float] = time.time):
         super().__init__(settings, repo, store, clock)
         self.embedder = embedder
         self.index = index

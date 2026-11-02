@@ -90,7 +90,7 @@ class JwtAuthenticator:
                     name=str(claims.get("name", ""))[:200], roles=roles[:20])
 
 
-def build_authenticator(settings: Settings):
+def build_authenticator(settings: Settings) -> DevHeaderAuthenticator | JwtAuthenticator:
     if settings.auth_mode == "dev-headers":
         log.warning("AUTH_MODE=dev-headers: identity headers are trusted. Local development only!")
         return DevHeaderAuthenticator()

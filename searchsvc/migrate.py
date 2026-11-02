@@ -23,7 +23,10 @@ import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import TYPE_CHECKING, Callable, LiteralString, Optional, cast
+
+if TYPE_CHECKING:  # for annotations only
+    from psycopg import Connection
 
 log = logging.getLogger(__name__)
 
@@ -76,10 +79,15 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 )"""
 
 
+def _file_sql(m: Migration) -> LiteralString:
+    """A migration file's SQL: from the repository, never from input (psycopg wants that stated)."""
+    return cast(LiteralString, m.sql)
+
+
 class Migrator:
     """`connect()` returns a psycopg connection with autocommit on."""
 
-    def __init__(self, connect: Callable[[], Any], migrations: list[Migration],
+    def __init__(self, connect: Callable[[], Connection], migrations: list[Migration],
                  lock_timeout: str = "60s", clock: Callable[[], float] = time.monotonic):
         self.connect = connect
         self.migrations = migrations
@@ -88,18 +96,19 @@ class Migrator:
 
     # ------------------------------------------------------------ inspection
     @staticmethod
-    def _applied(conn) -> dict[int, tuple[str, str, bool]]:
-        exists = conn.execute("SELECT to_regclass('schema_migrations') IS NOT NULL").fetchone()[0]
-        if not exists:
+    def _applied(conn: Connection) -> dict[int, tuple[str, str, bool]]:
+        row = conn.execute("SELECT to_regclass('schema_migrations') IS NOT NULL").fetchone()
+        if not (row and row[0]):
             return {}
         rows = conn.execute("SELECT version, name, checksum, baselined FROM schema_migrations").fetchall()
         return {v: (n, c, b) for v, n, c, b in rows}
 
     @staticmethod
-    def _legacy_schema(conn) -> bool:
+    def _legacy_schema(conn: Connection) -> bool:
         """Tables from an initdb-applied schema, but no migration history."""
-        return bool(conn.execute("SELECT to_regclass('schema_migrations') IS NULL "
-                                 "AND to_regclass('files') IS NOT NULL").fetchone()[0])
+        row = conn.execute("SELECT to_regclass('schema_migrations') IS NULL "
+                           "AND to_regclass('files') IS NOT NULL").fetchone()
+        return bool(row and row[0])
 
     def status(self) -> list[dict]:
         conn = self.connect()
@@ -128,7 +137,9 @@ class Migrator:
         conn = self.connect()
         done: list[str] = []
         try:
-            conn.execute(f"SET lock_timeout = '{self.lock_timeout}'")  # don't queue behind app locks forever
+            from psycopg import sql
+            # don't queue behind app locks forever
+            conn.execute(sql.SQL("SET lock_timeout = {}").format(sql.Literal(self.lock_timeout)))
             conn.execute("SELECT pg_advisory_lock(%s)", (LOCK_KEY,))
             try:
                 if baseline is None and self._legacy_schema(conn):
@@ -169,7 +180,7 @@ class Migrator:
             raise MigrationError(f"migration {missing[0].version:03d}_{missing[0].name} is older than the newest "
                                  f"applied one ({newest:03d}) but was never applied; renumber it")
 
-    def _baseline(self, conn, applied: dict, upto: int) -> None:
+    def _baseline(self, conn: Connection, applied: dict, upto: int) -> None:
         known = [m for m in self.migrations if m.version <= upto]
         if not known or known[-1].version != upto:
             raise MigrationError(f"--baseline {upto}: no migration with that version")
@@ -179,7 +190,7 @@ class Migrator:
                              "VALUES (%s, %s, %s, true)", (m.version, m.name, m.checksum))
         log.info("baselined migrations up to %03d", upto)
 
-    def _apply(self, conn, m: Migration) -> str:
+    def _apply(self, conn: Connection, m: Migration) -> str:
         label = f"{m.version:03d}_{m.name}"
         log.info("applying %s", label)
         start = self.clock()
@@ -187,18 +198,18 @@ class Migrator:
         try:
             if m.transactional:
                 with conn.transaction():
-                    conn.execute(m.sql)
+                    conn.execute(_file_sql(m))
                     conn.execute(record, (m.version, m.name, m.checksum, int((self.clock() - start) * 1000)))
             else:
-                conn.execute(m.sql)  # outside a transaction: make it idempotent (IF NOT EXISTS)
+                conn.execute(_file_sql(m))  # outside a transaction: make it idempotent (IF NOT EXISTS)
                 conn.execute(record, (m.version, m.name, m.checksum, int((self.clock() - start) * 1000)))
         except Exception as exc:
             raise MigrationError(f"{label} failed: {exc}") from exc
         return label
 
 
-def connect_factory(dsn: str) -> Callable[[], object]:
-    def connect():
+def connect_factory(dsn: str) -> Callable[[], Connection]:
+    def connect() -> Connection:
         import psycopg
         return psycopg.connect(dsn, autocommit=True)
     return connect

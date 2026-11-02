@@ -191,7 +191,7 @@ class FileRecord:
     updated_at: float = field(default_factory=time.time)
     expires_at: float = 0.0
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if not self.uploaded_by:
             self.uploaded_by = self.owner_id
 

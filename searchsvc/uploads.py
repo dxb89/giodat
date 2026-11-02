@@ -13,7 +13,7 @@ import logging
 import math
 import time
 from dataclasses import replace
-from typing import Callable, Optional
+from typing import TYPE_CHECKING, Callable, Optional
 
 from . import metrics
 from .config import Settings
@@ -38,6 +38,9 @@ from .domain import (
 )
 from .messages import deletion_message, finalize_request, stage_message
 from .ports import ObjectStore, Repo
+
+if TYPE_CHECKING:  # for annotations only
+    from .audit import AuditService
 
 log = logging.getLogger(__name__)
 
@@ -65,7 +68,7 @@ def _decode_cursor(cursor: Optional[str], sort: str) -> Optional[tuple]:
 
 class UploadService:
     def __init__(self, settings: Settings, repo: Repo, store: ObjectStore,
-                 clock: Callable[[], float] = time.time, audit=None):
+                 clock: Callable[[], float] = time.time, audit: Optional[AuditService] = None):
         self.s = settings
         self.repo = repo
         self.store = store
@@ -96,7 +99,7 @@ class UploadService:
             raise NotFound("file not found")
         return Role(role), rec
 
-    def _require(self, user: User, file_id: str, write: bool = False, owner: bool = False):
+    def _require(self, user: User, file_id: str, write: bool = False, owner: bool = False) -> tuple[Role, FileRecord]:
         role, rec = self.access(user, file_id)
         if owner and role != Role.OWNER:
             raise Forbidden("only the owner can do this")

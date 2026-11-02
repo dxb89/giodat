@@ -42,10 +42,23 @@ target-version = "py314"
 
 [tool.ruff.lint]
 # pyflakes, pycodestyle, bugbear (likely bugs), import order
-select = ["E", "W", "F", "B", "I"]
+select = ["E", "W", "F", "B", "I", "ANN001", "ANN201", "ANN202", "ANN204"]
 
 [tool.ruff.lint.per-file-ignores]
+# annotations are required in searchsvc/ (function boundaries); tests and the dev-only adapter image are exempt
+"tests/**" = ["ANN"]
+"adapter/**" = ["ANN"]
+"searchsvc/adapters/**" = ["ANN"]  # TEMPORARY: annotated in the next commit
+# FastAPI turns a route's return annotation into its response model (validation, and an error for
+# routes that sometimes return a JSONResponse); the services they call carry the return types
+"searchsvc/api.py" = ["ANN202"]
+# the composition root returns whichever adapter is configured (tests use memory-only methods on them);
+# the services those values are passed to have typed parameters, which is where they're checked
+"searchsvc/bootstrap.py" = ["ANN201"]
 "searchsvc/prompting.py" = ["E501"]  # the LLM system prompt: its lines are content, not code
+
+[tool.ruff.lint.flake8-annotations]
+mypy-init-return = true  # __init__ needs no "-> None" when its parameters are annotated
 
 [tool.ruff.lint.flake8-bugbear]
 # FastAPI declares parameters with these in defaults (rate_limit builds a dependency); evaluated once on purpose

@@ -162,7 +162,10 @@ Always run the unit + integration suite, `make lint` and `make typecheck` after 
 - TypeScript: `npm run typecheck` (tsc, strict) covers app code, `packages/shared` tests (`tsconfig.test.json`) and
   both e2e folders; `npm run lint` is ESLint 10 (type-aware typescript-eslint, Next.js, classic React hook rules,
   jsx-a11y). Untyped input (FormData, JWT claims, postMessage data) goes through `text()` / a type guard, never `String()`.
-- Types: ty checks `searchsvc`, `tests`, `adapter` with no ignores. Services that need more than `FileRepo` take
+- Types: ty checks `searchsvc`, `tests`, `adapter` with no ignores. In `searchsvc/` every parameter and return type
+  is annotated (ruff `ANN`; an untyped parameter is unchecked by ty): except FastAPI route handlers (a return
+  annotation becomes the response model) and `bootstrap.py`'s return types (whichever adapter is configured).
+  Optional collaborators (`audit`, `usage`, `directory`) are typed via `TYPE_CHECKING` imports. Services that need more than `FileRepo` take
   `ports.Repo`; dynamic SQL in `postgres.py` goes through `_q()` (built from constants only); re-reading a record
   a request just wrote uses `UploadService._reload` (404 if deleted meanwhile), not a bare `repo.get(...).x`.
 

@@ -8,7 +8,7 @@ import re
 from concurrent.futures import Executor, Future
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
-from typing import Optional, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Optional, Sequence, TypeVar, cast
 
 from . import metrics
 from .domain import (
@@ -23,6 +23,11 @@ from .domain import (
 )
 from .ports import Embedder, FacetBucket, Hit, SearchIndex
 
+if TYPE_CHECKING:  # for annotations only
+    from .audit import AuditService
+    from .ports import DirectoryRepo
+
+T = TypeVar("T")
 MAX_QUERY_CHARS = 512
 MAX_K = 50
 # Every page of a search fuses the same number of chunks, so pages of one query
@@ -132,7 +137,7 @@ class SearchFilters:
                 "after": self.after, "before": self.before}
 
 
-def _done(fn, *args) -> Future:
+def _done(fn: Callable[..., T], *args: Any) -> Future[T]:
     """Run now, wrapped in a finished Future (no pool configured)."""
     f: Future = Future()
     try:
@@ -159,7 +164,8 @@ def _read_cursor(cursor: Optional[str], fingerprint: str) -> int:
 
 
 class SearchService:
-    def __init__(self, index: SearchIndex, embedder: Embedder, directory=None, audit=None,
+    def __init__(self, index: SearchIndex, embedder: Embedder, directory: Optional[DirectoryRepo] = None,
+                 audit: Optional[AuditService] = None,
                  pool: Optional[Executor] = None, facet_files_per_bucket: int = 200):
         self.index = index
         self.embedder = embedder
@@ -171,11 +177,11 @@ class SearchService:
         self.pool = pool
         self.facet_files_per_bucket = facet_files_per_bucket
 
-    def _spawn(self, fn, *args) -> Future:
+    def _spawn(self, fn: Callable[..., T], *args: Any) -> Future[T]:
         if self.pool is None:
             return _done(fn, *args)
         ctx = contextvars.copy_context()  # keep the trace id in logs from pool threads
-        return self.pool.submit(ctx.run, fn, *args)
+        return cast("Future[T]", self.pool.submit(ctx.run, fn, *args))  # ctx.run(fn, ...) returns fn's T
 
     def _vector(self, query: str, filters: dict, depth: int) -> list[Hit]:
         return self.index.knn(self.embedder.embed([query])[0], filters, depth)
@@ -250,10 +256,10 @@ class SearchService:
             self.audit.record(user, "search", query=query[:200], results=len(results))
         return body
 
-    def _owner_names(self, owner_ids) -> dict[str, str]:
+    def _owner_names(self, owner_ids: Iterable[object]) -> dict[str, str]:
         if self.directory is None:
             return {}
-        accounts = self.directory.get_accounts(sorted({o for o in owner_ids if o}))
+        accounts = self.directory.get_accounts(sorted({o for o in owner_ids if isinstance(o, str) and o}))
         return {uid: (a.display_name or a.email or uid) for uid, a in accounts.items()}
 
     FACET_SIZE = 10
@@ -299,7 +305,7 @@ class SearchService:
         owners = [(b.value, *recount(b)) for b in by_owner]
         names = self._owner_names([o for o, n, _ in owners if n])
 
-        def entry(value, n, approx, **extra):
+        def entry(value: str, n: int, approx: bool, **extra: Any) -> dict:
             e = {"value": value, **extra, "count": n}
             if approx:
                 e["approximate"] = True

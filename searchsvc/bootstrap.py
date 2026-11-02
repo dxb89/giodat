@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from functools import cached_property
-from typing import Any
+from typing import TYPE_CHECKING, Any, Callable, Optional, Sequence
 
 from .config import Settings
 from .finalizer import Finalizer, Housekeeper, OutboxRelay, Reconciler
@@ -13,6 +13,9 @@ from .pipeline import ExtractStage, IndexStage, ScanStage
 from .search import SearchService
 from .sharing import ShareService
 from .uploads import UploadService
+
+if TYPE_CHECKING:  # for annotations only
+    from .ports import Consumer
 
 
 @dataclass
@@ -112,7 +115,7 @@ class Container:
             return RedisRateLimiter.from_url(s.redis_url, fail_open=s.rate_limit_fail_open)
         raise ValueError(f"unknown RATE_LIMIT_BACKEND {s.rate_limit_backend!r}")
 
-    def consumer(self, group_id: str, topics, clock=None):
+    def consumer(self, group_id: str, topics: Sequence[str], clock: Optional[Callable[[], float]] = None):
         if self.memory:
             from .adapters.memory import MemoryConsumer
             return MemoryConsumer(self.bus, topics, **({"clock": clock} if clock else {}))
@@ -141,7 +144,7 @@ class Container:
             checks["redis"] = self.rate_limiter.ping
         return Readiness(checks, s.ready_required, timeout_s=s.ready_timeout_s, cache_s=s.ready_cache_s)
 
-    def stage_runner(self, name: str, consumer=None, **overrides):
+    def stage_runner(self, name: str, consumer: Optional[Consumer] = None, **overrides: Any):
         """Consumer worker for a pipeline stage, with the configured retry policy."""
         from .worker import StageRunner
         topic, handler = self.stage(name)
@@ -152,7 +155,7 @@ class Container:
         kw.update(overrides)
         return StageRunner(name, consumer, handler, self.bus, s.topics.dlq, **kw)
 
-    def retrier(self, consumer=None, **overrides):
+    def retrier(self, consumer: Optional[Consumer] = None, **overrides: Any):
         """Sends messages from the retry tier topics back to their stage when due."""
         from .worker import RetryRelay
         s = self.settings

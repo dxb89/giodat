@@ -17,7 +17,7 @@ deleter worker exactly like a user-initiated delete.
 from __future__ import annotations
 
 import time
-from typing import Callable, Optional
+from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from .config import Settings
 from .domain import (
@@ -33,6 +33,12 @@ from .domain import (
 from .identity import Identity, IdentityService
 from .messages import acl_message, deletion_message
 
+if TYPE_CHECKING:  # for annotations only
+    from .audit import AuditService
+    from .domain import Account, Tenant
+    from .ports import Repo
+    from .usage import UsageService
+
 MAX_PAGE = 200
 
 
@@ -40,13 +46,13 @@ def _uncursor(cursor: Optional[str]) -> Optional[str]:
     return decode_cursor(cursor, lambda d: str(d["after"]))
 
 
-def _page(items: list, limit: int, key) -> dict:
+def _page(items: list, limit: int, key: Callable[[Any], str]) -> dict:
     more = len(items) > limit
     items = items[:limit]
     return {"items": items, "next_cursor": encode_cursor({"after": key(items[-1])}) if more and items else None}
 
 
-def tenant_public(t, used_bytes: Optional[int] = None) -> dict:
+def tenant_public(t: Tenant, used_bytes: Optional[int] = None) -> dict:
     used = t.used_bytes if used_bytes is None else used_bytes
     return {"tenant_id": t.tenant_id, "name": t.name, "plan": t.plan, "status": t.status.value,
             "quota_bytes": t.quota_bytes, "used_bytes": used,
@@ -55,14 +61,14 @@ def tenant_public(t, used_bytes: Optional[int] = None) -> dict:
             "created_at": t.created_at}
 
 
-def account_public(a) -> dict:
+def account_public(a: Account) -> dict:
     return {"user_id": a.user_id, "email": a.email, "display_name": a.display_name,
             "status": a.status.value, "created_at": a.created_at, "last_seen_at": a.last_seen_at}
 
 
 class AdminService:
-    def __init__(self, settings: Settings, repo, identity: IdentityService,
-                 clock: Callable[[], float] = time.time, audit=None):
+    def __init__(self, settings: Settings, repo: Repo, identity: IdentityService,
+                 clock: Callable[[], float] = time.time, audit: Optional[AuditService] = None):
         self.s = settings
         self.repo = repo
         self.identity = identity
@@ -143,7 +149,7 @@ class AdminService:
 class TenantAdmin:
     """Tenant admins manage *their own* tenant only (tenant_admin role)."""
 
-    def __init__(self, admin: AdminService, repo, usage):
+    def __init__(self, admin: AdminService, repo: Repo, usage: UsageService):
         self.admin = admin
         self.repo = repo
         self.usage_service = usage
@@ -153,7 +159,7 @@ class TenantAdmin:
         if not ident.is_admin:
             raise Forbidden("this needs the tenant admin role")
 
-    def _target(self, ident: Identity, user_id: str):
+    def _target(self, ident: Identity, user_id: str) -> Account:
         acct = self.repo.get_account(user_id)
         if acct is None or acct.tenant_id != ident.user.tenant_id:
             raise NotFound("user not found")  # never reveal users of other tenants
@@ -162,6 +168,8 @@ class TenantAdmin:
     def overview(self, ident: Identity) -> dict:
         self._check(ident)
         tenant = self.repo.get_tenant(ident.user.tenant_id)
+        if tenant is None:
+            raise NotFound("tenant not found")
         stats = self.repo.tenant_stats(tenant.tenant_id)
         return {"tenant": tenant_public(tenant), "stats": stats}
 
@@ -201,7 +209,7 @@ class PlatformAdmin:
     """Platform operators (platform_admin role) manage every tenant. Serve
     these routes only from an internal API instance (PLATFORM_API_ENABLED)."""
 
-    def __init__(self, admin: AdminService, repo, usage):
+    def __init__(self, admin: AdminService, repo: Repo, usage: UsageService):
         self.admin = admin
         self.repo = repo
         self.usage_service = usage

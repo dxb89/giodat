@@ -107,7 +107,7 @@ class IpGuard:
     deployments without one and attackers who reach the API directly.
     """
 
-    def __init__(self, limiter, per_ip: RateLimit, auth_fail: RateLimit,
+    def __init__(self, limiter: RateLimiter, per_ip: RateLimit, auth_fail: RateLimit,
                  trusted_proxies: Iterable[str] = (), exempt: Iterable[str] = ()):
         self.limiter = limiter
         self.per_ip = per_ip

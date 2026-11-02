@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any, Callable, Iterable, Iterator, Optional, Protocol, Sequence
 
-from .domain import Account, FileRecord, FileStatus, Share, Tenant
+from .domain import Account, AuditEvent, FileRecord, FileStatus, Share, Tenant
 
 
 @dataclass
@@ -182,7 +183,8 @@ class DirectoryRepo(Protocol):
         ...
     def files_shared_with(self, user_id: str) -> list[str]: ...
     def share_roles(self, user_id: str, file_ids: Sequence[str]) -> dict[str, str]: ...
-    def list_files(self, tenant_id: str, user_id: str, *, scope: str = "all", statuses=None,
+    def list_files(self, tenant_id: str, user_id: str, *, scope: str = "all",
+                   statuses: Optional[Iterable[FileStatus]] = None,
                    q: Optional[str] = None, sort: str = "updated", after: Optional[tuple] = None,
                    limit: int = 50) -> list[FileRecord]:
         """Latest version of live files the user owns (scope=mine), has been
@@ -202,7 +204,7 @@ class AdminRepo(Protocol):
     def tenant_stats(self, tenant_id: str) -> dict:
         """{"files", "versions", "users_active", "users_deactivated", "storage_bytes"}"""
         ...
-    def rollup_usage(self, day, snapshot: bool) -> int:
+    def rollup_usage(self, day: date, snapshot: bool) -> int:
         """Upsert tenant_usage_daily for `day` (a date) for every tenant: counters
         from the audit log; snapshot columns only when snapshot=True."""
         ...
@@ -213,7 +215,7 @@ class AdminRepo(Protocol):
 
 
 class AuditRepo(Protocol):
-    def add_audit(self, event) -> None: ...
+    def add_audit(self, event: AuditEvent) -> None: ...
     def list_audit(self, tenant_id: str, *, before_id: Optional[int] = None, limit: int = 50,
                    file_id: Optional[str] = None, actor_id: Optional[str] = None,
                    action: Optional[str] = None, since: Optional[float] = None,

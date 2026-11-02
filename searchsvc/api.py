@@ -13,7 +13,7 @@ import logging
 import math
 import time
 from contextlib import asynccontextmanager
-from typing import Any, Literal, Optional
+from typing import Any, AsyncGenerator, Awaitable, Callable, Literal, Optional
 
 import anyio
 import anyio.to_thread
@@ -43,6 +43,7 @@ from .ratelimit import RateLimited, enforce
 from .search import SearchFilters
 
 log = logging.getLogger(__name__)
+CallNext = Callable[[Request], Awaitable[Response]]  # the next handler, in http middleware
 FileId = Path(..., pattern=r"^[0-9a-f]{32}$", description="server-generated file id")
 
 
@@ -133,7 +134,7 @@ def get_identity(request: Request) -> Identity:
     return identity
 
 
-def rate_limit(route: str):
+def rate_limit(route: str) -> Callable[..., User]:
     """Dependency factory: route groups are 'upload', 'search' and 'read'.
     Limits are scaled by the tenant's plan (rate_multiplier)."""
     def dependency(request: Request, response: Response,
@@ -150,7 +151,7 @@ def rate_limit(route: str):
 # ------------------------------------------------------------------ app
 def create_app(container: Container) -> FastAPI:
     @asynccontextmanager
-    async def lifespan(app: FastAPI):
+    async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         # `def` endpoints run on AnyIO's worker threads (default 40 per process).
         # Size this together with DB_POOL_MAX: threads beyond the pool size just
         # queue for a connection (bounded by DB_POOL_TIMEOUT_S).
@@ -169,7 +170,7 @@ def create_app(container: Container) -> FastAPI:
     IP_EXEMPT = {"/healthz", "/readyz", "/metrics"}  # probes and scrapes
 
     @app.middleware("http")
-    async def ip_guard(request: Request, call_next):
+    async def ip_guard(request: Request, call_next: CallNext) -> Response:
         if request.url.path in IP_EXEMPT:
             return await call_next(request)
         guard = container.ip_guard
@@ -187,7 +188,7 @@ def create_app(container: Container) -> FastAPI:
         return response
 
     @app.middleware("http")
-    async def observe(request: Request, call_next):
+    async def observe(request: Request, call_next: CallNext) -> Response:
         """Trace id per request (X-Request-Id in/out), RED metrics, access log.
         Labels use the route *template* (/v1/uploads/{file_id}) to keep
         metric cardinality bounded."""
@@ -215,7 +216,7 @@ def create_app(container: Container) -> FastAPI:
         def metrics_endpoint():
             return PlainTextResponse(metrics.REGISTRY.render(), media_type=metrics.CONTENT_TYPE)
 
-    async def known_error(request: Request, exc: Exception):
+    async def known_error(request: Request, exc: Exception) -> JSONResponse:
         headers = {}
         if isinstance(exc, RateLimited):
             headers = headers_for(exc.decision)
@@ -230,7 +231,7 @@ def create_app(container: Container) -> FastAPI:
         app.add_exception_handler(error_type, known_error)
 
     @app.exception_handler(RequestValidationError)
-    async def validation_error(request: Request, exc: RequestValidationError):
+    async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
         # keep one error shape across the API (FastAPI's default is a 422 list)
         first = exc.errors()[0] if exc.errors() else {}
         where = ".".join(str(p) for p in first.get("loc", ()) if p != "body")
@@ -239,7 +240,7 @@ def create_app(container: Container) -> FastAPI:
                             status_code=400)
 
     @app.exception_handler(Exception)
-    async def unhandled(request: Request, exc: Exception):
+    async def unhandled(request: Request, exc: Exception) -> JSONResponse:
         if is_overload(exc):
             # a dependency is slow/saturated: tell clients to back off and retry
             log.warning("dependency timeout on %s %s: %s", request.method, request.url.path, exc)
