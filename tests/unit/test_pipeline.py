@@ -159,19 +159,37 @@ def test_extract_ocr_fills_empty_pdf_pages(c, alice):
     assert "invoice" in texts
 
 
-def test_extract_ocr_never_replaces_short_real_text(c, alice):
+@pytest.mark.parametrize("misread", [
+    "facet 2299f3856e6 pdf",    # same length: z -> 2
+    "facet z2099f3856e6 pdf",   # one character longer (made the e2e facet test flaky)
+    "facet z299f3856e6 pdf.\n",  # trailing noise
+])
+def test_extract_ocr_never_replaces_short_real_text(c, alice, misread):
     # a page with a little embedded text is OCR'd too; a misread of the same text
-    # (z -> 2, 0 -> O) must not replace it, or exact searches for it fail
+    # must not replace it, or exact searches for it fail
     class MisreadingOcr:
         def ocr(self, data, mime, pages):
-            return {i: "facet 2299f3856e6 pdf" for i in pages}
+            return {i: misread for i in pages}
 
     c.extract_stage.ocr = MisreadingOcr()
     c.extract_stage.s = replace(c.extract_stage.s, ocr_min_chars_per_page=50)
     rec = scanned(c, alice, "short.pdf", make_pdf(["facet z299f3856e6 pdf"]))
     c.extract_stage.handle(payload(rec))
     texts = " ".join(ch["text"] for ch in artifact(c, rec)["chunks"])
-    assert "z299f3856e6" in texts and "2299f3856e6" not in texts
+    assert texts == "facet z299f3856e6 pdf"  # the embedded text, untouched
+
+
+def test_extract_ocr_adds_text_from_an_image_next_to_a_caption(c, alice):
+    class ImageOcr:
+        def ocr(self, data, mime, pages):
+            return {i: "Figure 3 quarterly revenue by region north south east west" for i in pages}
+
+    c.extract_stage.ocr = ImageOcr()
+    c.extract_stage.s = replace(c.extract_stage.s, ocr_min_chars_per_page=50)
+    rec = scanned(c, alice, "fig.pdf", make_pdf(["Figure 3 zq7"]))
+    c.extract_stage.handle(payload(rec))
+    texts = " ".join(ch["text"] for ch in artifact(c, rec)["chunks"])
+    assert "zq7" in texts and "revenue" in texts  # caption kept, image text added
 
 
 def test_extract_ocr_stops_at_its_time_budget(c, alice):

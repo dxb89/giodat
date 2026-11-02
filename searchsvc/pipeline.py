@@ -164,10 +164,13 @@ class ExtractStage(_Stage):
                                 rec.file_id, rec.version, self.s.ocr_budget_s, len(ocr_pages) - n, len(ocr_pages))
                     break
                 for i, text in self.ocr.ocr(data, rec.mime, [page]).items():
-                    # scanned pages have (almost) no embedded text; a page with real but
-                    # short text would only get a misread copy of it (z -> 2, 0 -> O)
-                    if len(text.strip()) > len(pages[i].strip()):
-                        pages[i] = text
+                    # OCR only adds, never replaces: on a page with real but short text it mostly
+                    # reads that text back, sometimes wrongly (z -> 2, an extra character), and a
+                    # replaced token can't be found by exact search. A scanned page (no text) or
+                    # an image full of text gives much more than the embedded text: keep both.
+                    real = pages[i].strip()
+                    if len(text.strip()) > 2 * len(real):
+                        pages[i] = f"{pages[i]}\n{text}" if real else text
 
         chunks = chunk_pages(pages, self.s.chunk_words, self.s.chunk_overlap)
         if not chunks:

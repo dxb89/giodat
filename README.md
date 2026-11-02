@@ -472,4 +472,5 @@ Scale the API with more processes or replicas. Keep `DB_POOL_MAX × processes` u
 ## Known limitations
 
 - OCR (tesseract) runs in the worker process, not inside the extraction sandbox.
+- OCR runs on PDF pages with under 50 characters of embedded text, and only ever adds text: it's kept when it's more than twice as long as the embedded text (a scanned page, or an image full of text). A re-read of short real text, which tesseract sometimes misreads (`z`→`2`, an extra character), is dropped, so exact search still finds the real words.
 - Keep `MAX_FILE_BYTES` under ClamAV's `StreamMaxLength` (25 MB default), or raise both.
