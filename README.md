@@ -23,6 +23,22 @@ client ──POST /v1/uploads──► API ──presigned URL──► client �
    failures       ─► files.dlq
 ```
 
+Search and ask (read path, in the API):
+
+```
+client ──GET /v1/search?q=…&cursor=…──► API: security filters from the token (tenant, owner/ACL)
+                                         │ in parallel (SEARCH_PARALLELISM pool):
+                                         ├─► ES keyword (BM25, best chunk per file) ─┐
+                                         ├─► embed query ─► ES kNN (pre-filtered) ───┼─► RRF fusion (250 chunks)
+                                         └─► ES facets (type, owner) ─────────────┐  │
+                                                                                  ▼  ▼
+                                   Postgres: still visible? current version? (one query; ES may lag)
+                                                                                  │
+                                    best chunk per file ─► page slice + next_cursor, facet counts ─► audit ─► client
+
+client ──POST /v1/ask──► API: same retrieval + access check ─► fenced sources ─► LLM ─► citations validated ─► audit ─► client
+```
+
 `POST /complete` never reads the object: it finalizes multipart if needed, does a `HEAD`, queues a finalize request and returns `202` with `"verification": "queued"`. Retrying it is safe: if the parts were already assembled, it just queues verification again. The finalizer worker verifies size and SHA-256. With `S3_SIGN_CHECKSUM=true` (AWS S3) the store rejects bad bytes on `PUT` and stores the checksum, so verification is a single `HEAD`. Otherwise (SeaweedFS), the worker streams and hashes the object.
 
 Every stage is idempotent: it checks the record's status, does its work, and advances with a conditional `UPDATE ... WHERE status = ANY(...)`. Redelivered messages are no-ops.
