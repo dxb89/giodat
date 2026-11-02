@@ -3,7 +3,9 @@ import { test } from "node:test";
 
 import { jwtVerify } from "jose";
 
-import { DEV_TOKEN_TTL_S, devLoginEnabled, mintDevToken, uiClaims, usableToken } from "./auth.ts";
+import {
+  DEV_TOKEN_TTL_S, devLoginEnabled, mintDevToken, sessionMaxAge, uiClaims, usableToken, withinSessionLimit,
+} from "./auth.ts";
 
 const ENV = { DEV_JWT_SECRET: "test-secret-0123456789abcdef0123456789", DEV_JWT_ISSUER: "iss", DEV_JWT_AUDIENCE: "aud" };
 const NOW = 1_800_000_000_000;
@@ -59,4 +61,23 @@ test("usableToken: missing or expired -> null", () => {
   assert.equal(usableToken({ accessToken: "t", expiresAt: NOW / 1000 - 1 }, NOW), null);
   assert.equal(usableToken({ accessToken: "t", expiresAt: NOW / 1000 + 60 }, NOW), "t");
   assert.equal(usableToken({ accessToken: "t" }, NOW), "t"); // no expiry known
+});
+
+test("sessionMaxAge: SESSION_MAX_AGE_S if positive and shorter, else the dev token lifetime", () => {
+  assert.equal(sessionMaxAge({ SESSION_MAX_AGE_S: "7200" }), 7200);
+  for (const v of [undefined, "", "abc", "0", "-5", String(DEV_TOKEN_TTL_S * 2)]) {
+    assert.equal(sessionMaxAge({ SESSION_MAX_AGE_S: v }), DEV_TOKEN_TTL_S, String(v));
+  }
+});
+
+test("withinSessionLimit: a hard limit from sign-in, however active the session is", () => {
+  const token: { signedInAt?: number } = {};
+  assert.ok(withinSessionLimit(token, true, 7200, 1000));  // sign-in stamps the time
+  assert.equal(token.signedInAt, 1000);
+  assert.ok(withinSessionLimit(token, false, 7200, 8200));  // used again at the limit: still fine
+  assert.ok(!withinSessionLimit(token, false, 7200, 8201)); // past it: signed out, activity doesn't extend it
+  assert.ok(withinSessionLimit(token, true, 7200, 9000));   // a new sign-in starts over
+  const old: { signedInAt?: number } = {};                  // session from before this check: limit starts now
+  assert.ok(withinSessionLimit(old, false, 7200, 5000));
+  assert.equal(old.signedInAt, 5000);
 });

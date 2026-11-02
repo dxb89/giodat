@@ -11,9 +11,33 @@
           "requestParam": "grant_type",
           "match": "*",
           "claims": {
-            "aud": ["${clientId}", "searchsvc"],
+            "aud": [
+              "${clientId}",
+              "searchsvc"
+            ],
             "azp": "${clientId}",
             "tenant_id": "acme"
+          }
+        }
+      ]
+    },
+    {
+      "issuerId": "staff",
+      "tokenExpiry": 120,
+      "requestMappings": [
+        {
+          "requestParam": "grant_type",
+          "match": "*",
+          "claims": {
+            "aud": [
+              "${clientId}",
+              "searchsvc"
+            ],
+            "azp": "${clientId}",
+            "tenant_id": "platform",
+            "roles": [
+              "platform_admin"
+            ]
           }
         }
       ]

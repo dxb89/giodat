@@ -5,9 +5,14 @@ Web UI for tenant admins (usage, users, audit log) and platform operators
 
 ## Run
 
-With the whole stack: `docker compose up -d --build` from the repo root, then
-open http://localhost:3000 and use the development login (pick `tenant_admin`
-and/or `platform_admin`).
+Compose runs this app twice (see the root README, "Admin console and admin API"):
+the **tenant console** at http://localhost:3000 on the public API, and the
+**operator console** at http://localhost:3002 on `api-internal`, the only API
+with platform routes. With the whole stack (`docker compose up -d --build` from
+the repo root), use the development login: `tenant_admin` on :3000,
+`platform_admin` on :3002. On localhost both share cookies, so signing in to
+one signs you out of the other; use a second browser profile to keep both open.
+The Playwright suite uses `ADMIN_URL` (default :3000) and `OPERATOR_URL` (:3002).
 
 Standalone:
 
@@ -22,7 +27,7 @@ npm run gen:api              # regenerate lib/openapi.d.ts from the API's OpenAP
 
 ## How it fits together
 
-- **Auth:** Auth.js v5. Production uses your OIDC provider (`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`), and its access token is forwarded to the API, which verifies it. In development, a form mints HS256 tokens with the API's dev secret (`ALLOW_DEV_LOGIN=true`; a production build also needs `DEV_LOGIN_IN_PRODUCTION_BUILD=true`, which compose sets for the local stack only). SSO access tokens are refreshed quietly within the 8-hour session (`OIDC_SCOPE`, whose default includes `offline_access`), as in the user app; after any new sign-in the admin returns to the page they were on.
+- **Auth:** Auth.js v5. Production uses your OIDC provider (`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`), and its access token is forwarded to the API, which verifies it. In development, a form mints HS256 tokens with the API's dev secret (`ALLOW_DEV_LOGIN=true`; a production build also needs `DEV_LOGIN_IN_PRODUCTION_BUILD=true`, which compose sets for the local stack only). SSO access tokens are refreshed quietly within the session (8 hours, or `SESSION_MAX_AGE_S` if shorter; the operator console uses 2 hours). That's a hard limit counted from sign-in: Auth.js renews a session's expiry on every request, so `jwt` in `auth.ts` ends it via `withinSessionLimit` (`OIDC_SCOPE`, whose default includes `offline_access`), as in the user app; after any new sign-in the admin returns to the page they were on.
 - **The token never reaches browser JavaScript:**
   - Pages are server components and mutations are server actions; both call the API server-side (`lib/api.ts`, guarded by `server-only`).
   - The session cookie is httpOnly.

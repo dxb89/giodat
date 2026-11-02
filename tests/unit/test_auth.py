@@ -35,6 +35,15 @@ def test_valid_token():
     assert (user.user_id, user.tenant_id) == ("alice", "acme")
 
 
+def test_subject_prefix_keeps_a_second_idps_users_apart():
+    s = replace(BASE, jwt_subject_prefix="staff-")
+    assert auth(token(), s).user_id == "staff-alice"  # never the customer "alice"
+    with pytest.raises(Unauthorized):
+        auth(token(sub=""), s)  # the prefix alone isn't a user
+    with pytest.raises(Unauthorized):
+        auth(token(sub="a" * 60), s)  # prefix + sub must still be a valid id (64 chars max)
+
+
 def test_custom_tenant_claim():
     s = replace(BASE, jwt_tenant_claim="org")
     assert auth(token({"org": "globex"}), s).tenant_id == "globex"

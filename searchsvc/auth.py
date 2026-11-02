@@ -77,7 +77,8 @@ class JwtAuthenticator:
         except (jwt.PyJWTError, ValueError) as exc:
             log.info("rejected token: %s", exc)
             raise Unauthorized("invalid token") from None
-        user_id = str(claims.get("sub", ""))
+        sub = str(claims.get("sub", ""))
+        user_id = self.s.jwt_subject_prefix + sub if sub else ""
         tenant_id = str(claims.get(self.s.jwt_tenant_claim, ""))
         if not (_ID.match(user_id) and _ID.match(tenant_id)):
             raise Unauthorized("token lacks a valid subject or tenant")

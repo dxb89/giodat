@@ -9,17 +9,20 @@ const hex = (bytes: number) => randomBytes(bytes).toString("hex");
 type User = { id: string; tenant: string };
 const newUser = (tenant = `t${hex(6)}`): User => ({ id: `u${hex(6)}`, tenant });
 const ROLES = ["tenant_admin", "platform_admin"];
+// The same console deployed twice: tenant console = baseURL (public API), operator console here (api-internal).
+const OPERATOR_URL = process.env.OPERATOR_URL ?? "http://localhost:3002";
 
 /** Signs in through the dev login form in its own browser context (first sign-in creates the account). */
-async function signIn(browser: Browser, user: User, roles: string[]): Promise<Page> {
-  const page = await (await browser.newContext()).newPage();
+// `home`: where sign-in lands. "/" redirects by role; without a role the console accepts, it stays on "/"
+// and shows "No admin access." (e.g. a platform admin on the tenant console).
+async function signIn(browser: Browser, user: User, roles: string[], baseURL?: string, home?: string): Promise<Page> {
+  const page = await (await browser.newContext(baseURL ? { baseURL } : {})).newPage();
   await page.goto("/login");
   await page.getByLabel("User id", { exact: true }).fill(user.id);
   await page.getByLabel("Tenant id", { exact: true }).fill(user.tenant);
   for (const role of ROLES) await page.getByRole("checkbox", { name: role }).setChecked(roles.includes(role));
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  // "/" redirects by role; without one the console shows "No admin access." there
-  const home = roles.includes("tenant_admin") ? "/usage" : roles.includes("platform_admin") ? "/platform" : "/";
+  home ??= roles.includes("tenant_admin") ? "/usage" : roles.includes("platform_admin") ? "/platform" : "/";
   await page.waitForURL((url) => url.pathname === home);
   return page;
 }
@@ -43,6 +46,12 @@ test("a tenant admin can't reach the platform pages", async ({ browser }) => {
   await expect(page.getByRole("link", { name: "Platform" })).toHaveCount(0);
   await page.goto("/platform");
   await expect(page.getByText("No access.")).toBeVisible();
+});
+
+test("the tenant console has no platform pages, even for a platform admin", async ({ browser }) => {
+  const page = await signIn(browser, newUser(), ["platform_admin"], undefined, "/");
+  await expect(page.getByText("No admin access.")).toBeVisible(); // its API has no platform routes
+  await expect(page.getByRole("link", { name: "Platform" })).toHaveCount(0);
 });
 
 test("a tenant admin deactivates, reactivates and purges a user; it's enforced and audited", async ({ browser }) => {
@@ -96,7 +105,7 @@ test("a tenant admin deactivates, reactivates and purges a user; it's enforced a
 test("a platform admin edits and suspends a tenant, and the suspension is enforced", async ({ browser }) => {
   const customer = newUser();
   const customerPage = await signIn(browser, customer, []); // creates the customer's tenant
-  const page = await signIn(browser, newUser(), ["platform_admin"]);
+  const page = await signIn(browser, newUser(), ["platform_admin"], OPERATOR_URL);
   await expect(page).toHaveURL(/\/platform$/);
 
   await page.goto(`/platform/${customer.tenant}`);

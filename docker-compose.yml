@@ -273,17 +273,22 @@ services:
     ports:
       - "8001:8000"
 
-  admin-web:
+  # Two deployments of one admin console image:
+  # - admin-web: the tenant console, for customers' tenant admins. On the public API,
+  #   which has no platform routes, so it can face the internet.
+  # - operator-web: the operator console, for your staff. On api-internal (platform
+  #   routes). In production: internal network/VPN only, your staff IdP, no dev login.
+  admin-web: &admin-web
     build:
       context: .                       # npm workspaces: needs packages/shared
       dockerfile: apps/admin-web/Dockerfile
     restart: unless-stopped
     depends_on:
-      - api-internal
+      - api
     ports:
       - "3000:3000"
-    environment:
-      API_URL: http://api-internal:8000
+    environment: &admin-web-env
+      API_URL: http://api:8000         # public API (platform routes disabled)
       AUTH_SECRET: dev-only-auth-secret-change-me-0123456789
       AUTH_TRUST_HOST: "true"
       AUTH_URL: http://localhost:3000
@@ -293,6 +298,21 @@ services:
       DEV_JWT_SECRET: dev-only-secret-change-me-0123456789abcdef
       DEV_JWT_ISSUER: searchsvc-dev
       DEV_JWT_AUDIENCE: searchsvc
+
+  operator-web:
+    <<: *admin-web
+    depends_on:
+      - api-internal
+    ports:
+      - "3002:3000"
+    environment:
+      <<: *admin-web-env
+      API_URL: http://api-internal:8000
+      # its own secret: a tenant console session cookie is never valid here (on
+      # localhost both consoles share cookies, so signing in to one signs out the other)
+      AUTH_SECRET: dev-only-operator-auth-secret-change-me-0123
+      AUTH_URL: http://localhost:3002
+      SESSION_MAX_AGE_S: "7200"
 
   web:
     build:

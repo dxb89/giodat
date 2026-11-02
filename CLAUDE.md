@@ -20,7 +20,7 @@ make e2e                                     # = E2E_API_URL=... uv run pytest t
 python -m searchsvc token --user alice --tenant acme --email a@acme.test   # dev JWT
 python -m searchsvc admin --help             # tenant/user admin (run inside an app container)
 npm install && npm test && npm run typecheck      # JS workspaces: packages/shared, apps/web, apps/admin-web
-npm run dev -w apps/web                      # user app on :3001 (admin console: -w apps/admin-web, :3000)
+npm run dev -w apps/web                      # user app on :3001 (admin console: -w apps/admin-web, :3000; compose: tenant :3000, operator :3002)
 make web-e2e                                 # Playwright browser tests against the running stack
 make admin-e2e                               # admin console Playwright suite (apps/admin-web/e2e)
 docker compose -f docker-compose.yml -f docker-compose.oidc.yml up -d   # SSO via a mock OIDC provider (dev login off)
@@ -67,9 +67,12 @@ Always run the unit + integration suite after a change. Add tests with every cha
   plus a few class names (`.upload-row`, `.results`, `.answer`, `.share-list`). Rename those → update fixtures.
 - `.github/workflows/ci.yml` — lock files present/up to date, unit + integration (Postgres required),
   npm test/typecheck/build; `e2e.yml` — compose up, then pytest e2e + Playwright on every PR
-- `apps/admin-web/` — Next.js 15 + Auth.js v5 admin console (:3000); same BFF pattern
+- `apps/admin-web/` — Next.js 15 + Auth.js v5 admin console; same BFF pattern. Compose runs it as the tenant
+  console (`admin-web`, :3000, public API) and the operator console (`operator-web`, :3002, `api-internal`,
+  `SESSION_MAX_AGE_S`=7200); its Playwright suite uses both (`ADMIN_URL`, `OPERATOR_URL`)
 - `docker-compose.oidc.yml` + `oidc/config.json` — opt-in overlay: mock OIDC provider at `http://oidc.localhost:8090/default`
-  (same URL for browser and containers), API on its JWKS, web apps on SSO; the API takes one key source, so dev login is off there
+  (same URL for browser and containers), API on its JWKS, web apps on SSO; the API takes one key source, so dev login is off there.
+  A second issuer (`/staff`, tenant `platform`, role `platform_admin`) stands in for the staff IdP: `api-internal` + `operator-web` only
 - Both Next apps build from the **repo root** context (`docker build -f apps/<app>/Dockerfile .`)
 
 ## Invariants — do not break these
@@ -104,6 +107,11 @@ Always run the unit + integration suite after a change. Add tests with every cha
 10. Audit: data-returning reads (download, search, ask) fail closed if the audit write fails.
 11. **Platform (cross-tenant) routes exist only when `PLATFORM_API_ENABLED=true`** (internal instance).
     Tenant-admin code must always scope by the caller's tenant (`TenantAdmin._target`).
+    The admin console runs twice: `admin-web` (tenant console, public `api`, internet-facing) and
+    `operator-web` (operator console, `api-internal`, internal only, staff IdP). Never point an
+    internet-facing app at `api-internal`; in production `api-internal` trusts only the staff IdP,
+    with `JWT_SUBJECT_PREFIX` (user ids are global and bound to one tenant: staff and customer `sub`s must not collide).
+    `/v1/me` reports `is_platform_admin` only where the platform routes exist.
 11b. **Ops surface:** `/healthz` = liveness, `/readyz` = readiness (`health.py`). Only `READY_REQUIRED`
     (default Postgres) makes an instance unready; shared deps report "degraded" (making them required
     turns e.g. an ES outage into a full API outage). `/readyz` must never return error text.
@@ -201,6 +209,9 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
 - Search pages (`cursor`/`next_cursor`, the web app's "More results" link) and `ES_ROUTE_BY_TENANT`:
   unit-tested (memory index, fake ES session) only, not yet against the stack or real Elasticsearch,
   and the README's reindex procedure for switching on routing has never been run.
+- The tenant/operator console split (`admin-web` on `api`, `operator-web` on `api-internal`, the `staff` issuer in
+  the OIDC overlay, `SESSION_MAX_AGE_S`): unit-tested (`/v1/me` flag) and typechecked; the compose stack, the
+  Playwright suite against both consoles and the overlay's staff sign-in haven't been run since.
 - The CI workflows (`ci.yml`, `e2e.yml`) have never run: the repo has no remote. `ci.yml` triggers
   pushes on `main`, but the working branch is `master`. Not linted with `actionlint`.
 

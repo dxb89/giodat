@@ -222,6 +222,9 @@ class Settings:
     jwt_issuer: str = ""
     jwt_audience: str = ""
     jwt_tenant_claim: str = "tenant_id"
+    # prepended to `sub`: user ids from a second IdP (the staff IdP on api-internal) can't
+    # collide with customers' ones, which would lock one of them out (a user id is bound to one tenant)
+    jwt_subject_prefix: str = ""
     jwt_leeway_s: int = 30
 
     # rate limiting
@@ -358,6 +361,7 @@ class Settings:
             jwt_issuer=_env("JWT_ISSUER", d.jwt_issuer),
             jwt_audience=_env("JWT_AUDIENCE", d.jwt_audience),
             jwt_tenant_claim=_env("JWT_TENANT_CLAIM", d.jwt_tenant_claim),
+            jwt_subject_prefix=_env("JWT_SUBJECT_PREFIX", d.jwt_subject_prefix),
             jwt_leeway_s=_env_int("JWT_LEEWAY_S", d.jwt_leeway_s),
             redis_url=_env("REDIS_URL", d.redis_url),
             rate_limit_backend=_env("RATE_LIMIT_BACKEND", d.rate_limit_backend),

@@ -290,7 +290,10 @@ def create_app(container: Container) -> FastAPI:
         ident: Identity = request.state.identity
         t, a = ident.tenant, ident.account
         return {"user": {"user_id": a.user_id, "email": a.email, "display_name": a.display_name,
-                         "is_admin": ident.is_admin, "is_platform_admin": ident.is_platform_admin},
+                         "is_admin": ident.is_admin,
+                         # only where the platform routes exist (the operator console's API)
+                         "is_platform_admin": ident.is_platform_admin
+                         and request.app.state.container.settings.platform_api_enabled},
                 "tenant": {"tenant_id": t.tenant_id, "name": t.name, "plan": t.plan,
                            "quota_bytes": t.quota_bytes,
                            "used_bytes": request.app.state.container.repo.reserved_bytes(t.tenant_id)}}

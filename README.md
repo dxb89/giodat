@@ -62,7 +62,7 @@ Every stage is idempotent: it checks the record's status, does its work, and adv
 | `tests/e2e` | run against the compose stack |
 | `packages/shared` | TypeScript shared by the web apps: API client, formatting, types, the upload engine, sign-in helpers (dev tokens, OIDC refresh) |
 | `apps/web` | end-user Next.js app (http://localhost:3001) |
-| `apps/admin-web` | admin console (http://localhost:3000) |
+| `apps/admin-web` | admin console, deployed twice: tenant console (http://localhost:3000) and operator console (http://localhost:3002) |
 
 ## Run
 
@@ -120,7 +120,7 @@ Interactive docs: http://localhost:8000/docs (compose sets `API_DOCS_ENABLED=tru
 
 ### Auth
 
-`AUTH_MODE=jwt` (default): every request needs `Authorization: Bearer <JWT>`. The token's signature, `exp`, `iss` and `aud` are verified, and the algorithm is pinned (`none` and HS/RS confusion are rejected). `sub` becomes the user; the `tenant_id` claim (`JWT_TENANT_CLAIM`) becomes the tenant.
+`AUTH_MODE=jwt` (default): every request needs `Authorization: Bearer <JWT>`. The token's signature, `exp`, `iss` and `aud` are verified, and the algorithm is pinned (`none` and HS/RS confusion are rejected). `sub` becomes the user (prefixed with `JWT_SUBJECT_PREFIX`, if set); the `tenant_id` claim (`JWT_TENANT_CLAIM`) becomes the tenant.
 
 - **Production:** `JWT_JWKS_URL=https://<your-idp>/.well-known/jwks.json` with `JWT_ALGORITHMS=RS256`. Keys are cached and re-fetched on rotation.
 - **Compose:** HS256 with a dev secret. Mint a token with:
@@ -137,7 +137,8 @@ TOKEN=$(docker compose exec -T api python -m searchsvc token --user alice --tena
 docker compose -f docker-compose.yml -f docker-compose.oidc.yml up -d --build
 ```
 
-- "Sign in with single sign-on" shows the provider's login form. The username becomes the user id (letters, digits, `-`, `_`). Every user is in tenant `acme`. For the admin console, put `{"roles": ["tenant_admin"]}` (or `platform_admin`) in the form's claims box.
+- "Sign in with single sign-on" shows the provider's login form. The username becomes the user id (letters, digits, `-`, `_`). Every user is in tenant `acme`. For the tenant console, put `{"roles": ["tenant_admin"]}` in the form's claims box.
+- The operator console (:3002) and `api-internal` use a second issuer on the same provider (`/staff`), standing in for your company IdP. Its tokens carry tenant `platform` and the `platform_admin` role. `api-internal` accepts only that issuer, so customer tokens are refused there, and prefixes staff user ids with `staff-` (`JWT_SUBJECT_PREFIX`), so the same username on both issuers is two separate users.
 - Access tokens live 2 minutes (`oidc/config.json`), so you can watch the apps refresh them.
 - In this mode the API only accepts the provider's tokens: dev login and the e2e suites need the plain stack again (`docker compose up -d`).
 
@@ -273,7 +274,20 @@ Clients should key on `reason_code`; the wording of `reason` may change.
 
 ### Admin console and admin API
 
-`apps/admin-web` is a Next.js admin console (http://localhost:3000 in compose; see its README). It's backed by two API surfaces:
+`apps/admin-web` is a Next.js admin console (see its README), deployed twice from one image:
+
+| | Tenant console (`admin-web`, :3000) | Operator console (`operator-web`, :3002) |
+|---|---|---|
+| For | your customers' tenant admins | your staff |
+| Reachable from | the internet | your internal network / VPN only |
+| `API_URL` | the public `api` (no platform routes) | `api-internal` (`PLATFORM_API_ENABLED=true`) |
+| Sign-in | your customers' SSO | your company IdP (SSO, preferably phishing-resistant MFA), role `platform_admin` from an IdP group |
+| Session (from sign-in, however active) | 8 hours | `SESSION_MAX_AGE_S` (compose: 2 hours) |
+| Dev login | local stack only | local stack only |
+
+Why two: the tenant console must face the internet, and if it talked to `api-internal`, the cross-tenant routes would be reachable from the internet through it, guarded only by a role claim. In production, configure `api-internal` with **only** your staff IdP (`JWT_JWKS_URL`, `JWT_ISSUER`, `JWT_AUDIENCE`): a customer token is then refused outright, whatever roles it claims. Staff tokens need a tenant claim too (`JWT_TENANT_CLAIM`); add a constant such as `platform`, and make sure no customer tenant can get that id. Set `JWT_SUBJECT_PREFIX=staff-` on `api-internal`: user ids come from each IdP's `sub`, and one id belongs to one tenant, so a staff `sub` equal to a customer's would lock out whoever signs in second. `/v1/me` reports `is_platform_admin` only on an API with the platform routes, so the tenant console never shows the Platform pages.
+
+The API surfaces:
 
 | Routes | Role | What |
 |---|---|---|
@@ -281,7 +295,7 @@ Clients should key on `reason_code`; the wording of `reason` may change.
 | `POST /v1/admin/users/{id}/deactivate\|activate`, `/purge` `{"confirm": "<id>"}` | `tenant_admin` | own tenant's users only; can't target yourself |
 | `GET/PATCH /v1/platform/tenants[/{id}]`, `POST .../suspend\|activate`, `GET .../usage`, `GET /v1/platform/usage` | `platform_admin` | every tenant |
 
-- **Platform routes are only mounted with `PLATFORM_API_ENABLED=true`.** Compose runs that as `api-internal` on `:8001`, which the console uses. The public API on `:8000` doesn't have them, so keep the internal instance off the internet.
+- **Platform routes are only mounted with `PLATFORM_API_ENABLED=true`.** Compose runs that as `api-internal` on `:8001`, which only the operator console uses. The public API on `:8000` doesn't have them, so keep the internal instance off the internet.
 - **Every admin action is audited in the target tenant's log.** The actor is the admin's id, `platform:<id>` for operators, or `system` for the CLI.
 - **Sign-in:** SSO access tokens are refreshed quietly, as in the user app (same `OIDC_SCOPE`), within the 8-hour session. An admin whose session ends signs in again and returns to the page they were on.
 - **Several instances of either web app need sticky sessions:** refreshes are deduplicated per process, and IdPs that rotate refresh tokens may sign a user out if two instances present the same one. `deploy/edge-nginx.conf` routes each client address to one instance (`hash $remote_addr consistent`); on Kubernetes use the ingress's session affinity.
@@ -350,7 +364,7 @@ TEST_DATABASE_URL=postgresql://postgres:dev@localhost:5432/postgres uv run pytes
 docker compose up -d --build
 make e2e                                   # = E2E_API_URL=http://localhost:8000 uv run pytest tests/e2e -m e2e
 make web-e2e                               # Playwright: the web app in a real browser
-make admin-e2e                             # Playwright: the admin console
+make admin-e2e                             # Playwright: tenant console (:3000) + operator console (:3002)
 ```
 
 Run e2e from the host, as your own user (no sudo): presigned URLs are signed for `localhost:8333`.

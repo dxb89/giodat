@@ -13,10 +13,18 @@
 # provider. The issuer in each token is the URL it was requested through, so
 # both sides must use the same one.
 #
+# Two issuers on the one mock provider: `default` stands in for your customers' IdP
+# (api, web, admin-web) and `staff` for your company IdP (api-internal, operator-web).
+# Each API instance trusts exactly one, so a customer token is refused by the platform
+# API whatever roles it claims. Staff tokens carry tenant_id "platform" and the
+# platform_admin role (oidc/config.json); api-internal prefixes their user ids with
+# "staff-" (JWT_SUBJECT_PREFIX), so "alice" on both issuers are two different users.
+#
 # oidc/config.json gives every token aud = [client id, "searchsvc"] and azp = client id:
 # Auth.js requires its client id in an ID token's aud (and azp when there are several),
 # the API requires JWT_AUDIENCE (searchsvc) in the access token's.
 x-issuer: &issuer http://oidc.localhost:8090/default
+x-staff-issuer: &staff-issuer http://oidc.localhost:8090/staff
 
 services:
   oidc:
@@ -32,7 +40,7 @@ services:
       default:
         aliases: [oidc.localhost]
 
-  api: &oidc-api
+  api:
     environment:
       JWT_JWKS_URL: http://oidc.localhost:8090/default/jwks
       JWT_ALGORITHMS: RS256
@@ -41,7 +49,18 @@ services:
     depends_on:
       oidc:
         condition: service_started
-  api-internal: *oidc-api
+
+  api-internal:
+    environment:
+      JWT_JWKS_URL: http://oidc.localhost:8090/staff/jwks
+      JWT_ALGORITHMS: RS256
+      JWT_ISSUER: *staff-issuer
+      JWT_AUDIENCE: searchsvc
+      # both issuers use the typed username as `sub`: keep staff and customer user ids apart
+      JWT_SUBJECT_PREFIX: staff-
+    depends_on:
+      oidc:
+        condition: service_started
 
   web:
     environment:
@@ -57,6 +76,16 @@ services:
     environment:
       OIDC_ISSUER: *issuer
       OIDC_CLIENT_ID: searchsvc-admin
+      OIDC_CLIENT_SECRET: mock-secret
+      ALLOW_DEV_LOGIN: "false"
+    depends_on:
+      oidc:
+        condition: service_started
+
+  operator-web:
+    environment:
+      OIDC_ISSUER: *staff-issuer
+      OIDC_CLIENT_ID: searchsvc-operator
       OIDC_CLIENT_SECRET: mock-secret
       ALLOW_DEV_LOGIN: "false"
     depends_on:

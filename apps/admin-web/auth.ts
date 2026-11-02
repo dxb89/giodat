@@ -4,7 +4,7 @@
 import NextAuth, { type NextAuthConfig } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 
-import { DEV_TOKEN_TTL_S, devLoginEnabled, mintDevToken } from "@searchsvc/shared/auth";
+import { devLoginEnabled, mintDevToken, sessionMaxAge, withinSessionLimit } from "@searchsvc/shared/auth";
 import { refresherFromEnv, updateSessionToken } from "@searchsvc/shared/oidc";
 
 declare module "next-auth" {
@@ -27,6 +27,7 @@ declare module "@auth/core/jwt" {
     expiresAt?: number;
     refreshToken?: string;
     refreshError?: string;
+    signedInAt?: number;
     userId?: string;
     tenantId?: string;
     roles?: string[];
@@ -68,12 +69,16 @@ if (devLogin) {
   );
 }
 
+// The operator console sets a shorter session (SESSION_MAX_AGE_S): a hard limit from sign-in, not only idle time.
+const maxAge = sessionMaxAge(process.env);
+
 export const config = {
   providers,
-  session: { strategy: "jwt", maxAge: DEV_TOKEN_TTL_S },
+  session: { strategy: "jwt", maxAge },
   pages: { signIn: "/login" },
   callbacks: {
     async jwt({ token, user, account }) {
+      if (!withinSessionLimit(token, Boolean(account), maxAge)) return null; // signed out: sign in again
       await updateSessionToken(token, { user, account }, refreshAccessToken);
       return token;
     },

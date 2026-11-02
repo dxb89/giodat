@@ -331,10 +331,14 @@ def test_platform_routes_absent_unless_enabled(c, settings):
 
     from searchsvc.bootstrap import Container
     ops = {"X-User-Id": "ops", "X-Tenant-Id": "platform", "X-User-Roles": "platform_admin"}
-    assert AsgiClient(create_app(c), headers=ops).get("/v1/platform/tenants").status_code == 404
+    public = AsgiClient(create_app(c), headers=ops)
+    assert public.get("/v1/platform/tenants").status_code == 404
+    # the tenant console (public API) mustn't offer platform pages, whatever the token says
+    assert public.get("/v1/me").json()["user"]["is_platform_admin"] is False
     internal = Container(replace(settings, platform_api_enabled=True), memory=True)
     client = AsgiClient(create_app(internal), headers=ops)
     assert client.get("/v1/platform/tenants").status_code == 200
+    assert client.get("/v1/me").json()["user"]["is_platform_admin"] is True
     AsgiClient(create_app(internal), headers=ALICE).get("/v1/me")
     r = client.request("PATCH", "/v1/platform/tenants/acme", json_body={"plan": "pro"})
     assert r.status_code == 200 and r.json()["tenant"]["plan"] == "pro"
