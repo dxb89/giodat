@@ -10,7 +10,6 @@ from searchsvc.domain import (
     TenantStatus,
     User,
     ValidationError,
-    content_disposition,
     download_content_type,
     normalize_email,
 )
@@ -246,6 +245,7 @@ def test_purge_user_deletes_owned_files_and_revokes_received_shares(c):
 
 # ------------------------------------------------------------------ download safety helpers
 def test_content_disposition_is_attachment_and_injection_safe():
+    from searchsvc.adapters.http_headers import content_disposition
     cd = content_disposition('evil"; filename="x.html\r\n.txt')
     assert cd.startswith("attachment; filename=\"")
     assert "\r" not in cd and "\n" not in cd and cd.count('"') == 2

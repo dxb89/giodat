@@ -104,10 +104,6 @@ class PermanentError(Exception):
     """Processing can never succeed for this input: mark failed, do not retry."""
 
 
-class TransientError(Exception):
-    """Temporary failure: retry with backoff."""
-
-
 # ---------------------------------------------------------------- model
 @dataclass
 class User:
@@ -334,18 +330,6 @@ def sanitize_filename(name: str, max_len: int = 200) -> str:
         stem, dot, ext = name.rpartition(".")
         name = (stem[: max_len - len(ext) - 1] + "." + ext) if dot and len(ext) < 10 else name[:max_len]
     return name
-
-
-def content_disposition(filename: str) -> str:
-    """`attachment` with an ASCII fallback plus RFC 5987 UTF-8 filename.
-
-    `attachment` makes browsers download instead of render, so an uploaded
-    HTML/SVG/text file can never execute in a page context.
-    """
-    from urllib.parse import quote
-
-    ascii_name = "".join(ch if 32 <= ord(ch) < 127 and ch not in '"\\;' else "_" for ch in filename) or "download"
-    return f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(filename, safe='')}"
 
 
 def download_content_type(mime: str) -> str:

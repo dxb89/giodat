@@ -89,7 +89,7 @@ class S3ObjectStore:
         return {"url": post["url"], "fields": post["fields"]}
 
     def presign_get(self, bucket, key, expires_s, filename=None, content_type=None):
-        from ..domain import content_disposition
+        from .http_headers import content_disposition
 
         params = {"Bucket": bucket, "Key": key}
         if filename:

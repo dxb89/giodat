@@ -86,7 +86,7 @@ class MemoryObjectStore:
     def presign_get(self, bucket, key, expires_s, filename=None, content_type=None):
         from urllib.parse import quote
 
-        from ..domain import content_disposition
+        from .http_headers import content_disposition
         url = f"memory-download://{bucket}/{key}?op=get&ttl={expires_s}"
         if filename:
             url += "&response-content-disposition=" + quote(content_disposition(filename), safe="")
