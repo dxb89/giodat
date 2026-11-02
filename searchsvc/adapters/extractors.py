@@ -6,7 +6,7 @@ import json
 import os
 import subprocess
 import sys
-from typing import Sequence
+from typing import Callable, Sequence
 
 from ..domain import MIME_DOCX, MIME_MARKDOWN, MIME_PDF, MIME_TEXT, PermanentError
 from ..ports import ExtractResult
@@ -59,8 +59,8 @@ class LocalExtractor:
                              metadata={"title": props.title or "", "author": props.author or ""})
 
 
-def _limit_resources(mem_bytes: int, cpu_s: int):
-    def apply():  # runs in the child between fork and exec
+def _limit_resources(mem_bytes: int, cpu_s: int) -> Callable[[], None]:
+    def apply() -> None:  # runs in the child between fork and exec
         import resource
 
         resource.setrlimit(resource.RLIMIT_AS, (mem_bytes, mem_bytes))

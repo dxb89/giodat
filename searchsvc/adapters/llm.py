@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from typing import Sequence
+from typing import Any, Sequence
 
 from ..ports import LLMResult, LLMUnavailable
 from ..prompting import NO_ANSWER, SYSTEM_PROMPT, build_prompt
@@ -14,7 +14,8 @@ class AnthropicLLM:
     name = "anthropic"
     URL = "https://api.anthropic.com/v1/messages"
 
-    def __init__(self, api_key: str, model: str, max_tokens: int = 800, timeout_s: float = 30, session=None):
+    def __init__(self, api_key: str, model: str, max_tokens: int = 800, timeout_s: float = 30,
+                 session: Any = None):
         if not api_key:
             raise ValueError("ANTHROPIC_API_KEY is required for LLM_BACKEND=anthropic")
         if session is None:

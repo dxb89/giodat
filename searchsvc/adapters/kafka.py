@@ -4,10 +4,15 @@ from __future__ import annotations
 import json
 import logging
 import time
-from typing import Any, Callable, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Optional, Sequence
 
 from ..config import KAFKA_MAX_POLL_INTERVAL_S
 from ..ports import Message
+
+if TYPE_CHECKING:  # for annotations only
+    from confluent_kafka import Consumer as KafkaClient
+    from confluent_kafka import KafkaError, TopicPartition
+    from confluent_kafka import Message as KafkaMessage
 
 log = logging.getLogger(__name__)
 
@@ -25,7 +30,7 @@ class KafkaPublisher:
         })
         self._errors: list[str] = []
 
-    def _on_delivery(self, err, msg):
+    def _on_delivery(self, err: Optional[KafkaError], msg: KafkaMessage) -> None:
         if err is not None:
             self._errors.append(str(err))
 
@@ -62,7 +67,7 @@ class KafkaConsumer:
         # from its committed offset (before the held message) and is re-checked.
         self.consumer.subscribe(list(topics), on_revoke=self._on_revoke, on_lost=self._on_revoke)
 
-    def _on_revoke(self, _consumer, partitions) -> None:
+    def _on_revoke(self, _consumer: KafkaClient, partitions: list[TopicPartition]) -> None:
         for p in partitions:
             self._held.pop((p.topic, p.partition), None)
 

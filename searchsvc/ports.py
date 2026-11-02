@@ -3,9 +3,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Any, Callable, Iterable, Iterator, Optional, Protocol, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, Optional, Protocol, Sequence
 
 from .domain import Account, AuditEvent, FileRecord, FileStatus, Share, Tenant
+
+if TYPE_CHECKING:  # config value type, annotations only
+    from .config import RateLimit
 
 
 @dataclass
@@ -277,8 +280,8 @@ class Decision:
 
 
 class RateLimiter(Protocol):
-    """Token buckets: `limit` is a config.RateLimit (per_minute, burst, refill_per_s)."""
-    def check(self, key: str, limit: Any, cost: int = 1) -> Decision: ...
+    """Token buckets (per_minute, burst, refill_per_s from config.RateLimit)."""
+    def check(self, key: str, limit: RateLimit, cost: int = 1) -> Decision: ...
     def ping(self, timeout: float) -> None: ...
 
 

@@ -48,7 +48,6 @@ select = ["E", "W", "F", "B", "I", "ANN001", "ANN201", "ANN202", "ANN204"]
 # annotations are required in searchsvc/ (function boundaries); tests and the dev-only adapter image are exempt
 "tests/**" = ["ANN"]
 "adapter/**" = ["ANN"]
-"searchsvc/adapters/**" = ["ANN"]  # TEMPORARY: annotated in the next commit
 # FastAPI turns a route's return annotation into its response model (validation, and an error for
 # routes that sometimes return a JSONResponse); the services they call carry the return types
 "searchsvc/api.py" = ["ANN202"]

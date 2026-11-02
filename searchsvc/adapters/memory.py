@@ -11,6 +11,7 @@ import re
 import threading
 import time
 import uuid
+from datetime import date
 from typing import Callable, Iterable, Iterator, Optional, Sequence
 from urllib.parse import parse_qs, urlparse
 
@@ -22,6 +23,7 @@ from ..domain import (
     LLM_TOKENS_ACTION,
     SNAPSHOTS,
     Account,
+    AuditEvent,
     Conflict,
     FileRecord,
     FileStatus,
@@ -41,7 +43,7 @@ from ..domain import DEAD  # noqa: E402
 
 # ------------------------------------------------------------------ storage
 class MemoryObjectStore:
-    def __init__(self):
+    def __init__(self) -> None:
         self.objects: dict[tuple[str, str], tuple[bytes, str]] = {}
         self.checksums: dict[tuple[str, str], str] = {}  # store-verified sha256 (like S3)
         self.uploads: dict[str, dict] = {}
@@ -53,7 +55,8 @@ class MemoryObjectStore:
             raise ConnectionError("storage is down")
 
     # presigned URLs are opaque strings; tests "use" them via upload_url()
-    def presign_put(self, bucket, key, content_type, expires_s, sha256=None):
+    def presign_put(self, bucket: str, key: str, content_type: str, expires_s: int,
+                    sha256: Optional[str] = None) -> tuple[str, dict]:
         url = f"memory://{bucket}/{key}?op=put&ct={content_type}&ttl={expires_s}"
         headers = {"Content-Type": content_type}
         if sha256:
@@ -61,7 +64,8 @@ class MemoryObjectStore:
             headers["x-amz-checksum-sha256"] = base64.b64encode(bytes.fromhex(sha256)).decode()
         return url, headers
 
-    def presign_post(self, bucket, key, content_type, size, expires_s, sha256=None):
+    def presign_post(self, bucket: str, key: str, content_type: str, size: int, expires_s: int,
+                     sha256: Optional[str] = None) -> dict:
         fields = {"key": key, "Content-Type": content_type, "x-policy-size": str(size)}
         if sha256:
             fields["x-amz-checksum-sha256"] = base64.b64encode(bytes.fromhex(sha256)).decode()
@@ -83,7 +87,8 @@ class MemoryObjectStore:
             self.checksums[(bucket, f["key"])] = hashlib.sha256(data).hexdigest()
         self.objects[(bucket, f["key"])] = (data, f["Content-Type"])
 
-    def presign_get(self, bucket, key, expires_s, filename=None, content_type=None):
+    def presign_get(self, bucket: str, key: str, expires_s: int, filename: Optional[str] = None,
+                    content_type: Optional[str] = None) -> str:
         from urllib.parse import quote
 
         from .http_headers import content_disposition
@@ -94,63 +99,63 @@ class MemoryObjectStore:
             url += "&response-content-type=" + quote(content_type, safe="")
         return url
 
-    def create_multipart(self, bucket, key, content_type):
+    def create_multipart(self, bucket: str, key: str, content_type: str) -> str:
         upload_id = uuid.uuid4().hex
         self.uploads[upload_id] = {"bucket": bucket, "key": key, "ct": content_type, "parts": {},
                                    "initiated": getattr(self, "clock", time.time)()}
         return upload_id
 
-    def list_multipart_uploads(self, bucket):
+    def list_multipart_uploads(self, bucket: str) -> Iterator[dict]:
         for upload_id, up in list(self.uploads.items()):
             if up["bucket"] == bucket:
                 yield {"key": up["key"], "upload_id": upload_id, "initiated": up["initiated"]}
 
-    def presign_part(self, bucket, key, upload_id, part_no, expires_s):
+    def presign_part(self, bucket: str, key: str, upload_id: str, part_no: int, expires_s: int) -> str:
         return f"memory://{bucket}/{key}?op=part&upload_id={upload_id}&n={part_no}"
 
-    def list_parts(self, bucket, key, upload_id):
+    def list_parts(self, bucket: str, key: str, upload_id: str) -> list[dict]:
         up = self.uploads.get(upload_id)
         if not up:
             return []
         return [{"n": n, "etag": hashlib.md5(d).hexdigest(), "size": len(d)}
                 for n, d in sorted(up["parts"].items())]
 
-    def complete_multipart(self, bucket, key, upload_id, parts):
+    def complete_multipart(self, bucket: str, key: str, upload_id: str, parts: list[dict]) -> None:
         up = self.uploads.pop(upload_id)
         data = b"".join(up["parts"][p["n"]] for p in sorted(parts, key=lambda p: p["n"]))
         self.objects[(bucket, key)] = (data, up["ct"])
 
-    def abort_multipart(self, bucket, key, upload_id):
+    def abort_multipart(self, bucket: str, key: str, upload_id: str) -> None:
         self.uploads.pop(upload_id, None)
 
-    def head(self, bucket, key):
+    def head(self, bucket: str, key: str) -> Optional[ObjectInfo]:
         obj = self.objects.get((bucket, key))
         if not obj:
             return None
         return ObjectInfo(size=len(obj[0]), etag=hashlib.md5(obj[0]).hexdigest(),
                           sha256=self.checksums.get((bucket, key)))
 
-    def iter_bytes(self, bucket, key, chunk_size=1 << 20) -> Iterator[bytes]:
+    def iter_bytes(self, bucket: str, key: str, chunk_size: int = 1 << 20) -> Iterator[bytes]:
         self.stream_reads += 1
         data = self.get_bytes(bucket, key)
         for i in range(0, len(data), chunk_size):
             yield data[i:i + chunk_size]
 
-    def get_bytes(self, bucket, key):
+    def get_bytes(self, bucket: str, key: str) -> bytes:
         try:
             return self.objects[(bucket, key)][0]
         except KeyError:
             raise FileNotFoundError(f"{bucket}/{key}") from None
 
-    def put_bytes(self, bucket, key, data, content_type):
+    def put_bytes(self, bucket: str, key: str, data: bytes, content_type: str) -> None:
         self.objects[(bucket, key)] = (bytes(data), content_type)
 
-    def copy(self, src_bucket, src_key, dst_bucket, dst_key):
+    def copy(self, src_bucket: str, src_key: str, dst_bucket: str, dst_key: str) -> None:
         self.objects[(dst_bucket, dst_key)] = self.objects[(src_bucket, src_key)]
         if (src_bucket, src_key) in self.checksums:
             self.checksums[(dst_bucket, dst_key)] = self.checksums[(src_bucket, src_key)]
 
-    def delete(self, bucket, key):
+    def delete(self, bucket: str, key: str) -> None:
         self.objects.pop((bucket, key), None)
         self.checksums.pop((bucket, key), None)
 
@@ -181,7 +186,7 @@ _HEAD_FIELDS = ("owner_id", "tenant_id", "acl", "current_version", "deleted")
 class MemoryRepo:
     """Mirrors the Postgres schema: `heads` ~ files, `versions` ~ file_versions."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.heads: dict[str, dict] = {}
         self.versions: dict[tuple[str, int], FileRecord] = {}
         self.outbox: list[OutboxMessage] = []
@@ -202,7 +207,8 @@ class MemoryRepo:
             raise ConnectionError(f"{type(self).__name__} is down")
 
     # ---------------------------------------------------------------- admin queries
-    def list_accounts(self, tenant_id, *, status=None, q=None, after=None, limit=50):
+    def list_accounts(self, tenant_id: str, *, status: Optional[str] = None, q: Optional[str] = None,
+                      after: Optional[str] = None, limit: int = 50) -> list[Account]:
         q = (q or "").lower()
         with self.lock:
             rows = sorted((a for a in self.accounts.values()
@@ -213,7 +219,8 @@ class MemoryRepo:
                                 or q in a.user_id.lower())), key=lambda a: a.user_id)
             return [copy.deepcopy(a) for a in rows[:limit]]
 
-    def list_tenants(self, *, q=None, status=None, after=None, limit=50):
+    def list_tenants(self, *, q: Optional[str] = None, status: Optional[str] = None, after: Optional[str] = None,
+                     limit: int = 50) -> list[Tenant]:
         q = (q or "").lower()
         with self.lock:
             rows = sorted((t for t in self.tenants.values()
@@ -223,7 +230,7 @@ class MemoryRepo:
                           key=lambda t: t.tenant_id)
             return [copy.deepcopy(t) for t in rows[:limit]]
 
-    def tenant_stats(self, tenant_id):
+    def tenant_stats(self, tenant_id: str) -> dict:
         with self.lock:
             live = {f for f, h in self.heads.items() if h["tenant_id"] == tenant_id and not h["deleted"]}
             accounts = [a for a in self.accounts.values() if a.tenant_id == tenant_id]
@@ -236,7 +243,7 @@ class MemoryRepo:
                 "storage_bytes": t.used_bytes if t else 0,
             }
 
-    def rollup_usage(self, day, snapshot):
+    def rollup_usage(self, day: date, snapshot: bool) -> int:
         start, end = day_bounds(day)
         key_day = day.isoformat()
         with self.lock:
@@ -260,7 +267,7 @@ class MemoryRepo:
                 self.usage[(tid, key_day)] = row
             return len(self.tenants)
 
-    def list_usage(self, tenant_id, since, until):
+    def list_usage(self, tenant_id: Optional[str], since: str, until: str) -> list:
         with self.lock:
             rows = [r for (tid, d), r in self.usage.items()
                     if since <= d <= until and (tenant_id is None or tid == tenant_id)]
@@ -274,14 +281,15 @@ class MemoryRepo:
             return [summed[d] for d in sorted(summed)]
 
     # ---------------------------------------------------------------- audit
-    def add_audit(self, event):
+    def add_audit(self, event: AuditEvent) -> None:
         with self.lock:
             e = copy.deepcopy(event)
             e.id = next(self._audit_ids)
             self.audit.append(e)
 
-    def list_audit(self, tenant_id, *, before_id=None, limit=50, file_id=None, actor_id=None,
-                   action=None, since=None, until=None):
+    def list_audit(self, tenant_id: str, *, before_id: Optional[int] = None, limit: int = 50,
+                   file_id: Optional[str] = None, actor_id: Optional[str] = None, action: Optional[str] = None,
+                   since: Optional[float] = None, until: Optional[float] = None) -> list:
         with self.lock:
             out = [e for e in reversed(self.audit)
                    if e.tenant_id == tenant_id
@@ -293,7 +301,7 @@ class MemoryRepo:
                    and (until is None or e.created_at < until)]
             return [copy.deepcopy(e) for e in out[:limit]]
 
-    def purge_audit(self, created_before):
+    def purge_audit(self, created_before: float) -> int:
         with self.lock:
             before = len(self.audit)
             self.audit = [e for e in self.audit if e.created_at >= created_before]
@@ -320,7 +328,7 @@ class MemoryRepo:
         assert rec is not None, file_id
         return rec
 
-    def _push(self, m):
+    def _push(self, m: OutboxMessage) -> None:
         msg_id = next(self._ids)
         msg = OutboxMessage(m.topic, m.key, stamp(copy.deepcopy(m.payload)), msg_id)
         self.created_at[msg_id] = time.time()
@@ -365,7 +373,7 @@ class MemoryRepo:
                                        "created_at": rec.created_at}
             self.versions[(rec.file_id, 1)] = v
 
-    def create_version(self, rec, expected_latest=None):
+    def create_version(self, rec: FileRecord, expected_latest: Optional[int] = None) -> FileRecord:
         with self.lock:
             head = self.heads.get(rec.file_id)
             if head is None or head["deleted"]:
@@ -383,28 +391,28 @@ class MemoryRepo:
             self.versions[(rec.file_id, v.version)] = v
             return self._view(v)
 
-    def get(self, file_id, version=None):
+    def get(self, file_id: str, version: Optional[int] = None) -> Optional[FileRecord]:
         with self.lock:
             v = self._latest(file_id) if version is None else self.versions.get((file_id, version))
             return self._view(v) if v else None
 
-    def get_latest_many(self, file_ids):
+    def get_latest_many(self, file_ids: Sequence[str]) -> dict[str, FileRecord]:
         with self.lock:
             return {fid: self._view(v) for fid in file_ids if (v := self._latest(fid))}
 
-    def list_versions(self, file_id):
+    def list_versions(self, file_id: str) -> list[FileRecord]:
         with self.lock:
             vs = [v for (f, _), v in self.versions.items() if f == file_id]
             return [self._view(v) for v in sorted(vs, key=lambda v: -v.version)]
 
-    def find_by_idempotency(self, user_id, key):
+    def find_by_idempotency(self, user_id: str, key: str) -> Optional[FileRecord]:
         with self.lock:
             for v in self.versions.values():
                 if v.uploaded_by == user_id and v.idempotency_key == key:
                     return self._view(v)
         return None
 
-    def find_dedupe(self, owner_id, sha256):
+    def find_dedupe(self, owner_id: str, sha256: str) -> Optional[FileRecord]:
         with self.lock:
             live = [v for v in self.versions.values()
                     if v.owner_id == owner_id and v.sha256 == sha256 and v.status not in DEAD
@@ -412,7 +420,7 @@ class MemoryRepo:
                     and self.heads[v.file_id]["current_version"] in (None, v.version)]
             return self._view(max(live, key=lambda v: v.created_at)) if live else None
 
-    def find_pending_upload(self, user_id, sha256, filename):
+    def find_pending_upload(self, user_id: str, sha256: str, filename: str) -> Optional[FileRecord]:
         with self.lock:
             mine = [v for v in self.versions.values()
                     if v.version == 1 and v.uploaded_by == user_id and v.sha256 == sha256
@@ -420,12 +428,13 @@ class MemoryRepo:
                     and not self.heads[v.file_id]["deleted"]]
             return self._view(max(mine, key=lambda v: v.created_at)) if mine else None
 
-    def reserved_bytes(self, tenant_id):
+    def reserved_bytes(self, tenant_id: str) -> int:
         with self.lock:
             t = self.tenants.get(tenant_id)
             return t.used_bytes if t else 0
 
-    def transition(self, file_id, from_statuses, to_status, outbox=(), version=None, **fields):
+    def transition(self, file_id: str, from_statuses: Iterable[FileStatus], to_status: FileStatus,
+                   outbox: Sequence[OutboxMessage] = (), version: Optional[int] = None, **fields) -> bool:
         with self.lock:
             v = self._latest(file_id) if version is None else self.versions.get((file_id, version))
             if v is None or v.status not in set(from_statuses):
@@ -445,7 +454,8 @@ class MemoryRepo:
         metrics.FILE_TRANSITIONS.inc(to=to_status.value)
         return True
 
-    def delete_file(self, file_id, outbox=(), reason="", reason_code="deleted"):
+    def delete_file(self, file_id: str, outbox: Sequence[OutboxMessage] = (), reason: str = '',
+                    reason_code: str = 'deleted') -> bool:
         with self.lock:
             head = self.heads.get(file_id)
             if head is None or head["deleted"]:
@@ -464,19 +474,19 @@ class MemoryRepo:
         metrics.FILE_TRANSITIONS.inc(to=FileStatus.DELETED.value)
         return True
 
-    def enqueue(self, outbox):
+    def enqueue(self, outbox: Sequence[OutboxMessage]) -> None:
         with self.lock:
             for m in outbox:
                 self._push(m)
 
-    def list_stale(self, status, older_than, limit=100):
+    def list_stale(self, status: FileStatus, older_than: float, limit: int = 100) -> list[FileRecord]:
         with self.lock:
             rows = sorted((v for v in self.versions.values()
                            if v.status == status and v.updated_at < older_than
                            and not self.heads[v.file_id]["deleted"]), key=lambda v: v.updated_at)
             return [self._view(v) for v in rows[:limit]]
 
-    def versions_to_prune(self, limit=500):
+    def versions_to_prune(self, limit: int = 500) -> list[FileRecord]:
         with self.lock:
             out = []
             for fid, head in self.heads.items():
@@ -490,11 +500,11 @@ class MemoryRepo:
             return out[:limit]
 
     # ---------------------------------------------------------------- outbox
-    def fetch_outbox(self, limit=100):
+    def fetch_outbox(self, limit: int = 100) -> list[OutboxMessage]:
         with self.lock:
             return [m for m in self.outbox if m.id not in self.sent][:limit]
 
-    def relay_outbox(self, limit, send):
+    def relay_outbox(self, limit: int, send: Callable[[list[OutboxMessage]], None]) -> int:
         with self.lock:  # stands in for the row locks of the SQL version
             batch = [m for m in self.outbox if m.id not in self.sent][:limit]
             if not batch:
@@ -506,12 +516,12 @@ class MemoryRepo:
                 self.sent_at[m.id] = time.time()
             return len(batch)
 
-    def outbox_oldest_unsent_age(self):
+    def outbox_oldest_unsent_age(self) -> float:
         with self.lock:
             pending = [self.created_at.get(m.id, time.time()) for m in self.outbox if m.id not in self.sent]
         return max(0.0, time.time() - min(pending)) if pending else 0.0
 
-    def purge_outbox(self, sent_before):
+    def purge_outbox(self, sent_before: float) -> int:
         with self.lock:
             old = {i for i, t in self.sent_at.items() if t < sent_before}
             self.outbox = [m for m in self.outbox if m.id not in old]
@@ -519,7 +529,7 @@ class MemoryRepo:
                 self.sent_at.pop(i)
             return len(old)
 
-    def expire_idempotency_keys(self, created_before):
+    def expire_idempotency_keys(self, created_before: float) -> int:
         n = 0
         with self.lock:
             for v in self.versions.values():
@@ -529,16 +539,16 @@ class MemoryRepo:
         return n
 
     # ---------------------------------------------------------------- tenants
-    def get_tenant(self, tenant_id):
+    def get_tenant(self, tenant_id: str) -> Optional[Tenant]:
         with self.lock:
             t = self.tenants.get(tenant_id)
             return copy.deepcopy(t) if t else None
 
-    def create_tenant(self, tenant):
+    def create_tenant(self, tenant: Tenant) -> None:
         with self.lock:
             self.tenants.setdefault(tenant.tenant_id, copy.deepcopy(tenant))
 
-    def update_tenant(self, tenant_id, **fields):
+    def update_tenant(self, tenant_id: str, **fields) -> bool:
         with self.lock:
             t = self.tenants.get(tenant_id)
             if not t:
@@ -548,16 +558,16 @@ class MemoryRepo:
             return True
 
     # ---------------------------------------------------------------- users
-    def get_account(self, user_id):
+    def get_account(self, user_id: str) -> Optional[Account]:
         with self.lock:
             a = self.accounts.get(user_id)
             return copy.deepcopy(a) if a else None
 
-    def get_accounts(self, user_ids):
+    def get_accounts(self, user_ids: Sequence[str]) -> dict[str, Account]:
         with self.lock:
             return {u: copy.deepcopy(self.accounts[u]) for u in user_ids if u in self.accounts}
 
-    def create_account(self, account):
+    def create_account(self, account: Account) -> None:
         with self.lock:
             if account.user_id in self.accounts:
                 return
@@ -567,7 +577,7 @@ class MemoryRepo:
                 account.email = None  # mirrors the unique (tenant, email) index: keep the first
             self.accounts[account.user_id] = copy.deepcopy(account)
 
-    def update_account(self, user_id, **fields):
+    def update_account(self, user_id: str, **fields) -> bool:
         with self.lock:
             a = self.accounts.get(user_id)
             if not a:
@@ -580,7 +590,7 @@ class MemoryRepo:
                 setattr(a, k, v)
             return True
 
-    def find_account_by_email(self, tenant_id, email):
+    def find_account_by_email(self, tenant_id: str, email: str) -> Optional[Account]:
         with self.lock:
             for a in self.accounts.values():
                 if a.tenant_id == tenant_id and a.email == email:
@@ -588,7 +598,7 @@ class MemoryRepo:
         return None
 
     # ---------------------------------------------------------------- shares
-    def add_share(self, share, outbox=()):
+    def add_share(self, share: Share, outbox: Sequence[OutboxMessage] = ()) -> str:
         with self.lock:
             head = self.heads.get(share.file_id)
             if head is None:
@@ -605,7 +615,7 @@ class MemoryRepo:
                 self._push(m)
             return result
 
-    def remove_share(self, file_id, user_id, outbox=()):
+    def remove_share(self, file_id: str, user_id: str, outbox: Sequence[OutboxMessage] = ()) -> bool:
         with self.lock:
             if self.shares.pop((file_id, user_id), None) is None:
                 return False
@@ -616,22 +626,22 @@ class MemoryRepo:
                 self._push(m)
             return True
 
-    def list_shares(self, file_id):
+    def list_shares(self, file_id: str) -> list[Share]:
         with self.lock:
             return sorted((copy.deepcopy(s) for (f, _), s in self.shares.items() if f == file_id),
                           key=lambda s: s.created_at)
 
-    def share_role(self, file_id, user_id):
+    def share_role(self, file_id: str, user_id: str) -> Optional[str]:
         with self.lock:
             s = self.shares.get((file_id, user_id))
             return s.role if s else None
 
-    def files_owned_by(self, owner_id):
+    def files_owned_by(self, owner_id: str) -> list[FileRecord]:
         with self.lock:
             return [self._view(self._head_latest(fid)) for fid, h in self.heads.items()
                     if h["owner_id"] == owner_id and not h["deleted"]]
 
-    def visible_file_ids(self, tenant_id, user_id, file_ids):
+    def visible_file_ids(self, tenant_id: str, user_id: str, file_ids: Sequence[str]) -> dict[str, int]:
         with self.lock:
             out = {}
             for fid in file_ids:
@@ -641,12 +651,13 @@ class MemoryRepo:
                     out[fid] = h["current_version"]
             return out
 
-    def share_roles(self, user_id, file_ids):
+    def share_roles(self, user_id: str, file_ids: Sequence[str]) -> dict[str, str]:
         with self.lock:
             return {f: self.shares[(f, user_id)].role for f in file_ids if (f, user_id) in self.shares}
 
-    def list_files(self, tenant_id, user_id, *, scope="all", statuses=None, q=None, sort="updated",
-                   after=None, limit=50):
+    def list_files(self, tenant_id: str, user_id: str, *, scope: str = 'all',
+                   statuses: Optional[Iterable[FileStatus]] = None, q: Optional[str] = None, sort: str = 'updated',
+                   after: Optional[tuple] = None, limit: int = 50) -> list[FileRecord]:
         q = (q or "").lower()
         with self.lock:
             rows = []
@@ -674,7 +685,7 @@ class MemoryRepo:
                     rows = [v for v in rows if (v.updated_at, v.file_id) < (float(after[0]), after[1])]
             return [self._view(v) for v in rows[:limit]]
 
-    def files_shared_with(self, user_id):
+    def files_shared_with(self, user_id: str) -> list[str]:
         with self.lock:
             return sorted(f for (f, u) in self.shares if u == user_id)
 
@@ -683,7 +694,7 @@ class MemoryRepo:
 class MemoryBus:
     """Publisher + topic log; MemoryConsumer reads from it with offsets."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.log: dict[str, list[tuple[str, dict]]] = {}
         self.flushes = 0
 
@@ -691,10 +702,10 @@ class MemoryBus:
         if getattr(self, "down", False):  # tests flip this to simulate an outage
             raise ConnectionError(f"{type(self).__name__} is down")
 
-    def publish(self, topic, key, value):
+    def publish(self, topic: str, key: str, value: dict) -> None:
         self.log.setdefault(topic, []).append((key, copy.deepcopy(value)))
 
-    def flush(self):
+    def flush(self) -> None:
         self.flushes += 1
 
     def messages(self, topic: str) -> list[dict]:
@@ -713,7 +724,7 @@ class MemoryConsumer:
         self.held: dict[str, float] = {}
         self.clock = clock
 
-    def poll(self, timeout: float = 0.0) -> Optional[Message]:
+    def poll(self, timeout: float) -> Optional[Message]:
         now = self.clock()
         for t in self.topics:
             if self.held.get(t, 0.0) > now:
@@ -742,7 +753,7 @@ class MemoryConsumer:
 class FakeScanner:
     """Flags the EICAR test string, like a real antivirus would."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.calls = 0
 
     def scan(self, chunks: Iterable[bytes]) -> ScanResult:
@@ -754,7 +765,7 @@ class FakeScanner:
 
 
 class NullOcr:
-    def ocr(self, data, mime, pages):
+    def ocr(self, data: bytes, mime: str, pages: Sequence[int]) -> dict[int, str]:
         return {}
 
 
@@ -782,24 +793,24 @@ def _visible(src: dict, filters: dict) -> bool:
 
 
 class MemorySearchIndex:
-    def __init__(self):
+    def __init__(self) -> None:
         self.docs: dict[str, dict] = {}
 
     def ping(self, timeout: float) -> None:
         if getattr(self, "down", False):  # tests flip this to simulate an outage
             raise ConnectionError(f"{type(self).__name__} is down")
 
-    def bulk_index(self, docs):
+    def bulk_index(self, docs: Sequence[dict]) -> None:
         for d in docs:
             d = dict(d)
             self.docs[d.pop("_id")] = d
 
-    def set_acl(self, file_id, acl):
+    def set_acl(self, file_id: str, acl: Sequence[str]) -> None:
         for d in self.docs.values():
             if d["file_id"] == file_id:
                 d["acl"] = list(acl)
 
-    def delete_file(self, file_id, below_version=None, version=None):
+    def delete_file(self, file_id: str, below_version: Optional[int] = None, version: Optional[int] = None) -> None:
         for _id, d in list(self.docs.items()):
             if d["file_id"] != file_id:
                 continue
@@ -809,7 +820,7 @@ class MemorySearchIndex:
                 continue
             del self.docs[_id]
 
-    def lexical(self, query, filters, size):
+    def lexical(self, query: str, filters: dict, size: int) -> list[Hit]:
         terms = [t.lower() for t in _TOKEN.findall(query)]
         scored = []
         for _id, d in self.docs.items():
@@ -824,7 +835,8 @@ class MemorySearchIndex:
         scored.sort(key=lambda h: (-h.score, h.id))
         return scored[:size]
 
-    def facets(self, query, filters, size=10, files_per_bucket=200):
+    def facets(self, query: str, filters: dict, size: int = 10,
+               files_per_bucket: int = 200) -> dict[str, list[FacetBucket]]:
         files_by = {"mime": {}, "owner_id": {}}
         for hit in self.lexical(query, filters, size=10_000):
             for field in files_by:
@@ -834,8 +846,8 @@ class MemorySearchIndex:
                                              key=lambda t: (-len(t[1]), t[0]))[:size]]
                 for field, buckets in files_by.items()}
 
-    def knn(self, vector, filters, k):
-        def cos(a, b):
+    def knn(self, vector: Sequence[float], filters: dict, k: int) -> list[Hit]:
+        def cos(a: Sequence[float], b: Sequence[float]) -> float:
             na = math.sqrt(sum(x * x for x in a)) or 1.0
             nb = math.sqrt(sum(x * x for x in b)) or 1.0
             return sum(x * y for x, y in zip(a, b, strict=True)) / (na * nb)

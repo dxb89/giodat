@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from typing import Optional, Sequence
+from typing import Any, Optional, Sequence
 
 from ..domain import PermanentError
 from ..ports import FacetBucket, Hit
@@ -34,7 +34,7 @@ def query_filters(filters: dict) -> list[dict]:
 
 
 class ElasticIndex:
-    def __init__(self, url: str, alias: str, session=None, refresh: str = "false",
+    def __init__(self, url: str, alias: str, session: Any = None, refresh: str = "false",
                  timeout: float = 30, search_timeout: float = 5, route_by_tenant: bool = False):
         if session is None:
             import requests
@@ -57,7 +57,7 @@ class ElasticIndex:
         if resp.json().get("status") == "red":
             raise RuntimeError("index is red")
 
-    def _post(self, path: str, body, params: Optional[dict] = None, ndjson: bool = False,
+    def _post(self, path: str, body: dict | str, params: Optional[dict] = None, ndjson: bool = False,
               timeout: Optional[float] = None) -> dict:
         headers = {"Content-Type": "application/x-ndjson" if ndjson else "application/json"}
         data = body if ndjson else json.dumps(body)
@@ -113,8 +113,7 @@ class ElasticIndex:
                        "params": {"acl": list(acl)}},
         })
 
-    def delete_file(self, file_id: str, below_version: Optional[int] = None,
-                    version: Optional[int] = None) -> None:
+    def delete_file(self, file_id: str, below_version: Optional[int] = None, version: Optional[int] = None) -> None:
         filt = [{"term": {"file_id": file_id}}]
         if below_version is not None:
             filt.append({"range": {"version": {"lt": below_version}}})
@@ -153,8 +152,9 @@ class ElasticIndex:
         params = {"routing": filters["tenant_id"]} if self.route_by_tenant else None
         return self._post(f"{self.alias}/_search", body, params, timeout=self.search_timeout)
 
-    def facets(self, query: str, filters: dict, size: int = 10, files_per_bucket: int = 200) -> dict:
-        def agg(field):
+    def facets(self, query: str, filters: dict, size: int = 10,
+               files_per_bucket: int = 200) -> dict[str, list[FacetBucket]]:
+        def agg(field: str) -> dict:
             # count distinct *files* per bucket, not chunks, and return their ids
             # (up to files_per_bucket) so the caller can drop files the user can
             # no longer see (the index lags behind Postgres)

@@ -3,6 +3,7 @@ using Redis server time so replica clock skew doesn't matter."""
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from .. import metrics
 from ..config import RateLimit
@@ -49,7 +50,7 @@ return {allowed, math.floor(tokens), retry_ms}
 
 
 class RedisRateLimiter:
-    def __init__(self, client, fail_open: bool = True, prefix: str = "rl"):
+    def __init__(self, client: Any, fail_open: bool = True, prefix: str = "rl"):
         """`client` needs redis-py's `eval(script, numkeys, *keys_and_args)`."""
         self.client = client
         self.fail_open = fail_open

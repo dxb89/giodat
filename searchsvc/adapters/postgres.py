@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import json
 import time
-from typing import Iterable, LiteralString, Optional, Sequence, cast
+from datetime import date
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Literal, LiteralString, Optional, Sequence, cast, overload
 
 from .. import metrics
 from ..domain import (
@@ -29,6 +30,9 @@ from ..domain import (
 )
 from ..obs import stamp
 from ..ports import OutboxMessage
+
+if TYPE_CHECKING:  # for annotations only
+    from psycopg import Connection
 
 _DEAD = [s.value for s in DEAD]
 
@@ -58,14 +62,14 @@ _ACCOUNT_COLS = ("user_id", "tenant_id", "email", "display_name", "status", "cre
 _ACCOUNT_UPDATABLE = {"email", "display_name", "status", "last_seen_at"}
 
 
-def _record(row) -> FileRecord:
+def _record(row: Sequence[Any]) -> FileRecord:
     d = dict(zip((name for name, _ in _FIELDS), row, strict=True))
     d["status"] = FileStatus(d["status"])
     d["acl"] = list(d["acl"] or [])
     return FileRecord(**d)
 
 
-def _value(v):
+def _value(v: Any) -> Any:
     return v.value if hasattr(v, "value") else v
 
 
@@ -93,11 +97,16 @@ class PostgresRepo:
         with self.pool.connection(timeout=timeout) as conn:
             conn.execute("SELECT 1").fetchone()
 
-    def close(self):
+    def close(self) -> None:
         self.pool.close()
 
     # ================================================================ files
-    def _fetch(self, where: str, params: Sequence, many: bool = False):
+    @overload
+    def _fetch(self, where: str, params: Sequence, many: Literal[False] = False) -> Optional[FileRecord]: ...
+    @overload
+    def _fetch(self, where: str, params: Sequence, many: Literal[True]) -> list[FileRecord]: ...
+
+    def _fetch(self, where: str, params: Sequence, many: bool = False) -> Optional[FileRecord] | list[FileRecord]:
         with self.pool.connection() as conn:
             cur = conn.execute(_q(f"{_SELECT} WHERE {where}"), params)
             if many:
@@ -106,13 +115,13 @@ class PostgresRepo:
         return _record(row) if row else None
 
     @staticmethod
-    def _insert_outbox(conn, outbox: Sequence[OutboxMessage]) -> None:
+    def _insert_outbox(conn: Connection, outbox: Sequence[OutboxMessage]) -> None:
         for m in outbox:
             conn.execute("INSERT INTO outbox (topic, key, payload) VALUES (%s, %s, %s)",
                          (m.topic, m.key, json.dumps(stamp(m.payload))))
 
     @staticmethod
-    def _reserve(conn, tenant_id: str, size: int) -> None:
+    def _reserve(conn: Connection, tenant_id: str, size: int) -> None:
         # one conditional UPDATE: atomic check-and-reserve, O(1); only the
         # tenant row is locked (until commit)
         if conn.execute("UPDATE tenants SET used_bytes = used_bytes + %s "
@@ -123,13 +132,13 @@ class PostgresRepo:
             raise QuotaExceeded("tenant storage quota exceeded")
 
     @staticmethod
-    def _release(conn, tenant_id: str, size: int) -> None:
+    def _release(conn: Connection, tenant_id: str, size: int) -> None:
         if size:
             conn.execute("UPDATE tenants SET used_bytes = GREATEST(0, used_bytes - %s) WHERE tenant_id = %s",
                          (size, tenant_id))
 
     @staticmethod
-    def _insert_version(conn, rec: FileRecord, version: int) -> None:
+    def _insert_version(conn: Connection, rec: FileRecord, version: int) -> None:
         values = [getattr(rec, c) for c in _VERSION_COLS]
         values[_VERSION_COLS.index("version")] = version
         values[_VERSION_COLS.index("status")] = rec.status.value
@@ -235,8 +244,8 @@ class PostgresRepo:
         metrics.FILE_TRANSITIONS.inc(to=to_status.value)
         return True
 
-    def delete_file(self, file_id: str, outbox: Sequence[OutboxMessage] = (), reason: str = "",
-                    reason_code: str = "deleted") -> bool:
+    def delete_file(self, file_id: str, outbox: Sequence[OutboxMessage] = (), reason: str = '',
+                    reason_code: str = 'deleted') -> bool:
         now = time.time()
         with self.pool.connection() as conn:
             with conn.transaction():
@@ -278,7 +287,7 @@ class PostgresRepo:
             ") ranked WHERE rn > keep_versions LIMIT %s)", (limit,), many=True)
 
     # ================================================================ outbox
-    def relay_outbox(self, limit: int, send) -> int:
+    def relay_outbox(self, limit: int, send: Callable[[list[OutboxMessage]], None]) -> int:
         with self.pool.connection() as conn:
             with conn.transaction():
                 rows = conn.execute(
@@ -338,7 +347,7 @@ class PostgresRepo:
         return self._update("tenants", "tenant_id", tenant_id, _TENANT_UPDATABLE, fields)
 
     # ================================================================ users
-    def _account(self, row) -> Account:
+    def _account(self, row: Sequence[Any]) -> Account:
         d = dict(zip(_ACCOUNT_COLS, row, strict=True))
         d["status"] = AccountStatus(d["status"])
         return Account(**d)
@@ -376,7 +385,8 @@ class PostgresRepo:
                                "WHERE tenant_id = %s AND lower(email) = lower(%s)", (tenant_id, email)).fetchone()
         return self._account(row) if row else None
 
-    def _update(self, table, key_col, key, allowed, fields) -> bool:
+    def _update(self, table: str, key_col: str, key: str, allowed: frozenset[str] | set[str],
+                fields: dict[str, Any]) -> bool:
         unknown = set(fields) - allowed
         if unknown:
             raise ValueError(f"cannot update {table} fields: {unknown}")
@@ -453,8 +463,9 @@ class PostgresRepo:
                                 (user_id, list(file_ids))).fetchall()
         return {r[0]: r[1] for r in rows}
 
-    def list_files(self, tenant_id: str, user_id: str, *, scope="all", statuses=None, q=None, sort="updated",
-                   after=None, limit=50) -> list[FileRecord]:
+    def list_files(self, tenant_id: str, user_id: str, *, scope: str = 'all',
+                   statuses: Optional[Iterable[FileStatus]] = None, q: Optional[str] = None, sort: str = 'updated',
+                   after: Optional[tuple] = None, limit: int = 50) -> list[FileRecord]:
         shared = "EXISTS (SELECT 1 FROM file_shares s WHERE s.file_id = f.file_id AND s.user_id = %s)"
         where = [_LATEST, "f.tenant_id = %s", "f.deleted_at IS NULL"]
         params: list = [tenant_id]
@@ -492,7 +503,8 @@ class PostgresRepo:
         return [r[0] for r in rows]
 
     # ================================================================ admin queries
-    def list_accounts(self, tenant_id: str, *, status=None, q=None, after=None, limit=50) -> list[Account]:
+    def list_accounts(self, tenant_id: str, *, status: Optional[str] = None, q: Optional[str] = None,
+                      after: Optional[str] = None, limit: int = 50) -> list[Account]:
         where, params = ["tenant_id = %s"], [tenant_id]
         if status:
             where.append("status = %s")
@@ -509,7 +521,8 @@ class PostgresRepo:
                                    "ORDER BY user_id LIMIT %s"), params + [limit]).fetchall()
         return [self._account(r) for r in rows]
 
-    def list_tenants(self, *, q=None, status=None, after=None, limit=50) -> list[Tenant]:
+    def list_tenants(self, *, q: Optional[str] = None, status: Optional[str] = None, after: Optional[str] = None,
+                     limit: int = 50) -> list[Tenant]:
         where, params = ["TRUE"], []
         if status:
             where.append("status = %s")
@@ -547,7 +560,7 @@ class PostgresRepo:
         keys = ("files", "versions", "users_active", "users_deactivated", "storage_bytes")
         return dict(zip(keys, (int(x) for x in row), strict=True)) if row else dict.fromkeys(keys, 0)
 
-    def rollup_usage(self, day, snapshot: bool) -> int:
+    def rollup_usage(self, day: date, snapshot: bool) -> int:
         start, end = day_bounds(day)
         # which actions count comes from domain.ACTION_COUNTERS (the memory repo uses it too)
         actions = {c: [a for a, k in ACTION_COUNTERS.items() if k == c] for c in COUNTERS if c != "llm_tokens"}
@@ -576,7 +589,7 @@ class PostgresRepo:
             cur = conn.execute(_q(sql), params)
         return cur.rowcount
 
-    def list_usage(self, tenant_id, since: str, until: str) -> list:
+    def list_usage(self, tenant_id: Optional[str], since: str, until: str) -> list:
         cols = COUNTERS + SNAPSHOTS
         with self.pool.connection() as conn:
             if tenant_id is not None:
@@ -593,7 +606,7 @@ class PostgresRepo:
                 for r in rows]
 
     # ================================================================ audit
-    def add_audit(self, event) -> None:
+    def add_audit(self, event: AuditEvent) -> None:
         with self.pool.connection() as conn:
             row = conn.execute(
                 "INSERT INTO audit_events (tenant_id, actor_id, action, file_id, details, trace_id, created_at) "
@@ -603,10 +616,10 @@ class PostgresRepo:
         assert row is not None  # INSERT ... RETURNING: always one row
         event.id = row[0]
 
-    def list_audit(self, tenant_id: str, *, before_id=None, limit=50, file_id=None, actor_id=None,
-                   action=None, since=None, until=None) -> list:
-
-        where, params = ["tenant_id = %s"], [tenant_id]
+    def list_audit(self, tenant_id: str, *, before_id: Optional[int] = None, limit: int = 50,
+                   file_id: Optional[str] = None, actor_id: Optional[str] = None, action: Optional[str] = None,
+                   since: Optional[float] = None, until: Optional[float] = None) -> list:
+        where, params = ["tenant_id = %s"], list[object]([tenant_id])
         for clause, value in (("id < %s", before_id), ("file_id = %s", file_id), ("actor_id = %s", actor_id),
                               ("action = %s", action), ("created_at >= %s", since), ("created_at < %s", until)):
             if value is not None:

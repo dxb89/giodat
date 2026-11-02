@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import base64
-from typing import Iterator, Optional
+from typing import Any, Iterator, Optional
 
 from ..ports import ObjectInfo
 
@@ -61,11 +61,12 @@ class S3ObjectStore:
         """Readiness: storage answers for the upload bucket (client timeouts apply)."""
         self.client.head_bucket(Bucket=bucket)
 
-    def _code(self, exc) -> str:
+    def _code(self, exc: Any) -> str:
         return str(exc.response.get("Error", {}).get("Code", ""))
 
     # ------------------------------------------------------------ presign
-    def presign_put(self, bucket, key, content_type, expires_s, sha256=None):
+    def presign_put(self, bucket: str, key: str, content_type: str, expires_s: int,
+                    sha256: Optional[str] = None) -> tuple[str, dict]:
         params = {"Bucket": bucket, "Key": key, "ContentType": content_type}
         headers = {"Content-Type": content_type}
         if sha256:
@@ -77,7 +78,8 @@ class S3ObjectStore:
         url = self.presigner.generate_presigned_url("put_object", Params=params, ExpiresIn=expires_s)
         return url, headers
 
-    def presign_post(self, bucket, key, content_type, size, expires_s, sha256=None):
+    def presign_post(self, bucket: str, key: str, content_type: str, size: int, expires_s: int,
+                     sha256: Optional[str] = None) -> dict:
         fields = {"Content-Type": content_type}
         conditions = [{"Content-Type": content_type}, ["content-length-range", size, size]]
         if sha256:
@@ -88,7 +90,8 @@ class S3ObjectStore:
             Bucket=bucket, Key=key, Fields=fields, Conditions=conditions, ExpiresIn=expires_s)
         return {"url": post["url"], "fields": post["fields"]}
 
-    def presign_get(self, bucket, key, expires_s, filename=None, content_type=None):
+    def presign_get(self, bucket: str, key: str, expires_s: int, filename: Optional[str] = None,
+                    content_type: Optional[str] = None) -> str:
         from .http_headers import content_disposition
 
         params = {"Bucket": bucket, "Key": key}
@@ -98,18 +101,18 @@ class S3ObjectStore:
             params["ResponseContentType"] = content_type
         return self.download_presigner.generate_presigned_url("get_object", Params=params, ExpiresIn=expires_s)
 
-    def presign_part(self, bucket, key, upload_id, part_no, expires_s):
+    def presign_part(self, bucket: str, key: str, upload_id: str, part_no: int, expires_s: int) -> str:
         return self.presigner.generate_presigned_url(
             "upload_part",
             Params={"Bucket": bucket, "Key": key, "UploadId": upload_id, "PartNumber": part_no},
             ExpiresIn=expires_s)
 
     # ------------------------------------------------------------ multipart
-    def create_multipart(self, bucket, key, content_type):
+    def create_multipart(self, bucket: str, key: str, content_type: str) -> str:
         resp = self.client.create_multipart_upload(Bucket=bucket, Key=key, ContentType=content_type)
         return resp["UploadId"]
 
-    def list_parts(self, bucket, key, upload_id):
+    def list_parts(self, bucket: str, key: str, upload_id: str) -> list[dict]:
         parts, marker = [], 0
         while True:
             try:
@@ -125,13 +128,13 @@ class S3ObjectStore:
                 return parts
             marker = resp["NextPartNumberMarker"]
 
-    def complete_multipart(self, bucket, key, upload_id, parts):
+    def complete_multipart(self, bucket: str, key: str, upload_id: str, parts: list[dict]) -> None:
         self.client.complete_multipart_upload(
             Bucket=bucket, Key=key, UploadId=upload_id,
             MultipartUpload={"Parts": [{"PartNumber": p["n"], "ETag": p["etag"]}
                                        for p in sorted(parts, key=lambda p: p["n"])]})
 
-    def list_multipart_uploads(self, bucket):
+    def list_multipart_uploads(self, bucket: str) -> Iterator[dict]:
         kw: dict = {"Bucket": bucket}
         while True:
             resp = self.client.list_multipart_uploads(**kw)
@@ -141,7 +144,7 @@ class S3ObjectStore:
                 return
             kw.update(KeyMarker=resp["NextKeyMarker"], UploadIdMarker=resp["NextUploadIdMarker"])
 
-    def abort_multipart(self, bucket, key, upload_id):
+    def abort_multipart(self, bucket: str, key: str, upload_id: str) -> None:
         try:
             self.client.abort_multipart_upload(Bucket=bucket, Key=key, UploadId=upload_id)
         except self._ClientError as exc:
@@ -149,7 +152,7 @@ class S3ObjectStore:
                 raise
 
     # ------------------------------------------------------------ objects
-    def head(self, bucket, key) -> Optional[ObjectInfo]:
+    def head(self, bucket: str, key: str) -> Optional[ObjectInfo]:
         try:
             resp = self.client.head_object(Bucket=bucket, Key=key, ChecksumMode="ENABLED")
         except self._ClientError as exc:
@@ -159,25 +162,25 @@ class S3ObjectStore:
         return ObjectInfo(size=resp["ContentLength"], etag=resp.get("ETag", ""),
                           sha256=full_object_sha256(resp))
 
-    def iter_bytes(self, bucket, key, chunk_size=1 << 20) -> Iterator[bytes]:
+    def iter_bytes(self, bucket: str, key: str, chunk_size: int = 1 << 20) -> Iterator[bytes]:
         body = self.client.get_object(Bucket=bucket, Key=key)["Body"]
         try:
             yield from body.iter_chunks(chunk_size)
         finally:
             body.close()
 
-    def get_bytes(self, bucket, key) -> bytes:
+    def get_bytes(self, bucket: str, key: str) -> bytes:
         return self.client.get_object(Bucket=bucket, Key=key)["Body"].read()
 
-    def put_bytes(self, bucket, key, data, content_type):
+    def put_bytes(self, bucket: str, key: str, data: bytes, content_type: str) -> None:
         self.client.put_object(Bucket=bucket, Key=key, Body=data, ContentType=content_type)
 
-    def copy(self, src_bucket, src_key, dst_bucket, dst_key):
+    def copy(self, src_bucket: str, src_key: str, dst_bucket: str, dst_key: str) -> None:
         # single-request copy is fine up to 5 GB; our max file size is far below
         self.client.copy_object(Bucket=dst_bucket, Key=dst_key,
                                 CopySource={"Bucket": src_bucket, "Key": src_key})
 
-    def delete(self, bucket, key):
+    def delete(self, bucket: str, key: str) -> None:
         try:
             self.client.delete_object(Bucket=bucket, Key=key)  # idempotent in S3
         except self._ClientError as exc:
