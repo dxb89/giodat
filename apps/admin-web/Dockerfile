@@ -5,7 +5,9 @@ COPY package.json package-lock.json ./
 COPY packages/shared/package.json packages/shared/
 COPY apps/admin-web/package.json apps/admin-web/
 COPY apps/web/package.json apps/web/
-RUN npm ci  # exactly package-lock.json (run `make lock` if it's missing)
+# Cache mount: packages fetched before a failed/slow build survive, so a rerun resumes.
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci --prefer-offline --fetch-timeout=600000 --fetch-retries=5 --fetch-retry-maxtimeout=120000  # exactly package-lock.json (run `make lock` if it's missing)
 
 FROM deps AS build
 COPY packages/shared packages/shared
