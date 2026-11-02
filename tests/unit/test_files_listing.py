@@ -98,6 +98,8 @@ def test_batch_status(c):
     assert sorted(out["missing"]) == sorted([ids["eve"], "f" * 32])  # never reveals other tenants' files
     with pytest.raises(ValidationError):
         c.uploads.batch_status(ALICE, [f"{i:032x}" for i in range(101)])
+    c.uploads.delete(ALICE, ids["ready"])
+    assert c.uploads.batch_status(ALICE, [ids["ready"]]) == {"files": [], "missing": [ids["ready"]]}
 
 
 # ------------------------------------------------------------------ cancel

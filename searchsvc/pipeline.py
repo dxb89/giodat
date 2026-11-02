@@ -5,6 +5,7 @@ moves it forward with a conditional transition, so redelivered messages are no-o
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import time
@@ -93,7 +94,9 @@ class ScanStage(_Stage):
             self._quarantine(rec, *problem)
             return
 
-        self.store.copy(self.s.untrusted_bucket, key, self.s.clean_bucket, key)
+        # Write the bytes we scanned, not a copy of the stored object: the upload URL
+        # stays valid for a while, so the object can be replaced after we read it.
+        self.store.put_bytes(self.s.clean_bucket, key, data, rec.mime)
         msg = OutboxMessage(self.s.topics.scanned, rec.file_id,
                             {"file_id": rec.file_id, "version": rec.version})
         ok = self.repo.transition(rec.file_id, [FileStatus.UPLOADED], FileStatus.SCANNED,
@@ -109,6 +112,8 @@ class ScanStage(_Stage):
             return ReasonCode.SIZE_MISMATCH, "size changed after upload"
         if len(data) > self.s.max_file_bytes:
             return ReasonCode.TOO_LARGE, "file too large"
+        if hashlib.sha256(data).hexdigest() != rec.sha256:
+            return ReasonCode.CHECKSUM_MISMATCH, "content changed after upload"
         sniffed = sniff_mime(data[:8192], data)
         if not mime_compatible(rec.mime, sniffed):
             return ReasonCode.TYPE_MISMATCH, f"content does not match declared type (detected {sniffed or 'unknown'})"

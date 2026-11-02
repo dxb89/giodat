@@ -50,6 +50,33 @@ def test_scan_clean_promotes_to_clean_bucket(c, alice):
     assert c.settings.topics.scanned in [m.topic for m in c.repo.fetch_outbox()]
 
 
+def test_scan_stores_the_bytes_it_scanned_not_a_later_replacement(c, alice):
+    rec = upload(c, alice, "a.txt", TEXT.encode())
+    key = c.repo.get(rec["file_id"]).object_key
+    get_bytes = c.store.get_bytes
+
+    def read_then_swap(bucket, k):
+        data = get_bytes(bucket, k)
+        # the still-valid upload URL replaces the object right after the scanner read it
+        c.store.put_bytes(bucket, k, b"X" * len(data), "text/plain")
+        return data
+    c.store.get_bytes = read_then_swap
+    c.scan_stage.handle(payload(rec))
+    c.store.get_bytes = get_bytes
+    assert c.repo.get(rec["file_id"]).status == FileStatus.SCANNED
+    assert c.store.get_bytes(c.settings.clean_bucket, key) == TEXT.encode()
+
+
+def test_scan_rejects_content_swapped_before_the_scan(c, alice):
+    rec = upload(c, alice, "a.txt", TEXT.encode())
+    key = c.repo.get(rec["file_id"]).object_key
+    c.store.put_bytes(c.settings.untrusted_bucket, key, b"Y" * len(TEXT), "text/plain")  # same size, other bytes
+    c.scan_stage.handle(payload(rec))
+    r = c.repo.get(rec["file_id"])
+    assert r.status == FileStatus.REJECTED and r.reason_code == "checksum_mismatch"
+    assert c.store.head(c.settings.clean_bucket, key) is None
+
+
 def test_scan_eicar_quarantined(c, alice):
     rec = upload(c, alice, "virus.txt", b"hello " + EICAR)
     c.scan_stage.handle(payload(rec))

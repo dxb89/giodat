@@ -368,6 +368,10 @@ class MemoryRepo:
             v = self._latest(file_id) if version is None else self.versions.get((file_id, version))
             return self._view(v) if v else None
 
+    def get_latest_many(self, file_ids):
+        with self.lock:
+            return {fid: self._view(v) for fid in file_ids if (v := self._latest(fid))}
+
     def list_versions(self, file_id):
         with self.lock:
             vs = [v for (f, _), v in self.versions.items() if f == file_id]

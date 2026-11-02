@@ -150,6 +150,11 @@ class PostgresRepo:
             return self._fetch(f"v.file_id = %s AND {_LATEST}", (file_id,))
         return self._fetch("v.file_id = %s AND v.version = %s", (file_id, version))
 
+    def get_latest_many(self, file_ids: Sequence[str]) -> dict[str, FileRecord]:
+        if not file_ids:
+            return {}
+        return {r.file_id: r for r in self._fetch(f"v.file_id = ANY(%s) AND {_LATEST}", (list(file_ids),), many=True)}
+
     def list_versions(self, file_id: str) -> list[FileRecord]:
         return self._fetch("v.file_id = %s ORDER BY v.version DESC", (file_id,), many=True)
 
@@ -237,17 +242,15 @@ class PostgresRepo:
                            "ORDER BY v.updated_at LIMIT %s", (status.value, older_than, limit), many=True)
 
     def versions_to_prune(self, limit: int = 500) -> list[FileRecord]:
-        with self.pool.connection() as conn:
-            keys = conn.execute(
-                "SELECT file_id, version FROM ("
-                "  SELECT v.file_id, v.version, t.keep_versions,"
-                "         row_number() OVER (PARTITION BY v.file_id ORDER BY v.version DESC) AS rn"
-                "  FROM file_versions v JOIN files f ON f.file_id = v.file_id"
-                "  JOIN tenants t ON t.tenant_id = f.tenant_id"
-                "  WHERE v.status = 'indexed' AND f.deleted_at IS NULL"
-                "    AND v.version IS DISTINCT FROM f.current_version"
-                ") ranked WHERE rn > keep_versions LIMIT %s", (limit,)).fetchall()
-        return [r for r in (self.get(fid, ver) for fid, ver in keys) if r is not None]
+        return self._fetch(
+            "(v.file_id, v.version) IN (SELECT file_id, version FROM ("
+            "  SELECT v.file_id, v.version, t.keep_versions,"
+            "         row_number() OVER (PARTITION BY v.file_id ORDER BY v.version DESC) AS rn"
+            "  FROM file_versions v JOIN files f ON f.file_id = v.file_id"
+            "  JOIN tenants t ON t.tenant_id = f.tenant_id"
+            "  WHERE v.status = 'indexed' AND f.deleted_at IS NULL"
+            "    AND v.version IS DISTINCT FROM f.current_version"
+            ") ranked WHERE rn > keep_versions LIMIT %s)", (limit,), many=True)
 
     # ================================================================ outbox
     def relay_outbox(self, limit: int, send) -> int:

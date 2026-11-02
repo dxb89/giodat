@@ -364,17 +364,20 @@ class UploadService:
         ids = list(dict.fromkeys(file_ids))
         if len(ids) > 100:
             raise ValidationError("at most 100 ids per request")
+        # same rules as access(), in two queries instead of one or two per file
+        recs = {fid: r for fid, r in self.repo.get_latest_many(ids).items()
+                if not r.deleted and r.tenant_id == user.tenant_id}
+        roles = self.repo.share_roles(user.user_id, [f for f, r in recs.items() if r.owner_id != user.user_id])
         found, missing = [], []
         for fid in ids:
-            try:
-                role, rec = self.access(user, fid)
-            except NotFound:
+            rec = recs.get(fid)
+            role = Role.OWNER.value if rec and rec.owner_id == user.user_id else roles.get(fid)
+            if role is None:
                 missing.append(fid)
                 continue
             body = rec.public()
-            body["role"] = role.value
-            files_shared = role != Role.OWNER
-            if files_shared:
+            body["role"] = role
+            if role != Role.OWNER.value:
                 body["shared"] = True
             found.append(body)
         return {"files": found, "missing": missing}

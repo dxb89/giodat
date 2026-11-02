@@ -23,7 +23,7 @@ Read this before changing architecture.
   finalizer worker verifies size + SHA-256 (storage-side checksum fast path when available).
   Hashing never runs on API threads.
 - Storage events are hints (at-least-once, unordered); **reconciler** backstops lost events.
-- **Untrusted bucket → scan → copy to clean bucket**; nothing downstream reads untrusted.
+- **Untrusted bucket → scan → write the scanned bytes (re-checked against the declared SHA-256) to the clean bucket**; nothing downstream reads untrusted. Not a server-side copy: the upload URL stays valid for `PRESIGN_TTL_S`, so the object could be replaced between the scan and a copy.
 - Local dev: SeaweedFS has no S3 bucket notifications → `adapter/` turns filer events (Kafka,
   protobuf) into S3-shaped events so production finalizer code is unchanged.
 
