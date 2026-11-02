@@ -33,6 +33,7 @@ Always run the unit + integration suite, `make lint` and `make typecheck` after 
 
 - `searchsvc/domain.py` — models, statuses, validation, pure helpers (no I/O)
 - `searchsvc/ports.py` — interfaces; every adapter implements one
+- `searchsvc/messages.py` — the event contract: every outbox message is built there (pure)
 - Services: `uploads.py` (files, versions, roles), `finalizer.py` (verification,
   reconciler, outbox relay, housekeeping), `pipeline.py` (scan/extract/index/acl/delete
   stages), `search.py` (filters, facets, RRF, access check), `ask.py` (RAG, citations, LLM cap),

@@ -13,29 +13,10 @@ from urllib.parse import unquote_plus
 from . import metrics
 from .config import Settings
 from .domain import FileRecord, FileStatus, ReasonCode, ValidationError, parse_object_key
+from .messages import deletion_message, stage_message, uploaded_message
 from .ports import FileRepo, ObjectInfo, ObjectStore, OutboxMessage, Publisher, Repo
 
 log = logging.getLogger(__name__)
-
-
-def finalize_request(topic: str, file_id: str, version: int) -> OutboxMessage:
-    return OutboxMessage(topic=topic, key=file_id, payload={"finalize": file_id, "version": version})
-
-
-def deletion_message(topic: str, file_id: str, versions, scope: str) -> OutboxMessage:
-    """Tell the deleter what to purge: the whole file, or specific versions."""
-    return OutboxMessage(topic=topic, key=file_id, payload={
-        "file_id": file_id, "scope": scope,
-        "versions": [{"version": v.version, "key": v.object_key, "upload_id": v.upload_id} for v in versions],
-    })
-
-
-def uploaded_payload(rec: FileRecord) -> dict:
-    return {
-        "file_id": rec.file_id, "version": rec.version, "tenant_id": rec.tenant_id,
-        "owner_id": rec.owner_id, "key": rec.object_key, "sha256": rec.sha256,
-        "mime": rec.mime, "size": rec.size,
-    }
 
 
 class Finalizer:
@@ -100,7 +81,7 @@ class Finalizer:
         if self._sha256(bucket, key, info) != rec.sha256:
             return self._reject(rec, "checksum mismatch", ReasonCode.CHECKSUM_MISMATCH)
 
-        msg = OutboxMessage(topic=self.s.topics.uploaded, key=rec.file_id, payload=uploaded_payload(rec))
+        msg = uploaded_message(self.s.topics.uploaded, rec)
         # conditional update + outbox insert in ONE transaction: exactly one winner
         self.repo.transition(file_id, [FileStatus.PENDING], FileStatus.UPLOADED,
                              outbox=[msg], version=rec.version, updated_at=self.clock())
@@ -179,9 +160,8 @@ class Reconciler:
                                             reason=f"stuck in {status.value} after {rec.attempts} retries"):
                         counts["failed"] += 1
                     continue
-                payload = uploaded_payload(rec) if status == FileStatus.UPLOADED else \
-                    {"file_id": rec.file_id, "version": rec.version}
-                msg = OutboxMessage(topic=topic, key=rec.file_id, payload=payload)
+                msg = uploaded_message(topic, rec) if status == FileStatus.UPLOADED else \
+                    stage_message(topic, rec.file_id, rec.version)
                 # same-status transition: bumps attempts + updated_at, only if still stuck
                 if self.repo.transition(rec.file_id, [status], status, outbox=[msg], version=rec.version,
                                         attempts=rec.attempts + 1, updated_at=now):

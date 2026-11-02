@@ -18,15 +18,11 @@ from .domain import (
     ValidationError,
     normalize_email,
 )
-from .ports import OutboxMessage, Repo
+from .messages import acl_message
+from .ports import Repo
 
 ROLES = ("viewer", "editor")
 
-
-def acl_message(topic: str, file_id: str) -> OutboxMessage:
-    # carries no ACL: the consumer reads the current one, so out-of-order
-    # events can't resurrect a revoked share (latest state always wins)
-    return OutboxMessage(topic=topic, key=file_id, payload={"file_id": file_id})
 
 
 class ShareService:

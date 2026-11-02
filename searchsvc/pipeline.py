@@ -25,7 +25,8 @@ from .domain import (
     mime_compatible,
     sniff_mime,
 )
-from .ports import Embedder, Extractor, FileRepo, ObjectStore, OcrEngine, OutboxMessage, Scanner, SearchIndex
+from .messages import stage_message
+from .ports import Embedder, Extractor, FileRepo, ObjectStore, OcrEngine, Scanner, SearchIndex
 
 log = logging.getLogger(__name__)
 
@@ -105,8 +106,7 @@ class ScanStage(_Stage):
         # Write the bytes we scanned, not a copy of the stored object: the upload URL
         # stays valid for a while, so the object can be replaced after we read it.
         self.store.put_bytes(self.s.clean_bucket, key, data, rec.mime)
-        msg = OutboxMessage(self.s.topics.scanned, rec.file_id,
-                            {"file_id": rec.file_id, "version": rec.version})
+        msg = stage_message(self.s.topics.scanned, rec.file_id, rec.version)
         ok = self.repo.transition(rec.file_id, [FileStatus.UPLOADED], FileStatus.SCANNED,
                                   outbox=[msg], version=rec.version, updated_at=self.clock())
         # nothing downstream ever reads the untrusted bucket again
@@ -192,8 +192,7 @@ class ExtractStage(_Stage):
         }
         self.store.put_bytes(self.s.clean_bucket, rec.artifact_key,
                              json.dumps(artifact).encode(), "application/json")
-        msg = OutboxMessage(self.s.topics.extracted, rec.file_id,
-                            {"file_id": rec.file_id, "version": rec.version})
+        msg = stage_message(self.s.topics.extracted, rec.file_id, rec.version)
         ok = self.repo.transition(rec.file_id, [FileStatus.SCANNED], FileStatus.EXTRACTED,
                                   outbox=[msg], version=rec.version, updated_at=self.clock())
         if not ok and self._was_deleted(rec):

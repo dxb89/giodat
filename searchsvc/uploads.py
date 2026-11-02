@@ -36,8 +36,8 @@ from .domain import (
     new_file_id,
     validate_init,
 )
-from .finalizer import deletion_message, finalize_request
-from .ports import ObjectStore, OutboxMessage, Repo
+from .messages import deletion_message, finalize_request, stage_message
+from .ports import ObjectStore, Repo
 
 log = logging.getLogger(__name__)
 
@@ -483,7 +483,7 @@ class UploadService:
             expires_at=now + self.s.pending_ttl_s))
         self.store.copy(self.s.clean_bucket, src.object_key, self.s.clean_bucket, rec.object_key)
         self.store.copy(self.s.clean_bucket, src.artifact_key, self.s.clean_bucket, rec.artifact_key)
-        msg = OutboxMessage(self.s.topics.extracted, file_id, {"file_id": file_id, "version": rec.version})
+        msg = stage_message(self.s.topics.extracted, file_id, rec.version)
         self.repo.transition(file_id, [FileStatus.PENDING], FileStatus.EXTRACTED, outbox=[msg],
                              version=rec.version, updated_at=now)
         self._audit(user, "version.restore", file_id, version=rec.version, restored_from=version)

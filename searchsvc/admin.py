@@ -30,9 +30,8 @@ from .domain import (
     decode_cursor,
     encode_cursor,
 )
-from .finalizer import deletion_message
 from .identity import Identity, IdentityService
-from .sharing import acl_message
+from .messages import acl_message, deletion_message
 
 MAX_PAGE = 200
 
