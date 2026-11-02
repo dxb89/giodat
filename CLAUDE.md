@@ -233,6 +233,15 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
 
 ## Open items / next steps
 
+- Upload queue (audit 2026-11-02, deferred): (1) a large folder drop freezes the page: `UploadQueue.set()` emits a
+  fresh snapshot of *every* item on every progress event and `Uploader` re-renders every row; fix by coalescing
+  progress-only emits (~100 ms, state changes still immediate), caching per-item snapshots until they change, and
+  `React.memo(UploadRow)`, with a queue test (many progress events → few emits). (2) `cancel()` during
+  `completing` marks the row "Canceled" even when the API answers 409 `not_pending` (the file still gets indexed):
+  on that 409 keep the item and let it go to `processing`, return false.
+- Also from audits, deferred: `adapter/adapter.py` ignores `producer.flush(5)`'s result (an event can be dropped
+  silently; complete + reconciler recover it); a `-- migrate: no-transaction` file must hold exactly one statement
+  (psycopg runs a multi-statement string in one implicit transaction); document or enforce.
 - Design review 2026-11-02 (`docs/DESIGN_REVIEW_2026-11.md`), in its priority order: 1 extraction blast radius
   (OCR in the sandbox, no network, per-service credentials); 2 LLM concurrency cap: **done** (`ASK_MAX_CONCURRENT`);
   3 a `reindex` command (rebuild ES from artifacts); 4 partition the audit log; 5 a real embedding service;
