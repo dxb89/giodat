@@ -92,13 +92,26 @@ class ElasticIndex:
                 raise PermanentError(f"bulk index rejected: {first['error']}")
             raise RuntimeError(f"bulk index failed for {len(failures)} docs: {first['error']}")
 
+    def _by_query(self, op: str, body: dict) -> None:
+        """_update_by_query / _delete_by_query that can't silently miss chunks.
+
+        They only see *refreshed* documents: chunks bulk-indexed a moment ago (refresh=false)
+        are skipped without an error, so a share made right after indexing never reached them.
+        Refresh first. A version conflict (a chunk rewritten meanwhile) is skipped too: raise,
+        so the stage retries; the handler re-reads the current state, so a retry is safe."""
+        resp = self.http.post(f"{self.url}/{self.alias}/_refresh", timeout=self.timeout)  # no body allowed
+        resp.raise_for_status()
+        result = self._post(f"{self.alias}/_{op}_by_query", body, {"conflicts": "proceed", "refresh": "true"})
+        if result.get("version_conflicts"):
+            raise RuntimeError(f"{op}_by_query skipped {result['version_conflicts']} chunk(s) on version conflicts")
+
     def set_acl(self, file_id: str, acl: Sequence[str]) -> None:
         """Rewrite the ACL on every chunk of a file (shares changed)."""
-        self._post(f"{self.alias}/_update_by_query", {
+        self._by_query("update", {
             "query": {"bool": {"filter": [{"term": {"file_id": file_id}}]}},
             "script": {"source": "ctx._source.acl = params.acl", "lang": "painless",
                        "params": {"acl": list(acl)}},
-        }, {"conflicts": "proceed", "refresh": "true"})
+        })
 
     def delete_file(self, file_id: str, below_version: Optional[int] = None,
                     version: Optional[int] = None) -> None:
@@ -107,8 +120,7 @@ class ElasticIndex:
             filt.append({"range": {"version": {"lt": below_version}}})
         if version is not None:
             filt.append({"term": {"version": version}})
-        self._post(f"{self.alias}/_delete_by_query", {"query": {"bool": {"filter": filt}}},
-                   {"conflicts": "proceed", "refresh": "true"})
+        self._by_query("delete", {"query": {"bool": {"filter": filt}}})
 
     def _hits(self, result: dict) -> list[Hit]:
         out = []

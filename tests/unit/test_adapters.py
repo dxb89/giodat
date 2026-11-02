@@ -143,7 +143,7 @@ class FakeSession:
         self.reply = reply
         self.calls = []
 
-    def post(self, url, data, headers, params, timeout):
+    def post(self, url, data=None, headers=None, params=None, timeout=None):
         self.calls.append({"url": url, "data": data, "headers": headers, "params": params})
         return FakeResponse(self.reply)
 
@@ -195,9 +195,9 @@ def test_es_knn_prefilters():
 def test_es_delete_older_versions():
     s = FakeSession({"deleted": 3})
     ElasticIndex("http://es", "chunks", session=s).delete_file("f", below_version=2)
-    body = json.loads(s.calls[0]["data"])
+    body = json.loads(s.calls[-1]["data"])
     assert {"range": {"version": {"lt": 2}}} in body["query"]["bool"]["filter"]
-    assert s.calls[0]["url"].endswith("/chunks/_delete_by_query")
+    assert s.calls[-1]["url"].endswith("/chunks/_delete_by_query")
 
 
 # ------------------------------------------------------------------ s3 checksum parsing
@@ -258,8 +258,8 @@ def test_mapping_pins_hnsw_options():
 def test_es_set_acl_update_by_query():
     s = FakeSession({"updated": 2})
     ElasticIndex("http://es", "chunks", session=s).set_acl("f1", ["bob"])
-    body = json.loads(s.calls[0]["data"])
-    assert s.calls[0]["url"].endswith("/chunks/_update_by_query")
+    body = json.loads(s.calls[-1]["data"])
+    assert s.calls[-1]["url"].endswith("/chunks/_update_by_query")
     assert body["script"]["params"] == {"acl": ["bob"]}
     assert body["query"]["bool"]["filter"] == [{"term": {"file_id": "f1"}}]
 
@@ -293,7 +293,7 @@ def test_es_facets_request_and_parsing():
 def test_es_delete_single_version():
     s = FakeSession({"deleted": 1})
     ElasticIndex("http://es", "chunks", session=s).delete_file("f", version=3)
-    assert {"term": {"version": 3}} in json.loads(s.calls[0]["data"])["query"]["bool"]["filter"]
+    assert {"term": {"version": 3}} in json.loads(s.calls[-1]["data"])["query"]["bool"]["filter"]
 
 
 def test_mapping_has_mime_keyword():
@@ -316,3 +316,15 @@ def test_es_routes_by_tenant_only_when_enabled():
         assert action.get("routing") == ("acme" if routed else None)
         for call in s.calls[1:]:
             assert call["params"] == ({"routing": "acme"} if routed else {})
+
+
+def test_es_by_query_ops_refresh_first_and_retry_on_conflicts():
+    # by-query ops only see refreshed chunks: without a refresh, a share made right after
+    # indexing updated nothing ({"total": 0}) and the sharee never found the file
+    for op in (lambda i: i.set_acl("f1", ["bob"]), lambda i: i.delete_file("f1")):
+        s = FakeSession({"updated": 1, "deleted": 1})
+        op(ElasticIndex("http://es", "chunks", session=s))
+        assert s.calls[0]["url"] == "http://es/chunks/_refresh" and s.calls[0]["data"] is None  # no body allowed
+        assert s.calls[1]["params"] == {"conflicts": "proceed", "refresh": "true"}
+        with pytest.raises(RuntimeError, match="version conflicts"):  # skipped chunks: retry, don't drop
+            op(ElasticIndex("http://es", "chunks", session=FakeSession({"version_conflicts": 2})))
