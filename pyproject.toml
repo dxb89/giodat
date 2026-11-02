@@ -5,7 +5,7 @@
 name = "searchsvc"
 version = "1.0.0"
 description = "File upload, ingestion pipeline and hybrid search"
-requires-python = ">=3.12,<3.13"
+requires-python = ">=3.14,<3.15"
 dependencies = [
     "fastapi>=0.110",
     "uvicorn[standard]>=0.29",
@@ -38,7 +38,7 @@ package = false  # an application: install dependencies, not the project itself
 
 [tool.ruff]
 line-length = 120
-target-version = "py312"
+target-version = "py314"
 
 [tool.ruff.lint]
 # pyflakes, pycodestyle, bugbear (likely bugs), import order
@@ -53,7 +53,7 @@ extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Path", "f
                           "searchsvc.api.rate_limit"]
 
 [tool.ty.environment]
-python-version = "3.12"
+python-version = "3.14"
 
 [tool.ty.src]
 include = ["searchsvc", "tests", "adapter"]

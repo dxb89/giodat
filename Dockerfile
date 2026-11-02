@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.14-slim
 # tesseract + poppler are only needed by the extract worker (OCR=tesseract)
 RUN apt-get update \
  && apt-get install -y --no-install-recommends tesseract-ocr poppler-utils \

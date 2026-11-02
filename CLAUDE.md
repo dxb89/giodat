@@ -2,7 +2,7 @@
 
 Multi-tenant document search: direct-to-storage uploads → ingestion pipeline
 (scan → extract → chunk → embed → index) → hybrid search, ask-your-documents,
-versioning, sharing, audit log. Python 3.12, FastAPI, Kafka, Postgres,
+versioning, sharing, audit log. Python 3.14, FastAPI, Kafka, Postgres,
 Elasticsearch 8.15, SeaweedFS (S3 API), Redis, ClamAV. See `README.md` for the
 user-facing description and `docs/DESIGN_LOG.md` for why things are the way they are.
 

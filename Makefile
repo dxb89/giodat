@@ -31,7 +31,7 @@ migrate:       # apply pending migrations to the compose database
 # Builds install exactly what these files pin. They're regenerated when their
 # inputs change (make compares timestamps), with the tools in containers so
 # nothing needs installing locally. Commit the results.
-UV_IMAGE   := ghcr.io/astral-sh/uv:0.11.32-python3.12-trixie-slim  # same uv as CI; no bookworm tag for 0.11.32
+UV_IMAGE   := ghcr.io/astral-sh/uv:0.11.32-python3.14-trixie-slim  # same uv and Python as CI and the images
 NODE_IMAGE := node:22-alpine
 # under sudo, write the files as the real user, not root
 AS_ME      := --user $(or $(SUDO_UID),$(shell id -u)):$(or $(SUDO_GID),$(shell id -g)) -e HOME=/tmp -e UV_CACHE_DIR=/tmp/uv -e npm_config_cache=/tmp/npm
@@ -47,4 +47,4 @@ package-lock.json: package.json packages/shared/package.json apps/web/package.js
 
 adapter/requirements.txt: adapter/requirements.in
 	docker run --rm $(AS_ME) -v "$(CURDIR)/adapter":/src -w /src $(UV_IMAGE) \
-	  uv pip compile requirements.in -o requirements.txt --generate-hashes --python-version 3.12
+	  uv pip compile requirements.in -o requirements.txt --generate-hashes --python-version 3.14 --only-binary :all:
