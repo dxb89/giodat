@@ -287,10 +287,13 @@ def test_auth_rejects_spoofed_headers_and_bad_tokens():
 
 def test_search_rate_limit_returns_429():
     c = Client()
-    codes = [c.call("GET", "/v1/search", params={"q": "x"}).status_code for _ in range(40)]
+    responses = [c.call("GET", "/v1/search", params={"q": "x"}) for _ in range(40)]
+    codes = [r.status_code for r in responses]
     assert codes[0] == 200 and 429 in codes  # default burst is 30 per user
-    limited = c.call("GET", "/v1/search", params={"q": "x"})
-    assert limited.status_code == 429 and int(limited.headers["Retry-After"]) >= 1
+    # check a 429 we got, not a fresh call: the bucket refills a token every 0.5 s, so
+    # any pause before another call (a busy stack) can rightly let it through
+    limited = responses[codes.index(429)]
+    assert int(limited.headers["Retry-After"]) >= 1 and limited.json()["error"] == "rate_limited"
 
 
 def test_download_origin_serves_only_clean_bucket():
