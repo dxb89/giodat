@@ -59,6 +59,9 @@ def test_error_mapping(api):
     assert r.status_code == 404 and r.json()["error"] == "not_found"
     assert api.get("/v1/search", params={"q": ""}).status_code == 400
     assert api.get("/v1/search", params={"q": "x", "k": "abc"}).status_code == 400
+    r = api.get("/v1/search", params={"q": "x", "cursor": "e30"})
+    assert r.status_code == 400 and r.json()["error"] == "invalid_request"
+    assert api.get("/v1/search", params={"q": "x"}).json()["next_cursor"] is None
 
 
 def test_validation_errors_use_our_error_shape(api):

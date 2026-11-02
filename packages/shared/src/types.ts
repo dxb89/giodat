@@ -140,6 +140,8 @@ export type SearchResponse = {
   mode: string;
   filters: { types: string[]; owner: string | null; scope: string; after: string | null; before: string | null };
   results: SearchResult[];
+  /** null on the last page; pass back as `cursor` for the next one */
+  next_cursor: string | null;
   facets?: { type: Facet[]; owner: Facet[] };
 };
 

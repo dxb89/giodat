@@ -90,7 +90,8 @@ class Container:
         from .adapters.elastic import ElasticIndex
         s = self.settings
         return ElasticIndex(s.es_url, s.es_index_alias, refresh=os.environ.get("ES_REFRESH", "false"),
-                            timeout=s.es_timeout_s, search_timeout=s.es_search_timeout_s)
+                            timeout=s.es_timeout_s, search_timeout=s.es_search_timeout_s,
+                            route_by_tenant=s.es_route_by_tenant)
 
     @cached_property
     def authenticator(self):

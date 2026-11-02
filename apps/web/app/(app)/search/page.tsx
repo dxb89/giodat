@@ -21,7 +21,11 @@ export default async function SearchPage({ searchParams }: Props) {
     after: first(p.after) ?? "", before: first(p.before) ?? "",
   };
   const res = params.q
-    ? await tryApi<SearchResponse>("/v1/search", { query: { ...params, facets: true, k: 20 } })
+    ? await tryApi<SearchResponse>("/v1/search", { query: { ...params, facets: true, k: 20, cursor: first(p.cursor) } })
+    : null;
+  // filters/facet links leave `cursor` out, so changing the search starts again at page one
+  const nextHref = res && !(res instanceof ApiError) && res.next_cursor
+    ? `/search?${new URLSearchParams({ ...Object.fromEntries(Object.entries(params).filter(([, v]) => v)), cursor: res.next_cursor }).toString()}`
     : null;
 
   return (
@@ -63,6 +67,7 @@ export default async function SearchPage({ searchParams }: Props) {
                 </li>
               ))}
             </ol>
+            {nextHref ? <Link href={nextHref} className="pager">More results →</Link> : null}
             <p className="muted small">
               Not finding it? <Link href="/ask">Ask a question</Link> instead.
             </p>

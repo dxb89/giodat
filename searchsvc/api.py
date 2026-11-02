@@ -326,11 +326,13 @@ def create_app(container: Container) -> FastAPI:
         after: Optional[str] = Query(default=None, description="uploaded on/after YYYY-MM-DD"),
         before: Optional[str] = Query(default=None, description="uploaded before YYYY-MM-DD"),
         facets: bool = Query(default=False, description="include type/owner counts"),
+        cursor: Optional[str] = Query(default=None, max_length=200,
+                                      description="next page: the previous response's next_cursor"),
         user: User = Depends(rate_limit("search")),
         c: Container = Depends(get_container),
     ):
         filters = SearchFilters.parse(types=types, owner=owner, scope=scope, after=after, before=before)
-        return c.search.search(user, q, k, mode, filters=filters, facets=facets)
+        return c.search.search(user, q, k, mode, filters=filters, facets=facets, cursor=cursor)
 
     @app.post("/v1/ask", tags=["search"], responses={**ERRORS, 503: {"model": ErrorBody}},
               summary="Answer a question from your documents, with citations")

@@ -35,7 +35,7 @@ def query_filters(filters: dict) -> list[dict]:
 
 class ElasticIndex:
     def __init__(self, url: str, alias: str, session=None, refresh: str = "false",
-                 timeout: float = 30, search_timeout: float = 5):
+                 timeout: float = 30, search_timeout: float = 5, route_by_tenant: bool = False):
         if session is None:
             import requests
             session = requests.Session()
@@ -45,6 +45,9 @@ class ElasticIndex:
         self.refresh = refresh
         self.timeout = timeout                # bulk / delete (workers)
         self.search_timeout = search_timeout  # user-facing queries (API threads)
+        # Writes carry routing=tenant_id, searches only ask that tenant's shards.
+        # set_acl/delete_file go by file_id and still fan out to every shard.
+        self.route_by_tenant = route_by_tenant
 
     def ping(self, timeout: float) -> None:
         """Readiness: the search alias answers and isn't red (shards missing)."""
@@ -75,7 +78,10 @@ class ElasticIndex:
         lines = []
         for d in docs:
             d = dict(d)
-            lines.append(json.dumps({"index": {"_index": self.alias, "_id": d.pop("_id")}}))
+            action = {"_index": self.alias, "_id": d.pop("_id")}
+            if self.route_by_tenant:
+                action["routing"] = d["tenant_id"]
+            lines.append(json.dumps({"index": action}))
             lines.append(json.dumps(d))
         result = self._post("_bulk", "\n".join(lines) + "\n", {"refresh": self.refresh}, ndjson=True)
         if result.get("errors"):
@@ -127,12 +133,13 @@ class ElasticIndex:
             "highlight": {"fields": {"text": {"fragment_size": 200, "number_of_fragments": 1}},
                           "pre_tags": ["<em>"], "post_tags": ["</em>"]},
         }
-        return self._hits(self._post(f"{self.alias}/_search", self._bounded(body),
-                                     timeout=self.search_timeout))
+        return self._hits(self._search(body, filters))
 
-    def _bounded(self, body: dict) -> dict:
+    def _search(self, body: dict, filters: dict) -> dict:
         # ask ES to stop work server-side too, slightly before the client gives up
-        return {**body, "timeout": f"{max(1, int(self.search_timeout * 1000) - 500)}ms"}
+        body = {**body, "timeout": f"{max(1, int(self.search_timeout * 1000) - 500)}ms"}
+        params = {"routing": filters["tenant_id"]} if self.route_by_tenant else None
+        return self._post(f"{self.alias}/_search", body, params, timeout=self.search_timeout)
 
     def facets(self, query: str, filters: dict, size: int = 10, files_per_bucket: int = 200) -> dict:
         def agg(field):
@@ -150,7 +157,7 @@ class ElasticIndex:
             }},
             "aggs": {"mime": agg("mime"), "owner_id": agg("owner_id")},
         }
-        result = self._post(f"{self.alias}/_search", self._bounded(body), timeout=self.search_timeout)
+        result = self._search(body, filters)
         return {name: [FacetBucket(b["key"], int(b["files"]["value"]),
                                    tuple(i["key"] for i in b.get("ids", {}).get("buckets", [])))
                        for b in result["aggregations"][name]["buckets"]]
@@ -166,5 +173,4 @@ class ElasticIndex:
                 "filter": {"bool": {"filter": query_filters(filters)}},  # pre-filter in HNSW
             },
         }
-        return self._hits(self._post(f"{self.alias}/_search", self._bounded(body),
-                                     timeout=self.search_timeout))
+        return self._hits(self._search(body, filters))

@@ -198,6 +198,9 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
   the thresholds (over 100 messages for 15 min) are untuned until there's production traffic.
 - Downloads in WebKit/Safari: skipped in the browser tests (see above); Safari on macOS is expected
   to honor `Content-Disposition: attachment`, untested.
+- Search pages (`cursor`/`next_cursor`, the web app's "More results" link) and `ES_ROUTE_BY_TENANT`:
+  unit-tested (memory index, fake ES session) only, not yet against the stack or real Elasticsearch,
+  and the README's reindex procedure for switching on routing has never been run.
 - The CI workflows (`ci.yml`, `e2e.yml`) have never run: the repo has no remote. `ci.yml` triggers
   pushes on `main`, but the working branch is `master`. Not linted with `actionlint`.
 
@@ -211,7 +214,10 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
   your IdP). Several instances of either Next app need sticky sessions (refreshes are deduplicated per
   process; an IdP that rotates refresh tokens may sign a user out if two instances present one): the
   edge-nginx example is sticky; other front ends need their own affinity, or move the refresh cache to Redis.
-- Search pagination (cursor), Elasticsearch routing by tenant for large deployments.
+- Deferred until production data shows a need: a dedicated index (behind a per-tenant alias) for the few
+  largest tenants, everyone else on the shared routed index (`ES_ROUTE_BY_TENANT`). Trigger: one tenant
+  holds over ~10–20% of the chunks, or one shard is much larger/busier than the rest (`_cat/shards`,
+  per-shard search latency). Not per-tenant aliases for everyone (cluster metadata grows with tenants).
 - Production swaps listed in README (JWKS auth, S3 + bucket notifications, CDN download domain,
   managed Kafka/Postgres/ES/Redis, gVisor sandbox for extraction, OCR inside the sandbox).
 - Product ideas not built yet: connectors (Drive/SharePoint/Slack), share links, groups/teams,

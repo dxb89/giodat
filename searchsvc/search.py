@@ -1,7 +1,10 @@
 """Hybrid search: BM25 + vector kNN, fused with reciprocal rank fusion (RRF)."""
 from __future__ import annotations
 
+import base64
 import contextvars
+import hashlib
+import json
 import re
 from concurrent.futures import Executor, Future
 from dataclasses import dataclass, replace
@@ -14,6 +17,9 @@ from .ports import Embedder, FacetBucket, Hit, SearchIndex
 
 MAX_QUERY_CHARS = 512
 MAX_K = 50
+# Every page of a search fuses the same number of chunks, so pages of one query
+# line up (RRF ranks shift with depth). Results past this window aren't reachable.
+SEARCH_WINDOW = MAX_K * 5
 
 
 def rrf(result_lists: Sequence[Sequence[Hit]], k_const: int = 60) -> list[tuple[str, float, dict]]:
@@ -128,6 +134,31 @@ def _done(fn, *args) -> Future:
     return f
 
 
+def _fingerprint(query: str, mode: str, k: int, filters: "SearchFilters") -> str:
+    raw = json.dumps([query, mode, k, filters.public()], sort_keys=True)
+    return hashlib.sha256(raw.encode()).hexdigest()[:12]
+
+
+def _make_cursor(offset: int, fingerprint: str) -> str:
+    return base64.urlsafe_b64encode(json.dumps({"o": offset, "h": fingerprint}).encode()).decode().rstrip("=")
+
+
+def _read_cursor(cursor: Optional[str], fingerprint: str) -> int:
+    """Opaque to clients; only valid for the query, mode, k and filters it came from.
+    Not a security token: every page is access-checked by retrieve()."""
+    if not cursor:
+        return 0
+    try:
+        data = json.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)))
+        offset = data["o"]
+        ok = data["h"] == fingerprint and type(offset) is int and 0 < offset < SEARCH_WINDOW
+    except (ValueError, TypeError, KeyError):
+        ok = False
+    if not ok:
+        raise ValidationError("invalid cursor (it belongs to another search, or is malformed)")
+    return offset
+
+
 class SearchService:
     def __init__(self, index: SearchIndex, embedder: Embedder, directory=None, audit=None,
                  pool: Optional[Executor] = None, facet_files_per_bucket: int = 200):
@@ -179,14 +210,17 @@ class SearchService:
         return fused
 
     def search(self, user: User, query: str, k: int = 10, mode: str = "hybrid",
-               filters: Optional["SearchFilters"] = None, facets: bool = False) -> dict:
+               filters: Optional["SearchFilters"] = None, facets: bool = False,
+               cursor: Optional[str] = None) -> dict:
         query = validate_query(query)
         if mode not in ("hybrid", "lexical", "vector"):
             raise ValidationError("mode must be hybrid, lexical or vector")
         k = max(1, min(int(k), MAX_K))
         filters = filters or SearchFilters()
+        fingerprint = _fingerprint(query, mode, k, filters)
+        offset = _read_cursor(cursor, fingerprint)
         facet_queries = self._start_facets(user, query, filters) if facets else None  # overlap with retrieval
-        fused = self.retrieve(user, query, depth=k * 5, mode=mode, filters=filters)  # over-fetch: chunks collapse
+        fused = self.retrieve(user, query, depth=SEARCH_WINDOW, mode=mode, filters=filters)
 
         # best chunk per file, in fused order
         candidates: list[tuple[str, float, dict]] = []
@@ -198,7 +232,7 @@ class SearchService:
                 candidates.append((fid, score, src))
 
         results = []
-        for fid, score, src in candidates[:k]:
+        for fid, score, src in candidates[offset:offset + k]:
             results.append({
                 "file_id": fid, "filename": src.get("filename"), "page": src.get("page"),
                 "chunk_no": src.get("chunk_no"), "snippet": snippet(src), "score": round(score, 6),
@@ -208,7 +242,9 @@ class SearchService:
         names = self._owner_names([r["owner_id"] for r in results])
         for r in results:
             r["owner_name"] = names.get(r["owner_id"], r["owner_id"])
-        body = {"query": query, "mode": mode, "filters": filters.public(), "results": results}
+        more = len(candidates) > offset + k
+        body = {"query": query, "mode": mode, "filters": filters.public(), "results": results,
+                "next_cursor": _make_cursor(offset + k, fingerprint) if more else None}
         if facet_queries is not None:
             body["facets"] = self._facets(user, facet_queries)
         if self.audit is not None:

@@ -79,3 +79,28 @@ def test_k_is_clamped(svc):
 def test_invalid_queries(svc, q, mode):
     with pytest.raises(ValidationError):
         svc.search(ALICE, q, mode=mode)
+
+
+def test_cursor_pages_through_every_file_once(svc):
+    seen, cursor = [], None
+    for _ in range(5):
+        body = svc.search(ALICE, "kafka", k=1, mode="lexical", cursor=cursor)
+        seen += [r["file_id"] for r in body["results"]]
+        cursor = body["next_cursor"]
+        if cursor is None:
+            break
+    assert sorted(seen) == ["f1", "f4"] and len(seen) == len(set(seen))  # visible files only, no repeats
+    assert cursor is None
+
+
+def test_cursor_only_fits_its_own_search(svc):
+    cursor = svc.search(ALICE, "kafka", k=1, mode="lexical")["next_cursor"]
+    assert cursor
+    from searchsvc.search import SearchFilters
+    for kwargs in ({"query": "other"}, {"k": 2}, {"mode": "hybrid"}, {"filters": SearchFilters.parse(scope="mine")}):
+        args = {"query": "kafka", "k": 1, "mode": "lexical", **kwargs}
+        with pytest.raises(ValidationError):
+            svc.search(ALICE, args.pop("query"), cursor=cursor, **args)
+    for bad in ("garbage!", "e30", "W10", cursor[:-3]):  # junk, {}, [], truncated
+        with pytest.raises(ValidationError):
+            svc.search(ALICE, "kafka", k=1, mode="lexical", cursor=bad)

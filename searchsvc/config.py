@@ -187,6 +187,10 @@ class Settings:
     db_statement_timeout_ms: int = 5000
     es_timeout_s: float = 30.0
     es_search_timeout_s: float = 5.0
+    # route chunks to shards by tenant: each search reads one shard group instead of all.
+    # Only on an index built for it (README: "Elasticsearch routing by tenant"); turning it on for an
+    # existing multi-shard index duplicates and hides documents.
+    es_route_by_tenant: bool = False
     api_threads: int = 64
     # API surface: interactive docs + OpenAPI JSON only where wanted (dev);
     # Prometheus metrics on a separate, internal port (METRICS_PORT)
@@ -336,6 +340,7 @@ class Settings:
             db_statement_timeout_ms=_env_int("DB_STATEMENT_TIMEOUT_MS", d.db_statement_timeout_ms),
             es_timeout_s=float(_env("ES_TIMEOUT_S", str(d.es_timeout_s))),
             es_search_timeout_s=float(_env("ES_SEARCH_TIMEOUT_S", str(d.es_search_timeout_s))),
+            es_route_by_tenant=_env_bool("ES_ROUTE_BY_TENANT", d.es_route_by_tenant),
             api_threads=_env_int("API_THREADS", d.api_threads),
             api_docs_enabled=_env_bool("API_DOCS_ENABLED", d.api_docs_enabled),
             metrics_on_api_port=_env_bool("METRICS_ON_API_PORT", d.metrics_on_api_port),

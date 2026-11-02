@@ -300,3 +300,19 @@ def test_mapping_has_mime_keyword():
     import os
     path = os.path.join(os.path.dirname(__file__), "..", "..", "es", "chunks-index.json")
     assert json.load(open(path))["mappings"]["properties"]["mime"] == {"type": "keyword"}
+
+
+def test_es_routes_by_tenant_only_when_enabled():
+    doc = {"_id": "a:1:0", "tenant_id": "acme", "text": "hi"}
+    for routed in (False, True):
+        s = FakeSession({"errors": False, "items": [], "hits": {"hits": []},
+                         "aggregations": {"mime": {"buckets": []}, "owner_id": {"buckets": []}}})
+        idx = ElasticIndex("http://es", "chunks", session=s, route_by_tenant=routed)
+        idx.bulk_index([doc])
+        idx.lexical("x", FILTERS, 5)
+        idx.knn([0.1], FILTERS, 5)
+        idx.facets("x", FILTERS)
+        action = json.loads(s.calls[0]["data"].split("\n")[0])["index"]
+        assert action.get("routing") == ("acme" if routed else None)
+        for call in s.calls[1:]:
+            assert call["params"] == ({"routing": "acme"} if routed else {})

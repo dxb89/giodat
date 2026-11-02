@@ -202,6 +202,8 @@ An uploaded HTML, SVG or script file therefore can't render or run in your app's
 
 With `facets=true`, the response adds per-type and per-owner counts of matching **files** (not chunks). Each facet ignores its own selection, so the UI can still offer the other options. Counts come from keyword matches and are **access-checked like the results**: each facet bucket returns its file ids (up to `FACET_FILES_PER_BUCKET`, 200), and only files Postgres says the user can still see are counted. So deletions and revoked shares are reflected before the index catches up. When a bucket has more files than that, the count is scaled from the sample and marked `"approximate": true`; the web app shows it as `~N`.
 
+**Pages:** each response has `next_cursor` (null on the last page); pass it back as `cursor` with the same `q`, `k`, `mode` and filters for the next page. A cursor from a different search is refused with 400. Every page fuses the same 250 chunks (`SEARCH_WINDOW` = 5 × the largest `k`) and slices them, because RRF rankings shift with depth: that keeps pages of one search from repeating or skipping results, and caps a search at the files those 250 chunks cover. Pages are access-checked like the first one. Files indexed or deleted between two requests can still move results across a page boundary.
+
 The slow steps of one search run in parallel on a bounded pool (`SEARCH_PARALLELISM`, 16): the keyword query, embedding the query followed by the vector query, and the two facet queries. Latency is roughly the slowest of these, not their sum.
 
 ### Ask your documents
@@ -376,6 +378,21 @@ With none of them available, the Postgres variants are skipped. CI sets `SEARCHS
 
 The index is eventually consistent: deletes and share revocations reach Elasticsearch through workers. Every search therefore re-checks its candidate files against Postgres in one query (indexed, same tenant, owned by or shared with the caller) before returning anything. `searchsvc_search_results_filtered_total` counts how often the index was behind.
 
+## Elasticsearch routing by tenant
+
+With `ES_ROUTE_BY_TENANT=true`, chunks are written with `routing=<tenant_id>` and every search, kNN and facet query sends the same routing, so it reads the shard that holds the tenant instead of every shard. That matters once the index has many shards. Share and delete updates still go by `file_id` across all shards; they're correct, just not routed. Routing only picks shards: the tenant filter still applies to every query, since other tenants share the shard. Keyword scores shift a little, because BM25 term statistics are per shard and a shard now holds a few tenants rather than a random slice of all of them; results are fused by rank, which softens this, but compare results on real data before switching.
+
+Turn it on only for an index built for it. An existing multi-shard index has its chunks placed by `_id`: routed writes would put a second copy on another shard, and routed searches would miss the old one. (With the single shard of `es/chunks-index.json`, everything is on shard 0 either way.) To switch:
+
+1. Create a new index from `es/chunks-index.json` with your shard count and `"_routing": {"required": true}` under `mappings`, so a write without routing fails instead of landing on the wrong shard. For very large tenants, also set `"index.routing_partition_size"` (more than 1, fewer than the shards) to spread each tenant over several shards.
+2. Stop the workers that write to the index (`worker-index`, `worker-acl`, `worker-deleter`). Their messages wait in Kafka, and search keeps answering from the old index.
+3. Copy the chunks and set their routing: `POST _reindex {"source": {"index": "chunks-v1"}, "dest": {"index": "chunks-v2"}, "script": {"source": "ctx._routing = ctx._source.tenant_id"}}`.
+4. Move the `chunks` alias to the new index, set `ES_ROUTE_BY_TENANT=true` on every app container, and start the workers again.
+
+New uploads aren't searchable between steps 2 and 4.
+
+Turning it back off needs the same move in reverse, because a `required` routing index refuses unrouted writes.
+
 ## Observability
 
 - **Metrics (Prometheus):**
@@ -416,6 +433,7 @@ Don't expose port 9100 publicly.
 | `DB_STATEMENT_TIMEOUT_MS` | 5000 | Postgres cancels slow queries |
 | `S3_CONNECT_TIMEOUT_S` / `S3_READ_TIMEOUT_S` | 5 / 30 | boto3 timeouts |
 | `ES_SEARCH_TIMEOUT_S` | 5 | client timeout for searches; ES is also told to stop at ~4.5 s |
+| `ES_ROUTE_BY_TENANT` | false | route chunks and searches to the tenant's shards; needs an index built for it (see "Elasticsearch routing by tenant") |
 | `EXTRACT_TIMEOUT_S` | 60 | text extraction subprocess is killed after this |
 | `OCR_BUDGET_S` | 600 | OCR for a file stops after this; the pages done so far are indexed, the rest keep their (empty) text. With `EXTRACT_TIMEOUT_S` it must stay below `STUCK_AFTER_S` and Kafka's 900 s poll interval (checked at startup), or a long scan would be redelivered and start over |
 
