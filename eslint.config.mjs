@@ -37,6 +37,13 @@ export default defineConfig([
     },
   },
   {
+    // the library both apps import: its exported functions state their return types (its contract);
+    // app components and pages don't need them (JSX, inferred exactly)
+    files: ["packages/shared/src/**/*.ts"],
+    ignores: ["**/*.test.ts"],
+    rules: { "@typescript-eslint/explicit-module-boundary-types": "error" },
+  },
+  {
     files: ["apps/**/*.{ts,tsx}"],
     ignores: ["apps/*/e2e/**", "apps/*/playwright.config.ts"], // Playwright, not React
     plugins: { "@next/next": nextPlugin, "react-hooks": reactHooks, "jsx-a11y": jsxA11y },

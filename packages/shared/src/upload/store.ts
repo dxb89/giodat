@@ -11,13 +11,13 @@ export interface ResumeStore {
 
 export class MemoryResumeStore implements ResumeStore {
   private data = new Map<string, ResumeRecord>();
-  async get(key: string) {
+  async get(key: string): Promise<ResumeRecord | undefined> {
     return this.data.get(key);
   }
-  async put(key: string, rec: ResumeRecord) {
+  async put(key: string, rec: ResumeRecord): Promise<void> {
     this.data.set(key, rec);
   }
-  async delete(key: string) {
+  async delete(key: string): Promise<void> {
     this.data.delete(key);
   }
 }
@@ -45,7 +45,7 @@ export class IndexedDbResumeStore implements ResumeStore {
     });
   }
 
-  async get(key: string) {
+  async get(key: string): Promise<ResumeRecord | undefined> {
     const rec = (await this.tx("readonly", (s) => s.get(key))) as ResumeRecord | undefined;
     if (rec && Date.now() - rec.savedAt > MAX_AGE_MS) {
       await this.delete(key);
@@ -54,11 +54,11 @@ export class IndexedDbResumeStore implements ResumeStore {
     return rec;
   }
 
-  async put(key: string, rec: ResumeRecord) {
+  async put(key: string, rec: ResumeRecord): Promise<void> {
     await this.tx("readwrite", (s) => s.put(rec, key));
   }
 
-  async delete(key: string) {
+  async delete(key: string): Promise<void> {
     await this.tx("readwrite", (s) => s.delete(key));
   }
 }

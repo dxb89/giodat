@@ -162,6 +162,8 @@ Always run the unit + integration suite, `make lint` and `make typecheck` after 
 - TypeScript: `npm run typecheck` (tsc, strict) covers app code, `packages/shared` tests (`tsconfig.test.json`) and
   both e2e folders; `npm run lint` is ESLint 10 (type-aware typescript-eslint, Next.js, classic React hook rules,
   jsx-a11y). Untyped input (FormData, JWT claims, postMessage data) goes through `text()` / a type guard, never `String()`.
+  `packages/shared` exports state their return types (`explicit-module-boundary-types`: the library's contract); app
+  components and pages don't need them. `strict` already rejects untyped parameters, and `any` is banned.
 - Types: ty checks `searchsvc`, `tests`, `adapter` with no ignores. In `searchsvc/` every parameter and return type
   is annotated (ruff `ANN`; an untyped parameter is unchecked by ty): except FastAPI route handlers (a return
   annotation becomes the response model) and `bootstrap.py`'s return types (whichever adapter is configured).
