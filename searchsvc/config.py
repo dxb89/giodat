@@ -245,6 +245,11 @@ class Settings:
     anthropic_model: str = "claude-sonnet-5-5"
     llm_max_tokens: int = 800
     llm_timeout_s: float = 30.0
+    # LLM calls in flight per API process; beyond it /v1/ask answers 503 at once. Each call holds
+    # an API thread for up to LLM_TIMEOUT_S, so without a cap slow LLM calls take every thread and
+    # uploads, search and downloads queue behind them. 0 = automatic: a quarter of API_THREADS,
+    # at most 16 (16 with the default 64 threads). Set explicitly, it must stay below API_THREADS.
+    ask_max_concurrent: int = 0
     ask_max_chunks: int = 8
     ask_max_context_chars: int = 12_000
 
@@ -286,12 +291,20 @@ class Settings:
         if self.multipart_max_age_s <= self.pending_ttl_s:
             raise ValueError("MULTIPART_MAX_AGE_S must be longer than PENDING_TTL_S, or the sweep would abort "
                              "uploads that can still be resumed")
+        if self.ask_max_concurrent and not 0 < self.ask_max_concurrent < self.api_threads:
+            raise ValueError(f"ASK_MAX_CONCURRENT ({self.ask_max_concurrent}) must be at least 1 and below "
+                             f"API_THREADS ({self.api_threads}), or LLM calls can still take every API thread")
         unknown = set(self.ready_required) - DEPENDENCIES
         if unknown:
             raise ValueError(f"READY_REQUIRED: unknown {sorted(unknown)}; choose from {sorted(DEPENDENCIES)}")
         import ipaddress
         for cidr in (*self.trusted_proxies, *self.ip_limit_exempt):
             ipaddress.ip_network(cidr, strict=False)  # ValueError on typos
+
+    @property
+    def llm_slots(self) -> int:
+        """Concurrent LLM calls per API process (ASK_MAX_CONCURRENT, or derived from API_THREADS)."""
+        return self.ask_max_concurrent or max(1, min(16, self.api_threads // 4))
 
     @property
     def stage_topics(self) -> frozenset[str]:
@@ -374,6 +387,7 @@ class Settings:
             anthropic_model=_env("ANTHROPIC_MODEL", d.anthropic_model),
             llm_max_tokens=_env_int("LLM_MAX_TOKENS", d.llm_max_tokens),
             llm_timeout_s=float(_env("LLM_TIMEOUT_S", str(d.llm_timeout_s))),
+            ask_max_concurrent=_env_int("ASK_MAX_CONCURRENT", d.ask_max_concurrent),
             ask_max_chunks=_env_int("ASK_MAX_CHUNKS", d.ask_max_chunks),
             ask_max_context_chars=_env_int("ASK_MAX_CONTEXT_CHARS", d.ask_max_context_chars),
             audit_record_searches=_env("AUDIT_RECORD_SEARCHES", "true").lower() in ("1", "true", "yes"),

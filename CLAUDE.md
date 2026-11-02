@@ -219,6 +219,11 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
 
 ## Open items / next steps
 
+- Design review 2026-11-02 (`docs/DESIGN_REVIEW_2026-11.md`), in its priority order: 1 extraction blast radius
+  (OCR in the sandbox, no network, per-service credentials); 2 LLM concurrency cap: **done** (`ASK_MAX_CONCURRENT`);
+  3 a `reindex` command (rebuild ES from artifacts); 4 partition the audit log; 5 a real embedding service;
+  6 PgBouncer / read replica; 7 shared identity invalidation, Redis refresh cache, purge as a job; 8 recovery runbook.
+
 - Next apps: in-browser PDF preview.
 - Decided against for now: upload notifications over SSE. Polling is per tab, only while uploads process,
   batched (≤100 ids) and backs off 1.5→10 s; SSE would need Postgres NOTIFY, an async streaming API endpoint,

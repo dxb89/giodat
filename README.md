@@ -234,7 +234,7 @@ The slow steps of one search run in parallel on a bounded pool (`SEARCH_PARALLEL
   - Citations pointing at sources that weren't sent are stripped.
   - `answer` is plain text: render it as text, never as HTML.
 - **Backends:** `LLM_BACKEND=anthropic` (Claude via the Messages API; set `ANTHROPIC_API_KEY`, optionally `ANTHROPIC_MODEL`), or `extractive` (default without a key; quotes the best-matching source sentences with citations, no LLM).
-- **Cost control:** its own rate-limit group (`ask`: 10/min per user, 300/min per tenant by default). Upstream overload or timeouts return `503 llm_unavailable`. Metrics: `searchsvc_ask_requests_total`, `searchsvc_llm_duration_seconds`, `searchsvc_llm_tokens_total`.
+- **Cost control:** its own rate-limit group (`ask`: 10/min per user, 300/min per tenant by default). Upstream overload or timeouts return `503 llm_unavailable`. At most `ASK_MAX_CONCURRENT` LLM calls run per API process (default: a quarter of `API_THREADS`, at most 16, so 16 with the default 64 threads); beyond that, `/v1/ask` answers `503 llm_unavailable` ("busy") at once. Each call holds an API thread for up to `LLM_TIMEOUT_S` (30 s), so without the cap a slow LLM would take every thread (`API_THREADS`, 64) and stall uploads, search and downloads. Set explicitly, it must stay below `API_THREADS` (checked at startup). Metrics: `searchsvc_ask_requests_total`, `searchsvc_llm_duration_seconds`, `searchsvc_llm_tokens_total`.
 
 ### Audit log
 

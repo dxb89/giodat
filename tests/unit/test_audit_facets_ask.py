@@ -281,3 +281,40 @@ def test_anthropic_overload_maps_to_503(session):
 def test_anthropic_requires_key():
     with pytest.raises(ValueError):
         AnthropicLLM("", "m", session=FakeSession())
+
+
+def test_llm_calls_are_capped_per_process_so_a_slow_llm_cant_take_every_thread(c):
+    import threading
+    from dataclasses import replace
+    corpus(c)
+    entered, release = threading.Semaphore(0), threading.Event()
+
+    class SlowLLM(FakeLLM):
+        def answer(self, question, sources):
+            entered.release()
+            release.wait(5)  # an LLM that hangs until we let it go
+            return super().answer(question, sources)
+
+    ask = AskService(replace(c.settings, ask_max_concurrent=2), c.search, SlowLLM("ok [1]"))
+    results = []
+    workers = [threading.Thread(target=lambda: results.append(ask.ask(ALICE, "kraken budget"))) for _ in range(2)]
+    for w in workers:
+        w.start()
+    assert entered.acquire(timeout=5) and entered.acquire(timeout=5)  # both slots taken
+    with pytest.raises(LLMUnavailable, match="busy"):
+        ask.ask(ALICE, "kraken budget")  # refused at once, not queued behind the slow calls
+    release.set()
+    for w in workers:
+        w.join(5)
+    assert len(results) == 2
+    assert ask.ask(ALICE, "kraken budget")["citations"]  # slots are given back, also after the refusal
+
+
+def test_ask_concurrency_defaults_from_api_threads_and_checks_explicit_values():
+    from searchsvc.config import Settings
+    # automatic: a quarter of the threads, at most 16, at least 1 (small deployments still start)
+    assert [Settings(api_threads=n).llm_slots for n in (64, 200, 8, 2)] == [16, 16, 2, 1]
+    assert Settings(ask_max_concurrent=5, api_threads=8).llm_slots == 5
+    for bad in (-1, 64, 100):  # set explicitly: at least 1 and below API_THREADS
+        with pytest.raises(ValueError, match="ASK_MAX_CONCURRENT"):
+            Settings(ask_max_concurrent=bad, api_threads=64)

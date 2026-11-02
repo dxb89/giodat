@@ -9,6 +9,7 @@ the sources actually sent.
 from __future__ import annotations
 
 import re
+import threading
 import time
 from dataclasses import dataclass
 from typing import Optional, Protocol, Sequence
@@ -151,6 +152,8 @@ class AskService:
         self.search = search
         self.llm = llm
         self.audit = audit
+        # per process: a busy instance refuses fast instead of queueing (the client retries)
+        self._llm_slots = threading.BoundedSemaphore(settings.llm_slots)
 
     def _select(self, fused) -> list[dict]:
         """Best chunks first, at most 3 per file, within the context budget."""
@@ -185,12 +188,17 @@ class AskService:
             return {"question": question, "answer": NO_ANSWER, "citations": [], "grounded": False,
                     "model": None}
 
+        if not self._llm_slots.acquire(blocking=False):
+            ASK_REQUESTS.inc(outcome="busy")
+            raise LLMUnavailable("the answer service is busy, try again")
         start = time.monotonic()
         try:
             result = self.llm.answer(question, sources)
         except LLMUnavailable:
             ASK_REQUESTS.inc(outcome="llm_error")
             raise
+        finally:
+            self._llm_slots.release()
         LLM_LATENCY.observe(time.monotonic() - start, backend=self.llm.name)
         LLM_TOKENS.inc(result.input_tokens, backend=self.llm.name, kind="input")
         LLM_TOKENS.inc(result.output_tokens, backend=self.llm.name, kind="output")
