@@ -7,15 +7,12 @@ import time
 
 import pytest
 
+from searchsvc.adapters.memory import MemoryRateLimiter
+from searchsvc.adapters.redis import RedisRateLimiter
+from searchsvc.api import headers_for
 from searchsvc.config import RateLimit, RateLimits, _parse_limit
-from searchsvc.ratelimit import (
-    Decision,
-    MemoryRateLimiter,
-    RateLimited,
-    RedisRateLimiter,
-    enforce,
-    headers_for,
-)
+from searchsvc.ports import Decision
+from searchsvc.ratelimit import RateLimited, enforce
 
 LIMIT = RateLimit(per_minute=60, burst=3)  # 1 token/s, bucket of 3
 

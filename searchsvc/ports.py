@@ -266,6 +266,20 @@ class LLM(Protocol):
     def answer(self, question: str, sources: Sequence[dict]) -> LLMResult: ...
 
 
+@dataclass
+class Decision:
+    allowed: bool
+    limit: int            # bucket capacity (burst)
+    remaining: int        # whole tokens left after this request
+    retry_after_s: float  # 0 when allowed
+
+
+class RateLimiter(Protocol):
+    """Token buckets: `limit` is a config.RateLimit (per_minute, burst, refill_per_s)."""
+    def check(self, key: str, limit: Any, cost: int = 1) -> Decision: ...
+    def ping(self, timeout: float) -> None: ...
+
+
 class Publisher(Protocol):
     def publish(self, topic: str, key: str, value: dict) -> None: ...
     def flush(self) -> None: ...

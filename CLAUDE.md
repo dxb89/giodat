@@ -37,9 +37,9 @@ Always run the unit + integration suite, `make lint` and `make typecheck` after 
   reconciler, outbox relay, housekeeping), `pipeline.py` (scan/extract/index/acl/delete
   stages), `search.py` (filters, facets, RRF, access check), `ask.py` (RAG, citations, LLM cap),
   `prompting.py` (pure: system prompt, fencing of untrusted text),
-  `sharing.py`, `identity.py`, `audit.py`, `admin.py`, `ratelimit.py`, `auth.py`
+  `sharing.py`, `identity.py`, `audit.py`, `admin.py`, `ratelimit.py` (policy + IP guard; buckets via the `RateLimiter` port), `auth.py`
 - `searchsvc/adapters/` — `memory.py` (reference implementation used by tests),
-  `postgres.py`, `s3.py`, `kafka.py`, `elastic.py`, `clamav.py`, `llm.py` (Claude, extractive), `extractors.py` (+ `extract_child.py`,
+  `postgres.py`, `s3.py`, `kafka.py`, `elastic.py`, `clamav.py`, `llm.py` (Claude, extractive), `redis.py` (rate limiter), `extractors.py` (+ `extract_child.py`,
   the rlimit'd extraction subprocess), `embedder.py`
 - `searchsvc/bootstrap.py` — `Container` wires everything; `Container(settings, memory=True)` for tests;
   `stage_runner(name)` / `retrier()` build workers with the configured retry policy

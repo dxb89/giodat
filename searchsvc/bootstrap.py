@@ -101,11 +101,16 @@ class Container:
 
     @cached_property
     def rate_limiter(self):
-        from .ratelimit import MemoryRateLimiter, build_rate_limiter
-        if self.memory and self.settings.rate_limit_backend == "redis":
-            return MemoryRateLimiter()
+        from .adapters.memory import MemoryRateLimiter, NoRateLimiter
         s = self.settings
-        return build_rate_limiter(s.rate_limit_backend, s.redis_url, s.rate_limit_fail_open)
+        if s.rate_limit_backend == "off":
+            return NoRateLimiter()
+        if s.rate_limit_backend == "memory" or (self.memory and s.rate_limit_backend == "redis"):
+            return MemoryRateLimiter()
+        if s.rate_limit_backend == "redis":
+            from .adapters.redis import RedisRateLimiter
+            return RedisRateLimiter.from_url(s.redis_url, fail_open=s.rate_limit_fail_open)
+        raise ValueError(f"unknown RATE_LIMIT_BACKEND {s.rate_limit_backend!r}")
 
     def consumer(self, group_id: str, topics, clock=None):
         if self.memory:

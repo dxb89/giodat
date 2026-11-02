@@ -15,6 +15,7 @@ from typing import Callable, Iterable, Iterator, Optional, Sequence
 from urllib.parse import parse_qs, urlparse
 
 from .. import metrics
+from ..config import RateLimit
 from ..domain import (
     ACTION_COUNTERS,
     COUNTERS,
@@ -32,7 +33,7 @@ from ..domain import (
     day_bounds,
 )
 from ..obs import stamp
-from ..ports import FacetBucket, Hit, Message, ObjectInfo, OutboxMessage, ScanResult
+from ..ports import Decision, FacetBucket, Hit, Message, ObjectInfo, OutboxMessage, ScanResult
 
 EICAR = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
 from ..domain import DEAD  # noqa: E402
@@ -843,3 +844,36 @@ class MemorySearchIndex:
                   for _id, d in self.docs.items() if _visible(d, filters)]
         scored.sort(key=lambda h: (-h.score, h.id))
         return scored[:k]
+
+
+# ------------------------------------------------------------------ rate limiting
+# same token-bucket math as adapters/redis.py, in-process (tests, single-process dev)
+class MemoryRateLimiter:
+    def __init__(self, clock: Callable[[], float] = time.monotonic):
+        self.clock = clock
+        self.buckets: dict[str, tuple[float, float]] = {}
+        self.lock = threading.Lock()
+
+    def ping(self, timeout: float) -> None:
+        return None
+
+    def check(self, key: str, limit: RateLimit, cost: int = 1) -> Decision:
+        now = self.clock()
+        with self.lock:
+            tokens, ts = self.buckets.get(key, (float(limit.burst), now))
+            tokens = min(limit.burst, tokens + max(0.0, now - ts) * limit.refill_per_s)
+            if tokens >= cost:
+                tokens -= cost
+                self.buckets[key] = (tokens, now)
+                return Decision(True, limit.burst, math.floor(tokens), 0.0)
+            self.buckets[key] = (tokens, now)
+            retry = math.ceil((cost - tokens) * 1000 / limit.refill_per_s) / 1000.0
+            return Decision(False, limit.burst, math.floor(tokens), retry)
+
+
+class NoRateLimiter:
+    def ping(self, timeout: float) -> None:
+        return None
+
+    def check(self, key: str, limit: RateLimit, cost: int = 1) -> Decision:
+        return Decision(True, limit.burst, limit.burst, 0.0)

@@ -10,6 +10,7 @@ is what we want because the services do blocking I/O (boto3, psycopg).
 from __future__ import annotations
 
 import logging
+import math
 import time
 from contextlib import asynccontextmanager
 from typing import Any, Literal, Optional
@@ -37,8 +38,8 @@ from .domain import (
 )
 from .identity import Identity
 from .obs import log_fields, trace
-from .ports import LLMUnavailable
-from .ratelimit import RateLimited, enforce, headers_for
+from .ports import Decision, LLMUnavailable
+from .ratelimit import RateLimited, enforce
 from .search import SearchFilters
 
 log = logging.getLogger(__name__)
@@ -60,6 +61,16 @@ class ErrorBody(BaseModel):
 
 
 ERRORS: dict[int | str, dict[str, Any]] = {s: {"model": ErrorBody} for s in (400, 401, 403, 404, 409, 413, 429)}
+
+def headers_for(decision: Optional[Decision]) -> dict[str, str]:
+    """X-RateLimit-* and Retry-After for a rate-limit decision."""
+    if decision is None or decision.remaining < 0:  # fail-open: no meaningful numbers
+        return {}
+    h = {"X-RateLimit-Limit": str(decision.limit), "X-RateLimit-Remaining": str(max(0, decision.remaining))}
+    if not decision.allowed:
+        h["Retry-After"] = str(max(1, math.ceil(decision.retry_after_s)))
+    return h
+
 
 # HTTP status per error type. Services raise typed errors; only this layer knows HTTP.
 # isinstance order: put a subclass before its parent. Any other DomainError is a 400.

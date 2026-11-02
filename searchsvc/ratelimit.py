@@ -1,31 +1,19 @@
-"""Token-bucket rate limiting.
-
-RedisRateLimiter is shared by all API replicas: one atomic Lua script per check,
-using Redis server time so replica clock skew doesn't matter. MemoryRateLimiter
-implements the same math in-process (tests, single-process dev).
-"""
+"""Rate-limit policy: per-user and per-tenant buckets for each route group, and the
+per-IP guard that runs before token verification. Pure: the buckets themselves are
+behind the RateLimiter port (adapters/redis.py, adapters/memory.py)."""
 from __future__ import annotations
 
 import ipaddress
 import logging
 import math
-import threading
-import time
 from dataclasses import dataclass
-from typing import Callable, Iterable, Optional
+from typing import Iterable, Optional
 
 from . import metrics
 from .config import RateLimit
+from .ports import Decision, RateLimiter
 
 log = logging.getLogger(__name__)
-
-
-@dataclass
-class Decision:
-    allowed: bool
-    limit: int            # bucket capacity (burst)
-    remaining: int        # whole tokens left after this request
-    retry_after_s: float  # 0 when allowed
 
 
 class RateLimited(Exception):
@@ -36,117 +24,7 @@ class RateLimited(Exception):
         self.decision = decision
 
 
-# KEYS[1] = bucket key
-# ARGV    = capacity, refill tokens per second, cost
-# returns {allowed (0|1), remaining tokens (floor), retry_after_ms}
-TOKEN_BUCKET_LUA = """
-local capacity = tonumber(ARGV[1])
-local rate = tonumber(ARGV[2])
-local cost = tonumber(ARGV[3])
-local t = redis.call('TIME')
-local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
-
-local state = redis.call('HMGET', KEYS[1], 'tokens', 'ts')
-local tokens = tonumber(state[1])
-local ts = tonumber(state[2])
-if tokens == nil or ts == nil then
-  tokens = capacity
-  ts = now
-end
-
-local elapsed = math.max(0, now - ts)
-tokens = math.min(capacity, tokens + elapsed * rate / 1000)
-
-local allowed = 0
-local retry_ms = 0
-if tokens >= cost then
-  tokens = tokens - cost
-  allowed = 1
-else
-  retry_ms = math.ceil((cost - tokens) * 1000 / rate)
-end
-
-redis.call('HSET', KEYS[1], 'tokens', tostring(tokens), 'ts', tostring(now))
--- idle buckets expire once they would be full again anyway
-redis.call('PEXPIRE', KEYS[1], math.ceil(capacity * 1000 / rate) + 1000)
-return {allowed, math.floor(tokens), retry_ms}
-"""
-
-
-class RedisRateLimiter:
-    def __init__(self, client, fail_open: bool = True, prefix: str = "rl"):
-        """`client` needs redis-py's `eval(script, numkeys, *keys_and_args)`."""
-        self.client = client
-        self.fail_open = fail_open
-        self.prefix = prefix
-
-    def ping(self, timeout: float) -> None:
-        self.client.ping()  # socket timeouts are 0.25 s
-
-    @classmethod
-    def from_url(cls, url: str, fail_open: bool = True) -> "RedisRateLimiter":
-        import redis
-
-        # short timeouts: the limiter must never be what makes the API slow
-        client = redis.Redis.from_url(url, socket_timeout=0.25, socket_connect_timeout=0.25)
-        return cls(client, fail_open=fail_open)
-
-    def check(self, key: str, limit: RateLimit, cost: int = 1) -> Decision:
-        try:
-            allowed, remaining, retry_ms = self.client.eval(
-                TOKEN_BUCKET_LUA, 1, f"{self.prefix}:{key}", limit.burst, limit.refill_per_s, cost)
-        except Exception as exc:  # noqa: BLE001 - redis down/slow
-            metrics.RATELIMIT_ERRORS.inc()
-            if self.fail_open:
-                log.warning("rate limiter unavailable, allowing request: %s", exc)
-                return Decision(True, limit.burst, -1, 0.0)
-            log.error("rate limiter unavailable, rejecting request: %s", exc)
-            return Decision(False, limit.burst, 0, 1.0)
-        return Decision(bool(int(allowed)), limit.burst, int(remaining), int(retry_ms) / 1000.0)
-
-
-class MemoryRateLimiter:
-    def __init__(self, clock: Callable[[], float] = time.monotonic):
-        self.clock = clock
-        self.buckets: dict[str, tuple[float, float]] = {}
-        self.lock = threading.Lock()
-
-    def ping(self, timeout: float) -> None:
-        return None
-
-    def check(self, key: str, limit: RateLimit, cost: int = 1) -> Decision:
-        now = self.clock()
-        with self.lock:
-            tokens, ts = self.buckets.get(key, (float(limit.burst), now))
-            tokens = min(limit.burst, tokens + max(0.0, now - ts) * limit.refill_per_s)
-            if tokens >= cost:
-                tokens -= cost
-                self.buckets[key] = (tokens, now)
-                return Decision(True, limit.burst, math.floor(tokens), 0.0)
-            self.buckets[key] = (tokens, now)
-            retry = math.ceil((cost - tokens) * 1000 / limit.refill_per_s) / 1000.0
-            return Decision(False, limit.burst, math.floor(tokens), retry)
-
-
-class NoRateLimiter:
-    def ping(self, timeout: float) -> None:
-        return None
-
-    def check(self, key: str, limit: RateLimit, cost: int = 1) -> Decision:
-        return Decision(True, limit.burst, limit.burst, 0.0)
-
-
-def build_rate_limiter(backend: str, redis_url: str, fail_open: bool):
-    if backend == "redis":
-        return RedisRateLimiter.from_url(redis_url, fail_open=fail_open)
-    if backend == "memory":
-        return MemoryRateLimiter()
-    if backend == "off":
-        return NoRateLimiter()
-    raise ValueError(f"unknown RATE_LIMIT_BACKEND {backend!r}")
-
-
-def enforce(limiter, route: str, user_id: str, tenant_id: str,
+def enforce(limiter: RateLimiter, route: str, user_id: str, tenant_id: str,
             user_limit: RateLimit, tenant_limit: RateLimit) -> Decision:
     """Check the tenant bucket, then the user bucket. Raises RateLimited.
     Returns the more restrictive decision (for X-RateLimit-* headers)."""
@@ -159,15 +37,6 @@ def enforce(limiter, route: str, user_id: str, tenant_id: str,
         metrics.RATELIMIT_REJECTED.inc(route=route, scope="user")
         raise RateLimited(user)
     return user if user.remaining <= tenant.remaining or tenant.remaining < 0 else tenant
-
-
-def headers_for(decision: Optional[Decision]) -> dict[str, str]:
-    if decision is None or decision.remaining < 0:  # fail-open: no meaningful numbers
-        return {}
-    h = {"X-RateLimit-Limit": str(decision.limit), "X-RateLimit-Remaining": str(max(0, decision.remaining))}
-    if not decision.allowed:
-        h["Retry-After"] = str(max(1, math.ceil(decision.retry_after_s)))
-    return h
 
 
 # ------------------------------------------------------------------ per-IP, before authentication

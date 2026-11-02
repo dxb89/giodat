@@ -399,8 +399,8 @@ def test_http_status_lives_in_the_api_layer():
     from searchsvc import domain
     from searchsvc.api import HTTP_STATUS, http_status
     from searchsvc.auth import Unauthorized
-    from searchsvc.ports import LLMUnavailable
-    from searchsvc.ratelimit import Decision, RateLimited
+    from searchsvc.ports import Decision, LLMUnavailable
+    from searchsvc.ratelimit import RateLimited
 
     # every business error type has its own status (a new one must be added to HTTP_STATUS)
     assert set(domain.DomainError.__subclasses__()) <= set(HTTP_STATUS)

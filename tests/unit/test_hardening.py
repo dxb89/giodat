@@ -213,8 +213,9 @@ def test_json_log_lines_carry_trace_and_fields():
 
 
 def test_ratelimit_rejections_are_counted():
+    from searchsvc.adapters.memory import MemoryRateLimiter
     from searchsvc.config import RateLimit
-    from searchsvc.ratelimit import MemoryRateLimiter, RateLimited, enforce
+    from searchsvc.ratelimit import RateLimited, enforce
     rl = MemoryRateLimiter()
     before = metrics.RATELIMIT_REJECTED.value(route="search", scope="user")
     lim = RateLimit(60, 1)
