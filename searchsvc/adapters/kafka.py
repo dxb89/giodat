@@ -103,9 +103,9 @@ class KafkaConsumer:
         try:
             value = json.loads(raw.value())
         except (TypeError, ValueError):
-            log.error("undecodable message at %s[%s]@%s; skipping", raw.topic(), raw.partition(), raw.offset())
-            self.consumer.commit(message=raw, asynchronous=False)
-            return None
+            # not JSON: hand it on as text, so the runner dead-letters it (inspectable) instead of losing it
+            log.error("undecodable message at %s[%s]@%s", raw.topic(), raw.partition(), raw.offset())
+            value = (raw.value() or b"").decode("utf-8", "replace")
         key = raw.key().decode() if raw.key() else None
         return Message(topic=raw.topic(), key=key, value=value, raw=raw)
 

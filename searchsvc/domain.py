@@ -1,7 +1,9 @@
 """Domain model, validation rules and pure helpers. No I/O in this module."""
 from __future__ import annotations
 
+import base64
 import io
+import json
 import re
 import time
 import unicodedata
@@ -9,7 +11,7 @@ import uuid
 import zipfile
 from dataclasses import dataclass, field, replace
 from enum import Enum
-from typing import Optional
+from typing import Callable, Optional, TypeVar
 
 
 class FileStatus(str, Enum):
@@ -60,6 +62,25 @@ class DomainError(Exception):
 class ValidationError(DomainError):
     code = "invalid_request"
     http_status = 400
+
+
+T = TypeVar("T")
+
+
+def encode_cursor(data: dict) -> str:
+    """Opaque page cursor (base64url JSON). Clients pass it back unchanged."""
+    return base64.urlsafe_b64encode(json.dumps(data).encode()).decode()
+
+
+def decode_cursor(cursor: Optional[str], read: Callable[[dict], T]) -> Optional[T]:
+    """None without a cursor; otherwise `read` takes the fields out of it. Malformed
+    input, or `read` raising ValueError/KeyError/TypeError, is a 400 "invalid cursor"."""
+    if not cursor:
+        return None
+    try:
+        return read(json.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4))))
+    except (ValueError, KeyError, TypeError):
+        raise ValidationError("invalid cursor") from None
 
 
 class NotFound(DomainError):

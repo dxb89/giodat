@@ -12,15 +12,13 @@ happen.
 """
 from __future__ import annotations
 
-import base64
-import json
 import logging
 import time
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
 from . import metrics
-from .domain import Forbidden, User, ValidationError
+from .domain import Forbidden, User, decode_cursor, encode_cursor
 from .obs import current_trace_id
 
 log = logging.getLogger(__name__)
@@ -47,19 +45,6 @@ class AuditEvent:
     def public(self) -> dict:
         return {"id": self.id, "at": self.created_at, "actor": self.actor_id, "action": self.action,
                 "file_id": self.file_id, "details": self.details, "trace_id": self.trace_id}
-
-
-def _cursor(event_id: int) -> str:
-    return base64.urlsafe_b64encode(json.dumps({"before": event_id}).encode()).decode()
-
-
-def _uncursor(cursor: Optional[str]) -> Optional[int]:
-    if not cursor:
-        return None
-    try:
-        return int(json.loads(base64.urlsafe_b64decode(cursor.encode()))["before"])
-    except (ValueError, KeyError, TypeError):
-        raise ValidationError("invalid cursor") from None
 
 
 class AuditService:
@@ -100,8 +85,8 @@ class AuditService:
 
     def _page(self, tenant_id: str, limit: int, cursor: Optional[str], **filters) -> dict:
         limit = max(1, min(int(limit), MAX_PAGE))
-        events = self.repo.list_audit(tenant_id, before_id=_uncursor(cursor), limit=limit + 1, **filters)
+        events = self.repo.list_audit(tenant_id, before_id=decode_cursor(cursor, lambda d: int(d["before"])), limit=limit + 1, **filters)
         more = len(events) > limit
         events = events[:limit]
         return {"events": [e.public() for e in events],
-                "next_cursor": _cursor(events[-1].id) if more and events else None}
+                "next_cursor": encode_cursor({"before": events[-1].id}) if more and events else None}

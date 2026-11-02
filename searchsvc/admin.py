@@ -16,13 +16,11 @@ deleter worker exactly like a user-initiated delete.
 """
 from __future__ import annotations
 
-import base64
-import json
 import time
 from typing import Callable, Optional
 
 from .config import Settings
-from .domain import AccountStatus, Forbidden, NotFound, TenantStatus, User, ValidationError
+from .domain import AccountStatus, Forbidden, NotFound, TenantStatus, User, ValidationError, decode_cursor, encode_cursor
 from .finalizer import deletion_message
 from .identity import Identity, IdentityService
 from .sharing import acl_message
@@ -30,23 +28,14 @@ from .sharing import acl_message
 MAX_PAGE = 200
 
 
-def _cursor(value: str) -> str:
-    return base64.urlsafe_b64encode(json.dumps({"after": value}).encode()).decode()
-
-
 def _uncursor(cursor: Optional[str]) -> Optional[str]:
-    if not cursor:
-        return None
-    try:
-        return str(json.loads(base64.urlsafe_b64decode(cursor.encode()))["after"])
-    except (ValueError, KeyError, TypeError):
-        raise ValidationError("invalid cursor") from None
+    return decode_cursor(cursor, lambda d: str(d["after"]))
 
 
 def _page(items: list, limit: int, key) -> dict:
     more = len(items) > limit
     items = items[:limit]
-    return {"items": items, "next_cursor": _cursor(key(items[-1])) if more and items else None}
+    return {"items": items, "next_cursor": encode_cursor({"after": key(items[-1])}) if more and items else None}
 
 
 def tenant_public(t, used_bytes: Optional[int] = None) -> dict:

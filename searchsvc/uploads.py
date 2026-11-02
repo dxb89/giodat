@@ -9,8 +9,6 @@ see it but lack the permission get 403.
 """
 from __future__ import annotations
 
-import base64
-import json
 import logging
 import math
 import time
@@ -22,7 +20,7 @@ from .config import Settings
 from .domain import (
     Conflict, FileRecord, FileStatus, Forbidden, InitRequest, NotFound, QuotaExceeded, ReasonCode, Role, Tenant,
     User,
-    ValidationError, download_content_type, new_file_id, validate_init,
+    ValidationError, decode_cursor, download_content_type, encode_cursor, new_file_id, validate_init,
 )
 from .finalizer import deletion_message, finalize_request
 from .ports import FileRepo, ObjectStore, OutboxMessage
@@ -40,19 +38,15 @@ RESUME_MIN_REMAINING_S = 300
 
 def _encode_cursor(rec: FileRecord, sort: str) -> str:
     key = [rec.filename.lower(), rec.file_id] if sort == "name" else [rec.updated_at, rec.file_id]
-    return base64.urlsafe_b64encode(json.dumps({"s": sort, "k": key}).encode()).decode()
+    return encode_cursor({"s": sort, "k": key})
 
 
 def _decode_cursor(cursor: Optional[str], sort: str) -> Optional[tuple]:
-    if not cursor:
-        return None
-    try:
-        data = json.loads(base64.urlsafe_b64decode(cursor.encode()))
+    def read(data: dict) -> tuple:
         if data["s"] != sort or len(data["k"]) != 2:
-            raise ValueError
+            raise ValueError  # a cursor from the other sort order
         return tuple(data["k"])
-    except (ValueError, KeyError, TypeError):
-        raise ValidationError("invalid cursor") from None
+    return decode_cursor(cursor, read)
 
 
 class UploadService:

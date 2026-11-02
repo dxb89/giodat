@@ -40,6 +40,33 @@ def always(exc):
 
 
 # ------------------------------------------------------------------ stage runner
+def test_undecodable_kafka_message_goes_to_the_dlq(monkeypatch):
+    import sys
+    import types
+
+    from searchsvc.adapters.kafka import KafkaConsumer
+
+    class Raw:
+        def value(self): return b"\xffnot json"
+        def key(self): return b"f1"
+        def error(self): return None
+        def topic(self): return "in"
+        def partition(self): return 0
+        def offset(self): return 7
+
+    class FakeConsumer:
+        def __init__(self, conf): pass
+        def subscribe(self, topics, **kw): pass
+        def poll(self, timeout): return Raw()
+
+    monkeypatch.setitem(sys.modules, "confluent_kafka", types.SimpleNamespace(Consumer=FakeConsumer))
+    msg = KafkaConsumer("kafka:9092", "g", ["in"]).poll(0)
+    assert msg is not None and msg.value == "\ufffdnot json"  # kept, as text
+    r, bus, _, _ = runner(always(AssertionError("handler must not run")))
+    assert r.process(msg) == "dlq"
+    assert bus.messages("dlq")[0]["value"] == "\ufffdnot json"
+
+
 def test_success_commits():
     seen = []
     r, bus, _, _ = runner(seen.append)

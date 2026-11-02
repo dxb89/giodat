@@ -1,7 +1,6 @@
 """Hybrid search: BM25 + vector kNN, fused with reciprocal rank fusion (RRF)."""
 from __future__ import annotations
 
-import base64
 import contextvars
 import hashlib
 import json
@@ -12,7 +11,9 @@ from datetime import date, datetime, timezone
 from typing import Optional, Sequence
 
 from . import metrics
-from .domain import MIME_DOCX, MIME_MARKDOWN, MIME_PDF, MIME_TEXT, User, ValidationError
+from .domain import (
+    MIME_DOCX, MIME_MARKDOWN, MIME_PDF, MIME_TEXT, User, ValidationError, decode_cursor, encode_cursor,
+)
 from .ports import Embedder, FacetBucket, Hit, SearchIndex
 
 MAX_QUERY_CHARS = 512
@@ -139,24 +140,15 @@ def _fingerprint(query: str, mode: str, k: int, filters: "SearchFilters") -> str
     return hashlib.sha256(raw.encode()).hexdigest()[:12]
 
 
-def _make_cursor(offset: int, fingerprint: str) -> str:
-    return base64.urlsafe_b64encode(json.dumps({"o": offset, "h": fingerprint}).encode()).decode().rstrip("=")
-
-
 def _read_cursor(cursor: Optional[str], fingerprint: str) -> int:
-    """Opaque to clients; only valid for the query, mode, k and filters it came from.
+    """Only valid for the query, mode, k and filters it came from.
     Not a security token: every page is access-checked by retrieve()."""
-    if not cursor:
-        return 0
-    try:
-        data = json.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)))
+    def read(data: dict) -> int:
         offset = data["o"]
-        ok = data["h"] == fingerprint and type(offset) is int and 0 < offset < SEARCH_WINDOW
-    except (ValueError, TypeError, KeyError):
-        ok = False
-    if not ok:
-        raise ValidationError("invalid cursor (it belongs to another search, or is malformed)")
-    return offset
+        if data["h"] != fingerprint or type(offset) is not int or not 0 < offset < SEARCH_WINDOW:
+            raise ValueError  # another search's cursor, or a made-up offset
+        return offset
+    return decode_cursor(cursor, read) or 0
 
 
 class SearchService:
@@ -244,7 +236,7 @@ class SearchService:
             r["owner_name"] = names.get(r["owner_id"], r["owner_id"])
         more = len(candidates) > offset + k
         body = {"query": query, "mode": mode, "filters": filters.public(), "results": results,
-                "next_cursor": _make_cursor(offset + k, fingerprint) if more else None}
+                "next_cursor": encode_cursor({"o": offset + k, "h": fingerprint}) if more else None}
         if facet_queries is not None:
             body["facets"] = self._facets(user, facet_queries)
         if self.audit is not None:
