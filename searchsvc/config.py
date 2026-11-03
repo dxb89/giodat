@@ -361,6 +361,7 @@ class Settings:
             else d.retry_tiers,
             reconcile_after_s=_env_int("RECONCILE_AFTER_S", d.reconcile_after_s),
             extract_timeout_s=_env_int("EXTRACT_TIMEOUT_S", d.extract_timeout_s),
+            extract_mem_bytes=_env_int("EXTRACT_MEM_BYTES", d.extract_mem_bytes),
             extract_socket=_env("EXTRACT_SOCKET", d.extract_socket),
             ocr_budget_s=_env_int("OCR_BUDGET_S", d.ocr_budget_s),
             s3_endpoint=_env("S3_ENDPOINT", d.s3_endpoint),

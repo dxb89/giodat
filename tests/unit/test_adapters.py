@@ -591,3 +591,13 @@ def test_a_pdf_over_max_pages_is_counted_not_extracted():
     assert LocalExtractor().extract(pdf, MIME_PDF, max_pages=3).pages[0].strip() == "one"
     sandboxed = SandboxedExtractor(timeout_s=30).extract(pdf, MIME_PDF, max_pages=2)  # through the child
     assert (sandboxed.pages, sandboxed.page_count) == ([], 3)
+
+
+def test_extractor_limits_come_from_the_environment(monkeypatch):
+    from searchsvc.config import Settings
+
+    monkeypatch.setenv("EXTRACT_TIMEOUT_S", "120")
+    monkeypatch.setenv("OCR_BUDGET_S", "300")  # + EXTRACT_TIMEOUT_S must stay below STUCK_AFTER_S
+    monkeypatch.setenv("EXTRACT_MEM_BYTES", str(2 << 30))
+    s = Settings.from_env()
+    assert (s.extract_timeout_s, s.extract_mem_bytes) == (120, 2 << 30)

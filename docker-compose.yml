@@ -1,9 +1,16 @@
 name: search-dev
 
+# The extraction sandbox's limits: the workers send them, the `extractor` enforces them; one
+# definition so the two can't drift (the extractor gets these and no other environment)
+x-extract-limits: &extract-limits
+  EXTRACT_TIMEOUT_S: "60"
+  EXTRACT_MEM_BYTES: "1073741824"   # 1 GiB per sandbox (x --concurrency)
+
 x-app: &app
   build: .
   restart: unless-stopped
   environment: &app-env
+    <<: *extract-limits
     S3_ENDPOINT: http://seaweedfs:8333
     S3_PUBLIC_ENDPOINT: http://localhost:8333   # host the browser/e2e tests use for uploads
     S3_DOWNLOAD_ENDPOINT: http://localhost:8334 # separate origin for downloads (files-proxy)
@@ -475,6 +482,7 @@ services:
     restart: unless-stopped
     command: ["python", "-m", "searchsvc", "extractor", "--socket", "/run/extract/extract.sock", "--concurrency", "1"]
     network_mode: none
+    environment: *extract-limits  # limits only: no credentials
     read_only: true
     tmpfs: [/tmp]             # pdf2image's temp files
     cap_drop: [ALL]

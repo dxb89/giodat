@@ -41,7 +41,8 @@ def test_storage_keys_are_scoped_per_service():
 def test_the_extractor_that_opens_hostile_files_is_isolated():
     ex = COMPOSE["extractor"]
     assert ex["network_mode"] == "none"
-    assert not ex.get("environment")  # no database, storage or token credentials
+    # its limits only: no database, storage or token credentials
+    assert set(ex.get("environment") or {}) == {"EXTRACT_TIMEOUT_S", "EXTRACT_MEM_BYTES"}
     assert ex["read_only"] is True and ex["cap_drop"] == ["ALL"]
     worker = COMPOSE["worker-extract"]
     assert worker["environment"]["EXTRACT_SOCKET"].startswith("/run/extract/")  # parsing never runs in the worker
@@ -74,3 +75,10 @@ def test_quarantined_uploads_expire():
     assert rule["Status"] == "Enabled" and 0 < rule["Expiration"]["Days"] <= 90
     script = COMPOSE["init-buckets"]["command"][0]
     assert "--bucket uploads-quarantine --lifecycle-configuration file:///quarantine-lifecycle.json" in script
+
+
+def test_the_worker_and_the_extractor_agree_on_the_sandbox_limits():
+    # the worker sends them, the extractor enforces them: a value set on one side only
+    # (e.g. a longer EXTRACT_TIMEOUT_S for big PDFs) would silently be capped by the other
+    for key in ("EXTRACT_TIMEOUT_S", "EXTRACT_MEM_BYTES"):
+        assert COMPOSE["extractor"]["environment"][key] == APP["worker-extract"][key], key
