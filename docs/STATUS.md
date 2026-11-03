@@ -6,8 +6,9 @@ Update this file when something gets verified, found unverified, or a task opens
 
 ## Verified (2026-11-01; updated 2026-11-03)
 
-2026-11-03, end of day (latest): unit + integration 700 passed on both backends; `make e2e` 30/30,
-`make web-e2e` 13/13, `make admin-e2e` 5/5 against the rebuilt stack. The entries below are earlier.
+2026-11-03, end of day (latest): unit + integration 702 passed on both backends; `make e2e` 30/30,
+`make web-e2e` 13/13, `make admin-e2e` 5/5 against the rebuilt stack (the stack tests ran before that day's last,
+docs-only commits, which changed no image). The entries below are earlier.
 
 2026-11-03: unit + integration 646 passed on both backends (the Postgres variants connect as the
 `searchsvc_app` role); migrations 001–008; `make e2e` 30/30 and `make web-e2e` 13/13 (Chromium) against the
@@ -35,6 +36,8 @@ activate/purge (typed confirm) with the API refusing the user and the audit log,
 Consumer lag: Prometheus scrapes `kafka-exporter` (up); `kafka_consumergroup_lag_sum` per `searchsvc-*` stage group;
 `ConsumerLagHigh` / `KafkaLagUnmonitored` loaded and healthy (`searchsvc-retrier` appears once it commits an offset).
 CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not CI's pinned 0.11.32).
+Per-service credentials (2026-11-03): unit + integration pass as the `searchsvc_app` role; `make e2e` and
+`make web-e2e` pass against the stack with the scoped SeaweedFS identities.
 
 ## Unverified
 
@@ -49,7 +52,8 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
   With the mock-provider overlay (`docker-compose.oidc.yml`) SSO sign-in and quiet refresh work in both apps
   (local builds against the overlay stack, across two token expiries; refresh tokens rotate). Real IdPs differ.
   Several Next instances need sticky sessions for refresh dedupe (see `packages/shared/src/oidc.ts`); the
-  `deploy/edge-nginx.conf` web upstream does that (`hash $remote_addr consistent`), untested with real nginx.
+  `deploy/edge-nginx.conf` web upstream does that (`hash $remote_addr consistent`), untested with real nginx;
+  other front ends need their own affinity. Check against the mock-provider overlay first, then your IdP.
 - Consumer-lag alerts: fire/no-fire cases are unit-tested (`make alerts-test`), but they've never fired on real lag;
   the thresholds (over 100 messages for 15 min) are untuned until there's production traffic.
 - Downloads in WebKit/Safari: skipped in the browser tests (see above); Safari on macOS is expected
@@ -73,64 +77,68 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
   clocks; a real backlog longer than `STUCK_AFTER_S` x `MAX_STAGE_ATTEMPTS` hasn't run on the stack.
 - OCR in the sandbox (`SandboxedOcr`): `make e2e` passed against the rebuilt stack (its facet test goes through OCR);
   the real-tesseract unit test skips where tesseract isn't installed (it isn't on the dev host).
-- Per-service credentials (2026-11-03): unit + integration pass as the `searchsvc_app` role; `make e2e` and
-  `make web-e2e` pass against the stack with the scoped SeaweedFS identities.
 - The `extractor` container (no network, Unix socket): `make e2e` (30/30) and `make web-e2e` pass against the rebuilt
   stack with `--concurrency 1`. Sharing one extractor between scaled extract workers (`--concurrency N`, "busy" →
   retried) is unit-tested only.
 
 ## Open items / next steps
 
-- **Decisions before the platform work** (DESIGN_LOG 21; ask before the first step that depends on each):
-  1. The name (candidate "Giodat"): trademarks, domain, GitHub, PyPI, npm and social handles not yet checked by the
-     user; the rename is step 1 of the roadmap.
-  2. Invariant 9 for new areas: keep mirroring repos in memory, or test new areas' repositories against Postgres
-     only (recommended at DAM scale).
-  3. SQL style for new areas: raw SQL, or SQLAlchemy Core + Alembic (one migration tool, never two).
-  4. Tenants and identity shared across products (then identity is a platform capability, not part of search).
-  5. Asset ownership: which area owns an asset's bytes and metadata, which only read them.
-- Fact for planning: `tenants.keep_versions` defaults to 20 old versions per file; 0 keeps none (only the current
-  version); there is no "unlimited" value.
+### Decisions pending
 
-- Design review 2026-11-02 (`docs/DESIGN_REVIEW_2026-11.md`), in its priority order: 1 extraction blast radius
-  (**done**: OCR in the sandbox, per-service credentials (migration 008, `x-api-env`, `seaweedfs/s3.json`), parsing in
-  the no-network `extractor` container; left for production: gVisor); 2 LLM concurrency cap: **done** (`ASK_MAX_CONCURRENT`);
-  3 a `reindex` command: **done** (`reindex.py`, README "Rebuilding the search index");
-  5 a real embedding service: **done** (`embeddings` service, `multilingual-e5-small`, README "Embeddings"; per-file
-  `EMBED_BUDGET_S`); still open: 4 partition the audit log, 6 PgBouncer / read replica, 7 shared identity
-  invalidation, Redis refresh cache, purge as a job (4, 6, 7: when load shows it); 8 recovery runbook: **done**
-  (`docs/RUNBOOK.md`; its "Gaps": no orphaned-object sweep, no retry-a-failed-file or DLQ-replay command).
-- Search quality: `make search-eval` (12 docs EN/DE, 22 queries). Baseline 2026-11-03, hit@1 keyword 55% / vector
-  86% / hybrid 82%; cross-lingual 0 / 50 / 50%. Open: hybrid trails vector alone (RRF gives a wrong keyword match
-  equal weight), and "Wie viele Urlaubstage habe ich?" misses the English leave policy in every mode. Grow the
-  corpus with real documents before tuning fusion weights.
+Before the platform work (DESIGN_LOG 21); ask before the first step that depends on each:
 
-- Next apps: in-browser PDF preview.
-- Decided against for now: upload notifications over SSE. Polling is per tab, only while uploads process,
-  batched (≤100 ids) and backs off 1.5→10 s; SSE would need Postgres NOTIFY, an async streaming API endpoint,
-  a Next relay and a fallback. Revisit only if real polling load shows up.
-- OIDC: a token refresh against a real IdP is still unchecked (use the mock-provider overlay first, then
-  your IdP). Several instances of either Next app need sticky sessions (refreshes are deduplicated per
-  process; an IdP that rotates refresh tokens may sign a user out if two instances present one): the
-  edge-nginx example is sticky; other front ends need their own affinity, or move the refresh cache to Redis.
-- Deferred until production data shows a need: a dedicated index (behind a per-tenant alias) for the few
-  largest tenants, everyone else on the shared routed index (`ES_ROUTE_BY_TENANT`). Trigger: one tenant
-  holds over ~10–20% of the chunks, or one shard is much larger/busier than the rest (`_cat/shards`,
-  per-shard search latency). Not per-tenant aliases for everyone (cluster metadata grows with tenants).
-- **Production deployment config (task, not started; target platform undecided: Kubernetes/Helm, ECS, …):** the repo
+1. The name (candidate "Giodat"): trademarks, domain, GitHub, PyPI, npm and social handles not yet checked by the
+   user; the rename is step 1 of the roadmap.
+2. Invariant 9 for new areas: keep mirroring repos in memory, or test new areas' repositories against Postgres
+   only (recommended at DAM scale).
+3. SQL style for new areas: raw SQL, or SQLAlchemy Core + Alembic (one migration tool, never two).
+4. Tenants and identity shared across products (then identity is a platform capability, not part of search).
+5. Asset ownership: which area owns an asset's bytes and metadata, which only read them.
+
+Fact for planning: `tenants.keep_versions` defaults to 20 old versions per file; 0 keeps none (only the current
+version); there is no "unlimited" value.
+
+### Tasks
+
+- **Production deployment config (not started; target platform undecided: Kubernetes/Helm, ECS, …):** the repo
   has only the dev compose file and the untested `deploy/edge-nginx.conf`. Needed: manifests per service carrying the
   per-service credentials and env split from compose; the extract sandbox with no network and gVisor (`runsc`) or
   Firecracker; secrets from a secret store (not env files); the README "Production swaps" (JWKS/RS256 auth, S3 with
   bucket notifications instead of SeaweedFS + `adapter/`, CDN download domain, managed Kafka/Postgres/ES/Redis);
   `migrate` as a pre-deploy job; `api-internal` + `operator-web` on an internal network only (invariant 11).
-- Artifacts in their own bucket (parked behind the no-network sandbox): the extract worker's storage key can write
+- **Runbook gaps** (`docs/RUNBOOK.md` "Gaps"): no orphaned-object sweep, no retry-a-failed-file or DLQ-replay command.
+- **Search quality:** `make search-eval` (12 docs EN/DE, 22 queries). Baseline 2026-11-03, hit@1 keyword 55% / vector
+  86% / hybrid 82%; cross-lingual 0 / 50 / 50%. Open: hybrid trails vector alone (RRF gives a wrong keyword match
+  equal weight), and "Wie viele Urlaubstage habe ich?" misses the English leave policy in every mode. Grow the
+  corpus with real documents before tuning fusion weights.
+- **Artifacts in their own bucket** (parked behind the no-network sandbox): the extract worker's storage key can write
   all of `uploads-clean`, so a worker compromise could replace a scanned file that others download. With an
   `uploads-artifacts` bucket it would only read clean files. Touches the API's dedupe copy, index, deleter and existing
   artifacts (move, or read both during a transition).
-- Production swaps listed in README (JWKS auth, S3 + bucket notifications, CDN download domain,
-  managed Kafka/Postgres/ES/Redis, gVisor sandbox for extraction).
-- Product ideas not built yet: connectors (Drive/SharePoint/Slack), share links, groups/teams,
-  SCIM, retention/legal hold, PII detection, webhooks/API keys, usage metering, reranker.
+- **A git remote**, so CI runs (see "Unverified").
+
+### Deferred until load shows a need
+
+From the design review 2026-11-02 (`docs/DESIGN_REVIEW_2026-11.md`; items 1, 2, 3, 5 and 8 are done):
+
+- 4: partition the audit log. 6: PgBouncer / a read replica. 7: shared identity invalidation, a Redis refresh
+  cache (it would also remove the need for sticky sessions, see "Unverified": OIDC), purge as a job.
+- 9, smaller points: distributed tracing (OpenTelemetry; trace ids exist in logs and messages only); sharing
+  needs the recipient's prior sign-in (SCIM or invitations, see the product ideas); a share change rewrites all of a
+  file's chunks (store ACLs per file or batch, if share changes become frequent); search fetches 250 chunks per
+  query to keep pages consistent (measure the latency on the real cluster).
+- A dedicated index (behind a per-tenant alias) for the few largest tenants, everyone else on the shared routed
+  index (`ES_ROUTE_BY_TENANT`). Trigger: one tenant holds over ~10–20% of the chunks, or one shard is much
+  larger/busier than the rest (`_cat/shards`, per-shard search latency). Not per-tenant aliases for everyone
+  (cluster metadata grows with tenants).
+
+### Ideas, and decided against
+
+- Not built yet: in-browser PDF preview; connectors (Drive/SharePoint/Slack), share links, groups/teams, SCIM,
+  retention/legal hold, PII detection, webhooks/API keys, usage metering, reranker.
+- Decided against for now: upload notifications over SSE. Polling is per tab, only while uploads process,
+  batched (≤100 ids) and backs off 1.5→10 s; SSE would need Postgres NOTIFY, an async streaming API endpoint,
+  a Next relay and a fallback. Revisit only if real polling load shows up.
 
 ## Security audits
 
@@ -143,5 +151,4 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
   `npm audit`: `next-auth` beta.25 → beta.32 (`@auth/core` 0.41.3) for its email-provider / `getToken()` advisories
   (neither used here). Left open, not exploitable here: `postcss` (high) bundled by Next 15 (8.4.31): build-time,
   only our own CSS; the fix is Next 16 (major). Dev-only moderates (`minimatch` ReDoS via eslint, typescript-eslint,
-  openapi-typescript): tooling over our own files. Re-run: `uvx pip-audit -r <(uv export --frozen --no-dev
-  --no-emit-project --format requirements-txt) --no-deps --disable-pip` and `npm audit --omit=dev`.
+  openapi-typescript): tooling over our own files. Re-run: the commands in CLAUDE.md "Security audits".
