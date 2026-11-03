@@ -416,14 +416,20 @@ class UploadService:
             raise Conflict("only uploads that haven't completed can be canceled", code="not_pending")
         if rec.uploaded_by != user.user_id:
             raise Forbidden("only the uploader can cancel this upload")
-        self._abort(rec)
-        self.store.delete(self.s.untrusted_bucket, rec.object_key)
+        # The database first, conditionally: verification may have finished since the check above,
+        # and then the version is in the pipeline and its bytes must stay. Storage after that (the
+        # deleter worker repeats it from the outbox message if this fails).
         if rec.version == 1:
             msg = deletion_message(self.s.topics.deleted, file_id, [rec], scope="file")
             self.repo.delete_file(file_id, outbox=[msg], reason="upload canceled", reason_code=ReasonCode.CANCELED)
         else:
-            self.repo.transition(file_id, [FileStatus.PENDING], FileStatus.DELETED, version=rec.version,
-                                 reason="upload canceled", reason_code=ReasonCode.CANCELED, updated_at=self.clock())
+            msg = deletion_message(self.s.topics.deleted, file_id, [rec], scope="version")
+            if not self.repo.transition(file_id, [FileStatus.PENDING], FileStatus.DELETED, outbox=[msg],
+                                        version=rec.version, reason="upload canceled",
+                                        reason_code=ReasonCode.CANCELED, updated_at=self.clock()):
+                raise Conflict("only uploads that haven't completed can be canceled", code="not_pending")
+        self._abort(rec)
+        self.store.delete(self.s.untrusted_bucket, rec.object_key)
         self._audit(user, "upload.cancel", file_id, version=rec.version)
         return {"file_id": file_id, "version": rec.version, "status": "canceled"}
 

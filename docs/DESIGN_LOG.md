@@ -272,5 +272,11 @@ Read this before changing architecture.
   would be more exact but needs the partition of each key; the reconciler stays Kafka-free.
 - In a backlog the file is still re-published, just not counted: a message that really was lost
   is recovered even while traffic never stops; behind the original, the copy is a no-op.
+- Fixed the same day (found in the repo audit): "not counted in a backlog" also covered files whose
+  message fails every time (bytes gone, clamd's size limit, an index write ES rejects): re-sent
+  and dead-lettered forever, "processing" forever, quota never released. Now each dead letter
+  counts (`StageRunner.on_dead_letter` → `Reconciler.count_dead_letter`), backlog or not: waiting
+  files never reach the DLQ, so they still never fail. clamd's size refusal became a rejection
+  (`too_large`), and cancel changes the database before it deletes bytes (it raced verification).
 
 ## Known gaps (see CLAUDE.md "Unverified" and "Open items")

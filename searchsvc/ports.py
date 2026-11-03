@@ -302,6 +302,7 @@ class Publisher(Protocol):
 class ScanResult:
     clean: bool
     signature: Optional[str] = None
+    too_large: bool = False  # the scanner refused the size (clamd StreamMaxLength): not scanned
 
 
 class Scanner(Protocol):

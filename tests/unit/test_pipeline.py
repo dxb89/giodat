@@ -410,3 +410,39 @@ def test_reconciler_never_fails_files_waiting_in_a_backlog(c, alice):
         now[0] += c.settings.stuck_after_s + 1
         c.reconciler.run_once()
     assert c.repo.get(rec.file_id).status == FileStatus.FAILED
+
+
+def test_a_file_that_fails_every_time_ends_failed_even_during_a_backlog(c, alice):
+    # e.g. its bytes are gone (cancel raced verification) or ClamAV refuses it every time:
+    # each round dead-letters it, and that counts, though the stage keeps moving other files
+    from searchsvc.adapters.memory import MemoryConsumer
+
+    rec = stuck_file(c, alice)
+    c.store.delete(c.settings.untrusted_bucket, rec.object_key)
+    scan = c.stage_runner("scan", consumer=MemoryConsumer(c.bus, [c.settings.topics.uploaded]),
+                          retry_tiers=(), sleep=lambda s: None)  # no tiers: straight to the DLQ
+    scan.run(max_messages=1)
+    assert c.repo.get(rec.file_id).attempts == 1  # the dead letter counted
+    now = [rec.updated_at]
+    c.reconciler.clock = lambda: now[0]
+    for n in range(c.settings.max_stage_attempts + 2):
+        now[0] += c.settings.stuck_after_s + 1
+        scanned_at(c, alice, f"other{n}.txt", now[0] - 10)  # a backlog: the stage keeps moving
+        c.reconciler.run_once()
+        c.relay.run_once()
+        scan.run(max_messages=10)
+    after = c.repo.get(rec.file_id)
+    assert after.status == FileStatus.FAILED and "stuck in uploaded" in after.reason
+    assert [m["value"]["file_id"] for m in c.bus.messages(c.settings.topics.dlq)].count(rec.file_id) == \
+        c.settings.max_stage_attempts  # dead-lettered max times, then failed: not forever
+
+
+def test_a_file_the_scanner_refuses_as_too_large_is_rejected_at_once(c, alice):
+    # MAX_FILE_BYTES above clamd's StreamMaxLength: a clear rejection, not retries until the DLQ
+    from searchsvc.ports import ScanResult
+
+    rec = upload(c, alice, "big.txt", b"text the scanner won't take")
+    c.scan_stage.scanner.scan = lambda chunks: ScanResult(clean=False, too_large=True)
+    c.scan_stage.handle(payload(rec))
+    after = c.repo.get(rec["file_id"])
+    assert after.status == FileStatus.REJECTED and after.reason_code == "too_large"

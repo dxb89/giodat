@@ -14,11 +14,10 @@ and it isn't a durable store of record.
 from __future__ import annotations
 
 import time
-from dataclasses import asdict
 from datetime import date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Callable, Optional
 
-from .domain import COUNTERS, SNAPSHOTS, UsageDay, ValidationError
+from .domain import COUNTERS, SNAPSHOTS, ValidationError
 
 if TYPE_CHECKING:  # for annotations only
     from .ports import AdminRepo
@@ -69,7 +68,3 @@ class UsageService:
         totals = {k: sum(p[k] for p in points) for k in COUNTERS}
         return {"tenant_id": tenant_id, "days": days, "since": since.isoformat(), "until": until.isoformat(),
                 "points": points, "totals": totals, "latest": {k: points[-1][k] for k in SNAPSHOTS}}
-
-
-def usage_row(d: UsageDay) -> dict:
-    return asdict(d)

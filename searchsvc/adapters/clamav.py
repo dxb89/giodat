@@ -36,10 +36,12 @@ class ClamdScanner:
 def parse_reply(reply: str) -> ScanResult:
     """'stream: OK' | 'stream: <Signature> FOUND' | '<msg> ERROR'."""
     reply = reply.strip()
+    if reply.endswith("ERROR") and "size limit exceeded" in reply:
+        # the same answer on every retry: a verdict about this file, not an outage
+        # (MAX_FILE_BYTES is above clamd's StreamMaxLength: raise both together)
+        return ScanResult(clean=False, too_large=True)
     if reply.endswith("ERROR"):
-        # e.g. "INSTREAM size limit exceeded" -> raise so the runner retries/DLQs;
-        # raise clamd's StreamMaxLength to match MAX_FILE_BYTES
-        raise RuntimeError(f"clamd error: {reply}")
+        raise RuntimeError(f"clamd error: {reply}")  # anything else: retried, then DLQ
     if reply.endswith("FOUND"):
         signature = reply.split(":", 1)[-1].strip()[: -len("FOUND")].strip()
         return ScanResult(clean=False, signature=signature)

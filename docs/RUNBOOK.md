@@ -101,8 +101,8 @@ Each entry has `stage`, `error`, `trace`, `attempts` and the original `value`. F
 dependency, a config error), then:
 
 - **Files still in a stage** (`uploaded`, `scanned`, `extracted`) are re-published by the reconciler
-  after `STUCK_AFTER_S`, up to `MAX_STAGE_ATTEMPTS` times while their stage has stopped moving. Fix
-  within that window and they finish by themselves.
+  after `STUCK_AFTER_S`. Each dead letter counts as an attempt; after `MAX_STAGE_ATTEMPTS` the file is
+  marked `failed`. Fix the cause before that and they finish by themselves.
 - **Files marked `failed`** (`reason_code` `stuck` or a stage's verdict) stay failed: there is no
   "retry this file" command. The user uploads again (a failed upload doesn't block it as a duplicate).
 - **Dead-lettered `acl` / `deleted` messages:** rebuild the index; for deletes, see "Gaps".

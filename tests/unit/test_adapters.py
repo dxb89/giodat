@@ -61,9 +61,12 @@ def test_clamd_found():
     assert not result.clean and result.signature == "Eicar-Signature"
 
 
-def test_clamd_error_raises():
-    with pytest.raises(RuntimeError):
-        parse_reply("INSTREAM size limit exceeded. ERROR")
+def test_clamd_errors():
+    # a size refusal is the same on every retry: a verdict about the file, not an outage
+    result = parse_reply("INSTREAM size limit exceeded. ERROR")
+    assert result.too_large and not result.clean
+    with pytest.raises(RuntimeError):  # anything else is retried
+        parse_reply("Can't allocate memory ERROR")
     with pytest.raises(RuntimeError):
         parse_reply("gibberish")
 

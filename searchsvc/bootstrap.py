@@ -7,6 +7,7 @@ from functools import cached_property
 from typing import TYPE_CHECKING, Any, Callable, Optional, Sequence
 
 from .config import Settings
+from .domain import FileStatus
 from .finalizer import Finalizer, Housekeeper, OutboxRelay, Reconciler
 from .identity import IdentityService
 from .pipeline import ExtractStage, IndexStage, ScanStage
@@ -164,8 +165,14 @@ class Container:
         s = self.settings
         kw: dict[str, Any] = {"retry_tiers": s.retry_tiers, "quick_retries": s.quick_retries,
                               "quick_backoff_s": s.quick_backoff_s}
+        if name in self.STAGE_INPUT:  # pipeline stages: a dead letter counts as a failed attempt
+            status = self.STAGE_INPUT[name]
+            kw["on_dead_letter"] = lambda value: self.reconciler.count_dead_letter(status, value)
         kw.update(overrides)
         return StageRunner(name, consumer, handler, self.bus, s.topics.dlq, **kw)
+
+    # the status a stage's input files are in
+    STAGE_INPUT = {"scan": FileStatus.UPLOADED, "extract": FileStatus.SCANNED, "index": FileStatus.EXTRACTED}
 
     def retrier(self, consumer: Optional[Consumer] = None, **overrides: Any):
         """Sends messages from the retry tier topics back to their stage when due."""

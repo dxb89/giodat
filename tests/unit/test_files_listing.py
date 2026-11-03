@@ -157,3 +157,26 @@ def test_reason_codes_across_pipeline(c):
     c.finalizer.finalize(rec.file_id)
     assert c.repo.get(rec.file_id).reason_code == ReasonCode.EXPIRED
     assert set(ReasonCode.ALL) >= {ReasonCode.MALWARE, ReasonCode.NO_TEXT, ReasonCode.CANCELED}
+
+
+def test_cancel_that_loses_the_race_with_verification_keeps_the_version(c):
+    # the status check passes, then verification finishes before cancel's own transition:
+    # the version is in the pipeline, so its bytes must stay and the client must hear 409
+    ids = setup(c)
+    v2 = c.uploads.new_version(BOB, ids["bobs"], init_body("d-bobs.txt", b"bob v2 text"), None, None)
+    c.store.upload_post(v2["upload"], b"bob v2 text")
+    c.uploads.complete(BOB, ids["bobs"])
+    real_require = c.uploads._require
+
+    def require_then_verify(user, file_id, **kw):
+        role_rec = real_require(user, file_id, **kw)  # still pending here...
+        c.finalizer.finalize(file_id, v2["version"])  # ...verified right after
+        return role_rec
+
+    c.uploads._require = require_then_verify
+    with pytest.raises(Conflict) as err:
+        c.uploads.cancel(BOB, ids["bobs"])
+    assert err.value.code == "not_pending"
+    rec = c.repo.get(ids["bobs"], v2["version"])
+    assert rec.status == FileStatus.UPLOADED
+    assert c.store.head(c.settings.untrusted_bucket, rec.object_key) is not None  # bytes kept for the scan

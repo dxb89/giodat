@@ -128,6 +128,8 @@ class Reconciler:
       stuck_after_s): then the file is waiting in a backlog, not lost. Re-publish it
       anyway (in case it was lost; behind the original it's a no-op) but don't count
       it, so a long backlog (a folder drop, CPU-bound embedding) never fails files.
+      A message the stage dead-lettered does count (`count_dead_letter`): a file
+      that fails every time ends failed even while other files flow.
     """
 
     def __init__(self, settings: Settings, repo: FileRepo, finalizer: Finalizer,
@@ -136,6 +138,13 @@ class Reconciler:
         self.repo = repo
         self.finalizer = finalizer
         self.clock = clock
+
+    def count_dead_letter(self, status: FileStatus, payload: dict) -> None:
+        """A stage gave up on this file's message (DLQ): one failed attempt. Files only
+        waiting in a backlog never get here, so they're never failed for it."""
+        rec = self.repo.get(payload["file_id"], payload.get("version"))
+        if rec is not None and not rec.deleted and rec.status == status:
+            self.repo.transition(rec.file_id, [status], status, version=rec.version, attempts=rec.attempts + 1)
 
     def _stage_topics(self) -> dict[FileStatus, str]:
         t = self.s.topics
@@ -163,14 +172,14 @@ class Reconciler:
             busy = bool(stale) and self.repo.progressed_past(status, now - self.s.stuck_after_s)
             for rec in stale:
                 counts["stuck"] += 1
-                if busy:
-                    counts["backlog"] += 1
-                elif rec.attempts >= self.s.max_stage_attempts:
+                if rec.attempts >= self.s.max_stage_attempts:
                     if self.repo.transition(rec.file_id, [status], FileStatus.FAILED, version=rec.version,
                                             updated_at=now, reason_code=ReasonCode.STUCK,
                                             reason=f"stuck in {status.value} after {rec.attempts} retries"):
                         counts["failed"] += 1
                     continue
+                if busy:
+                    counts["backlog"] += 1
                 msg = uploaded_message(topic, rec) if status == FileStatus.UPLOADED else \
                     stage_message(topic, rec.file_id, rec.version)
                 # same-status transition: bumps attempts (not in a backlog) + updated_at, only if still stuck

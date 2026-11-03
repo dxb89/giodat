@@ -38,6 +38,9 @@ class StageRunner:
                              moves on instead of sleeping on one bad message; the
                              retrier sends it back here when it's due. After the
                              last tier -> DLQ (the reconciler is the backstop).
+    - every DLQ entry calls `on_dead_letter(value)`: the reconciler counts it as a
+      failed attempt (a file that fails every time must end failed, even while the
+      stage keeps moving other files).
 
     Retried messages can overtake newer ones for the same file. That's fine:
     every handler re-reads the file's state and no-ops if it moved on.
@@ -46,8 +49,10 @@ class StageRunner:
     def __init__(self, name: str, consumer: Consumer, handler: Callable[[dict], object],
                  publisher: Publisher, dlq_topic: str, retry_tiers: Sequence[RetryTier] = (),
                  quick_retries: int = 2, quick_backoff_s: float = 0.2,
-                 sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.time):
+                 sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.time,
+                 on_dead_letter: Optional[Callable[[dict], None]] = None):
         self.name = name
+        self.on_dead_letter = on_dead_letter
         self.consumer = consumer
         self.handler = handler
         self.publisher = publisher
@@ -125,6 +130,11 @@ class StageRunner:
             "failed_at": self.clock(),
         })
         self.publisher.flush()
+        if self.on_dead_letter is not None and isinstance(value, dict):
+            try:
+                self.on_dead_letter(value)
+            except Exception:  # noqa: BLE001 - it's in the DLQ already; the reconciler is the backstop
+                log.warning("%s: couldn't count the dead letter", self.name, exc_info=True)
 
     def run(self, poll_timeout: float = 1.0, max_messages: Optional[int] = None) -> int:
         handled = 0

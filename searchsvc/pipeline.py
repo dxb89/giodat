@@ -102,7 +102,9 @@ class ScanStage(_Stage):
         problem = self._content_problem(rec, data)
         if problem is None:
             result = self.scanner.scan(_iter_slices(data))
-            if not result.clean:
+            if result.too_large:
+                problem = (ReasonCode.TOO_LARGE, "too large for the virus scanner")
+            elif not result.clean:
                 problem = (ReasonCode.MALWARE, f"malware detected: {result.signature or 'unknown'}")
         if problem:
             self._quarantine(rec, *problem)
