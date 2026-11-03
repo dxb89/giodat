@@ -178,7 +178,10 @@ domain (pure)   domain.py, messages.py, prompting.py; shared + dependency-free: 
   import adapters; no import cycles. Don't loosen a rule there to make a change pass: move the code instead.
 - What the test can't see, check yourself: **business rules and authorisation live in services**, never in
   routes (a route calls one public service method: no `c.repo`, no `c.x._private()`; e.g. file activity
-  goes through `UploadService.activity`, which checks the role); a new external system means a port +
+  goes through `UploadService.activity`, which checks the role). **File access has one policy:**
+  `access.py` (`file_access` / `require_file`: 404 if they can't see it, 403 if they may not do it); every
+  service checks through it. Role checks take the resolved `Identity` (`TenantAdmin`, `AuditService.query`),
+  never a flag a route computed. A new external system means a port +
   an adapter (+ the memory twin), injected in `bootstrap.py`; a service needing another service gets it
   injected, and shared helpers live in their own module (like `embedding_check.py`), not in another service.
 - Next apps: browser code reaches the API only through server actions; `lib/api.ts` is `server-only`

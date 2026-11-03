@@ -6,12 +6,12 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING, Callable, Optional
 
+from .access import require_file
 from .config import Settings
 from .domain import (
     AccountStatus,
     Conflict,
     FileRecord,
-    Forbidden,
     NotFound,
     Share,
     User,
@@ -39,14 +39,7 @@ class ShareService:
         self.audit = audit
 
     def _owned(self, user: User, file_id: str) -> FileRecord:
-        rec = self.repo.get(file_id)
-        if not rec or rec.deleted or rec.tenant_id != user.tenant_id:
-            raise NotFound("file not found")
-        if rec.owner_id != user.user_id:
-            if self.repo.share_role(file_id, user.user_id) is None:
-                raise NotFound("file not found")  # can't see it: don't leak existence
-            raise Forbidden("only the owner can manage sharing")
-        return rec
+        return require_file(self.repo, user, file_id, owner=True, owner_only="only the owner can manage sharing")[1]
 
     def share(self, user: User, file_id: str, body: dict) -> dict:
         self._owned(user, file_id)

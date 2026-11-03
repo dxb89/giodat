@@ -16,6 +16,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Callable, Optional
 
 from . import metrics
+from .access import file_access, require_file
 from .config import Settings
 from .domain import (
     Conflict,
@@ -87,25 +88,12 @@ class UploadService:
             self.audit.record(user, action, file_id=file_id, **details)
 
     # ------------------------------------------------------------ access
+    # the policy itself is in access.py (shared with sharing); these bind this service's repo
     def access(self, user: User, file_id: str) -> tuple[Role, FileRecord]:
-        """(role, latest version) or NotFound."""
-        rec = self.repo.get(file_id)
-        if rec is None or rec.deleted or rec.tenant_id != user.tenant_id:
-            raise NotFound("file not found")
-        if rec.owner_id == user.user_id:
-            return Role.OWNER, rec
-        role = self.repo.share_role(file_id, user.user_id)
-        if role is None:
-            raise NotFound("file not found")
-        return Role(role), rec
+        return file_access(self.repo, user, file_id)
 
     def _require(self, user: User, file_id: str, write: bool = False, owner: bool = False) -> tuple[Role, FileRecord]:
-        role, rec = self.access(user, file_id)
-        if owner and role != Role.OWNER:
-            raise Forbidden("only the owner can do this")
-        if write and not role.can_write:
-            raise Forbidden("you have view-only access to this file")
-        return role, rec
+        return require_file(self.repo, user, file_id, write=write, owner=owner)
 
     # ------------------------------------------------------------ new file
     def init_upload(self, user: User, body: dict, idempotency_key: Optional[str]) -> dict:

@@ -442,7 +442,7 @@ def create_app(container: Container) -> FastAPI:
                   until: Optional[float] = Query(default=None, description="unix seconds"),
                   limit: int = Query(default=50, ge=1, le=200), cursor: Optional[str] = None,
                   user: User = Depends(rate_limit("read")), c: Container = Depends(get_container)):
-        return c.audit.query(user, is_admin=request.state.identity.is_admin, file_id=file_id, actor_id=actor,
+        return c.audit.query(request.state.identity, file_id=file_id, actor_id=actor,
                              action=action, since=since, until=until, limit=limit, cursor=cursor)
 
     # ---------------------------------------------------------------- tenant admin (own tenant)

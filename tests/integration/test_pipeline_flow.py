@@ -139,5 +139,5 @@ def test_collaboration_journey(c):
     answer = c.ask.ask(carol, "Where does the quokka service store data?")
     assert "Postgres" in answer["answer"] and answer["citations"][0]["version"] == 3
 
-    actions = [e["action"] for e in c.audit.query(admin, is_admin=True, file_id=fid, limit=200)["events"]]
+    actions = [e["action"] for e in c.audit.query(c.identity.resolve(admin), file_id=fid, limit=200)["events"]]
     assert {"file.upload_started", "share.grant", "version.upload_started", "version.restore"} <= set(actions)

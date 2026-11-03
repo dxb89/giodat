@@ -21,6 +21,7 @@ from .domain import AuditEvent, Forbidden, User, decode_cursor, encode_cursor
 from .obs import current_trace_id
 
 if TYPE_CHECKING:  # for annotations only
+    from .identity import Identity
     from .ports import AuditRepo
 
 log = logging.getLogger(__name__)
@@ -57,12 +58,13 @@ class AuditService:
         """Operator/system actions (admin CLI, retention)."""
         self.record(User(user_id="system", tenant_id=tenant_id), action, file_id=file_id, **details)
 
-    def query(self, user: User, *, is_admin: bool, file_id: Optional[str] = None, actor_id: Optional[str] = None,
+    def query(self, ident: Identity, *, file_id: Optional[str] = None, actor_id: Optional[str] = None,
               action: Optional[str] = None, since: Optional[float] = None, until: Optional[float] = None,
               limit: int = 50, cursor: Optional[str] = None) -> dict:
-        if not is_admin:
+        """The caller's tenant's log; the role check is here, from the resolved identity (like TenantAdmin)."""
+        if not ident.is_admin:
             raise Forbidden("the audit log needs the tenant admin role")
-        return self._page(user.tenant_id, file_id=file_id, actor_id=actor_id, action=action,
+        return self._page(ident.user.tenant_id, file_id=file_id, actor_id=actor_id, action=action,
                           since=since, until=until, limit=limit, cursor=cursor)
 
     def file_activity(self, user: User, file_id: str, limit: int = 50, cursor: Optional[str] = None) -> dict:

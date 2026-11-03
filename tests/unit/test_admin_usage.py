@@ -75,7 +75,7 @@ def test_purge_requires_typed_confirmation_and_is_audited(c):
         c.tenant_admin.purge_user(i["root"], "bob", confirm="yes")
     out = c.tenant_admin.purge_user(i["root"], "bob", confirm="bob")
     assert out["files_deleted"] == 1 and c.repo.get(fid).deleted
-    events = c.audit.query(ADMIN, is_admin=True, actor_id="root")["events"]
+    events = c.audit.query(c.identity.resolve(ADMIN), actor_id="root")["events"]
     assert {"admin.user_purge", "admin.user_deactivated"} <= {e["action"] for e in events}
 
 

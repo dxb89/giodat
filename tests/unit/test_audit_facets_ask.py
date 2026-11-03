@@ -42,7 +42,7 @@ def test_actions_are_audited_with_actor_file_and_trace(c):
         c.uploads.download_url(ALICE, ids["a_txt"])
     c.search.search(ALICE, "kraken")
     c.uploads.delete(ALICE, ids["a_pdf"])
-    log = c.audit.query(ADMIN, is_admin=True)["events"]
+    log = c.audit.query(c.identity.resolve(ADMIN))["events"]
     actions = [e["action"] for e in log]
     assert actions[:3] == ["file.delete", "search", "file.download"]  # newest first
     download = log[2]
@@ -55,10 +55,10 @@ def test_actions_are_audited_with_actor_file_and_trace(c):
 def test_audit_requires_admin_and_is_tenant_scoped(c):
     corpus(c)
     with pytest.raises(Forbidden):
-        c.audit.query(ALICE, is_admin=False)
+        c.audit.query(c.identity.resolve(ALICE))
     tenants = {e.tenant_id for e in c.repo.audit}
     assert tenants == {"acme", "evilcorp"}
-    events = c.audit.query(ADMIN, is_admin=True, limit=200)["events"]
+    events = c.audit.query(c.identity.resolve(ADMIN), limit=200)["events"]
     assert all(e["actor"] != "eve" for e in events)
 
 
@@ -66,23 +66,24 @@ def test_audit_filters_and_cursor_pagination(c):
     ids = corpus(c)
     for _ in range(5):
         c.uploads.download_url(ALICE, ids["a_txt"])
-    page1 = c.audit.query(ADMIN, is_admin=True, action="file.download", limit=2)
-    page2 = c.audit.query(ADMIN, is_admin=True, action="file.download", limit=2, cursor=page1["next_cursor"])
+    page1 = c.audit.query(c.identity.resolve(ADMIN), action="file.download", limit=2)
+    page2 = c.audit.query(c.identity.resolve(ADMIN), action="file.download", limit=2, cursor=page1["next_cursor"])
     ids1 = [e["id"] for e in page1["events"]]
     ids2 = [e["id"] for e in page2["events"]]
     assert len(ids1) == 2 and len(ids2) == 2 and max(ids2) < min(ids1)
-    by_actor = c.audit.query(ADMIN, is_admin=True, actor_id="bob")["events"]
+    by_actor = c.audit.query(c.identity.resolve(ADMIN), actor_id="bob")["events"]
     assert by_actor and all(e["actor"] == "bob" for e in by_actor)
     with pytest.raises(ValidationError):
-        c.audit.query(ADMIN, is_admin=True, cursor="garbage!")
+        c.audit.query(c.identity.resolve(ADMIN), cursor="garbage!")
 
 
 def test_file_activity_and_admin_actions(c):
     ids = corpus(c)
     activity = c.audit.file_activity(BOB, ids["b_docx"])["events"]
     assert {e["action"] for e in activity} >= {"file.upload_started", "share.grant"}
+    admin = c.identity.resolve(ADMIN)  # a session from before the suspension (a new one is refused)
     c.admin.set_tenant_status("acme", __import__("searchsvc.domain", fromlist=["TenantStatus"]).TenantStatus.SUSPENDED)
-    last = c.audit.query(ADMIN, is_admin=True, limit=1)["events"][0]
+    last = c.audit.query(admin, limit=1)["events"][0]
     assert last["action"] == "admin.tenant_suspended" and last["actor"] == "system"
 
 
@@ -189,7 +190,7 @@ def test_ask_validation_and_audit(c):
     with pytest.raises(ValidationError):
         c.ask.ask(ALICE, "x" * 1001)
     c.ask.ask(ALICE, "kraken launch date?")
-    assert c.audit.query(ADMIN, is_admin=True, action="ask")["events"][0]["details"]["question"] == \
+    assert c.audit.query(c.identity.resolve(ADMIN), action="ask")["events"][0]["details"]["question"] == \
         "kraken launch date?"
 
 
