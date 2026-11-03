@@ -507,6 +507,14 @@ class UploadService:
         self._audit(user, "version.restore", file_id, version=rec.version, restored_from=version)
         return self._reload(file_id, rec.version).public()
 
+    # ------------------------------------------------------------ activity
+    def activity(self, user: User, file_id: str, limit: int = 50, cursor: Optional[str] = None) -> dict:
+        """Who did what to this file: owner and editors only (viewers get 403, others 404)."""
+        self._require(user, file_id, write=True)
+        if self.audit is None:
+            return {"events": [], "next_cursor": None}
+        return self.audit.file_activity(user, file_id, limit=limit, cursor=cursor)
+
     # ------------------------------------------------------------ delete
     def delete_version(self, user: User, file_id: str, version: int) -> dict:
         self._require(user, file_id, owner=True)

@@ -137,7 +137,7 @@ def test_the_query_is_embedded_as_a_query(svc):
 
 
 def test_vector_search_is_off_while_the_index_holds_another_models_vectors(svc):
-    from searchsvc.search import EmbeddingCheck
+    from searchsvc.embedding_check import EmbeddingCheck
 
     now = [0.0]
     svc.check = EmbeddingCheck(svc.index, svc.embedder, ttl_s=60, clock=lambda: now[0])

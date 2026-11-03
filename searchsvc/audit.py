@@ -66,7 +66,7 @@ class AuditService:
                           since=since, until=until, limit=limit, cursor=cursor)
 
     def file_activity(self, user: User, file_id: str, limit: int = 50, cursor: Optional[str] = None) -> dict:
-        """Caller must already be authorised for the file (owner/editor)."""
+        """No access check here: call it through `UploadService.activity`, which checks the role."""
         return self._page(user.tenant_id, file_id=file_id, limit=limit, cursor=cursor)
 
     def _page(self, tenant_id: str, limit: int, cursor: Optional[str], **filters) -> dict:

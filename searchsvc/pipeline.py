@@ -31,7 +31,7 @@ from .messages import deletion_message, stage_message
 from .ports import Embedder, Extractor, FileRepo, ObjectStore, OcrEngine, Scanner, SearchIndex
 
 if TYPE_CHECKING:  # for annotations only
-    from .search import EmbeddingCheck
+    from .embedding_check import EmbeddingCheck
 
 log = logging.getLogger(__name__)
 

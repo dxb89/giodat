@@ -284,3 +284,14 @@ def test_deleting_a_pending_version_that_verification_just_took_is_refused(c):
     assert err.value.code == "not_pending"
     drain(c)
     assert c.repo.get(fid).current_version == v2  # it went live: refusing was the truth
+
+
+def test_file_activity_is_authorised_in_the_service(c):
+    # the check lives in UploadService.activity, not in the API route: any caller gets it
+    fid = setup_file(c)
+    assert c.uploads.activity(ALICE, fid)["events"]  # owner
+    assert c.uploads.activity(BOB, fid)["events"]  # editor
+    with pytest.raises(Forbidden):
+        c.uploads.activity(CAROL, fid)  # viewer: can see the file, not its history
+    with pytest.raises(NotFound):
+        c.uploads.activity(User("mallory", "acme"), fid)  # can't see it at all

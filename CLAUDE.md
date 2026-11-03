@@ -159,6 +159,31 @@ Always run the unit + integration suite, `make lint` and `make typecheck` after 
     `middleware.ts` run on the Node.js runtime so middleware and pages share that cache (`refresherFromEnv`
     keeps it on `globalThis`); on the edge runtime both would present the token and the IdP rejects one.
 
+## Layered architecture
+
+Check every code change against these layers (dependencies only point down):
+
+```
+entry points    api.py (routes: parse, call one service, shape the response), __main__.py (CLI, workers)
+composition     bootstrap.py: the only place that picks adapters and wires services
+services        uploads, finalizer, pipeline, search, ask, sharing, identity, audit, admin, usage, ...
+ports           ports.py: the interfaces services use (repos, store, index, embedder, bus, ...)
+adapters        adapters/*: implement a port; postgres + memory mirror each other (invariant 9)
+domain (pure)   domain.py, messages.py, prompting.py; shared + dependency-free: config, obs, metrics
+```
+
+- `tests/unit/test_layers.py` enforces the import rules from the source (runs with the suite): the domain
+  and ports stay pure; services never import an adapter or an infrastructure library (only `auth` may
+  import `jwt`); adapters import only ports, domain and the shared modules; only `bootstrap` / `__main__`
+  import adapters; no import cycles. Don't loosen a rule there to make a change pass: move the code instead.
+- What the test can't see, check yourself: **business rules and authorisation live in services**, never in
+  routes (a route calls one public service method: no `c.repo`, no `c.x._private()`; e.g. file activity
+  goes through `UploadService.activity`, which checks the role); a new external system means a port +
+  an adapter (+ the memory twin), injected in `bootstrap.py`; a service needing another service gets it
+  injected, and shared helpers live in their own module (like `embedding_check.py`), not in another service.
+- Next apps: browser code reaches the API only through server actions; `lib/api.ts` is `server-only`
+  (invariant 12).
+
 ## Security audits
 
 Every security review or audit covers these seven server-side classes explicitly, one by one, and reports

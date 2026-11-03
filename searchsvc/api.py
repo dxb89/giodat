@@ -430,8 +430,7 @@ def create_app(container: Container) -> FastAPI:
     def file_activity(file_id: str = FileId, limit: int = Query(default=50, ge=1, le=200),
                       cursor: Optional[str] = None, user: User = Depends(rate_limit("read")),
                       c: Container = Depends(get_container)):
-        c.uploads._require(user, file_id, write=True)
-        return c.audit.file_activity(user, file_id, limit=limit, cursor=cursor)
+        return c.uploads.activity(user, file_id, limit=limit, cursor=cursor)
 
     @app.get("/v1/audit", tags=["audit"], responses=ERRORS,
              summary="Tenant audit log (needs the tenant admin role in the token)")

@@ -225,7 +225,7 @@ class Container:
 
     @cached_property
     def embedding_check(self):
-        from .search import EmbeddingCheck
+        from .embedding_check import EmbeddingCheck
         return EmbeddingCheck(self.index, self.embedder)
 
     @cached_property

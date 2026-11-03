@@ -306,8 +306,8 @@ def test_extract_skips_pages_whose_ocr_fails(c, alice):
 
 
 def test_index_stage_stops_the_worker_when_the_live_index_holds_another_models_vectors(c, alice):
+    from searchsvc.embedding_check import EmbeddingCheck
     from searchsvc.pipeline import EmbeddingMismatch
-    from searchsvc.search import EmbeddingCheck
 
     c.index_stage.check = EmbeddingCheck(c.index, c.embedder, ttl_s=0)  # re-read every message (a minute, live)
     rec = scanned(c, alice, "doc.txt", b"walrus migration notes")
