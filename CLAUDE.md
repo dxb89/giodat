@@ -49,56 +49,51 @@ behaviour. Then run the unit + integration suite, `make lint` and `make typechec
 
 ## Layout
 
-- `searchsvc/domain.py` — models, statuses, validation, pure helpers (no I/O)
-- `searchsvc/ports.py` — interfaces; every adapter implements one
-- `searchsvc/messages.py` — the event contract: every outbox message is built there (pure)
-- Services: `uploads.py` (files, versions, roles), `finalizer.py` (verification,
-  reconciler, outbox relay, housekeeping), `pipeline.py` (scan/extract/index/acl/delete
-  stages), `search.py` (filters, facets, RRF, access check), `ask.py` (RAG, citations, LLM cap),
-  `prompting.py` (pure: system prompt, fencing of untrusted text),
-  `sharing.py`, `identity.py`, `audit.py`, `admin.py`, `ratelimit.py` (policy + IP guard; buckets via the `RateLimiter` port), `auth.py`
-- `searchsvc/adapters/` — `memory.py` (reference implementation used by tests),
-  `postgres.py`, `s3.py`, `kafka.py`, `elastic.py`, `clamav.py`, `llm.py` (Claude, extractive), `redis.py` (rate limiter), `extractors.py` (+ `extract_child.py`,
-  the rlimit'd extraction subprocess; `extractor_server` = the no-network `extractor` service, `EXTRACT_SOCKET`), `embedder.py`
-  (`HttpEmbedder` → the `embeddings` service, text-embeddings-inference; `HashingEmbedder` for tests)
-- `searchsvc/bootstrap.py` — `Container` wires everything; `Container(settings, memory=True)` for tests;
-  `stage_runner(name)` / `retrier()` build workers with the configured retry policy
-- `searchsvc/worker.py` — `StageRunner` (quick retries → retry tier → DLQ), `RetryRelay` (the retrier;
-  uses `Consumer.hold()` = pause + rewind a partition until due), `PeriodicRunner`
-- `searchsvc/reindex.py` — rebuild the search index from Postgres + artifacts (`repo.list_indexed`, `chunk_documents`,
-  `IndexAdmin` port: create / count / move the alias); `python -m searchsvc reindex --into chunks-v2 [--swap]`
-- `searchsvc/api.py` — FastAPI routes; `__main__.py` — CLI (api / worker <stage> / relay / ...)
-- `migrations/NNN_name.sql` + `searchsvc/migrate.py` — versioned migrations (`schema_migrations`,
-  checksums, advisory lock, one transaction each; `-- migrate: no-transaction` opt-out, exactly one statement). Compose's
-  `migrate` service runs them before anything else starts.
-- `tests/pgfixture.py` — temporary Postgres (TEST_DATABASE_URL → local binaries → testcontainers)
-- `pyproject.toml` + `uv.lock` (Python), `package-lock.json` (npm), `adapter/requirements.in` →
-  hashed `requirements.txt`: builds install only locked versions; `renovate.json` keeps them current
-- `adapter/` — SeaweedFS filer events → S3-style events; `files-proxy/` — nginx download origin;
-  `observability/` — Prometheus config + alert rules (incl. consumer lag via the `kafka-exporter` service); `es/` — index mapping
-- `tests/helpers.py` — `upload()`, `drain()` (runs the whole pipeline in memory), `AsgiClient`
-- `searchsvc/admin.py` — AdminService (actions, CLI) / TenantAdmin (tenant_admin, own tenant) /
-  PlatformAdmin (platform_admin, all tenants); `usage.py` — daily rollups + zero-filled series
-- npm workspaces (root `package.json`): `packages/shared` (`@searchsvc/shared`: `./http`, `./format`,
-  `./types`, `./upload`, `./oidc`, `./auth` (dev tokens, dev-login switch, session token check) — framework-free, strict-tsc'd and unit-tested with `tsx --test`)
-- `packages/shared/src/upload/` — `UploadQueue` state machine (hash → init → POST/multipart transfer →
-  complete → batched status polling; progress-only changes emit at most every 100 ms, unchanged items keep
-  their snapshot object so `UploadRow` (`React.memo`) skips them), `transport.ts` (XHR), `store.ts` (IndexedDB resume), `errors.ts`
-  (reason_code → message). `queue.test.ts` drives it against a fake server/transport.
-- `apps/web/` — end-user Next.js 15 app (:3001): upload widget, my files, shared, file detail
-  (versions/sharing/activity), search with facets, ask. `app/actions.ts` = all server actions.
-- `apps/web/e2e/` — Playwright specs + `fixtures.ts` (dev-login, `uniqueWord()`, `expectUpload()`,
-  `searchUntilFound()`). Every test is a fresh user in a fresh tenant; selectors are roles/labels/headings
-  plus a few class names (`.upload-row`, `.results`, `.answer`, `.share-list`). Rename those → update fixtures.
-- `.github/workflows/ci.yml` — lock files present/up to date, unit + integration (Postgres required),
-  npm test/typecheck/lint/build; `e2e.yml` — compose up, then pytest e2e + Playwright on every PR
-- `apps/admin-web/` — Next.js 15 + Auth.js v5 admin console; same BFF pattern. Compose runs it as the tenant
-  console (`admin-web`, :3000, public API) and the operator console (`operator-web`, :3002, `api-internal`,
-  `SESSION_MAX_AGE_S`=7200); its Playwright suite uses both (`ADMIN_URL`, `OPERATOR_URL`)
-- `docker-compose.oidc.yml` + `oidc/config.json` — opt-in overlay: mock OIDC provider at `http://oidc.localhost:8090/default`
-  (same URL for browser and containers), API on its JWKS, web apps on SSO; the API takes one key source, so dev login is off there.
-  A second issuer (`/staff`, tenant `platform`, role `platform_admin`) stands in for the staff IdP: `api-internal` + `operator-web` only
-- Both Next apps build from the **repo root** context (`docker build -f apps/<app>/Dockerfile .`)
+**Python service** (`searchsvc/`, in the layers of "Layered architecture"):
+- Entry points: `api.py` (FastAPI routes), `__main__.py` (CLI: api, workers, relay, reconciler, housekeeping,
+  reindex, extractor, migrate, token, admin). Composition: `bootstrap.py` (`Container`; `Container(settings,
+  memory=True)` for tests; `stage_runner(name)` / `retrier()` build workers).
+- Services: `uploads.py` (files, versions, cancel, listing, activity), `access.py` (the file-access policy),
+  `finalizer.py` (verification, reconciler, outbox relay, housekeeping), `pipeline.py` (scan / extract / index / acl /
+  delete stages), `search.py` (filters, facets, RRF, access re-check), `embedding_check.py`, `ask.py` (RAG, citations,
+  LLM cap), `sharing.py`, `identity.py`, `audit.py`, `admin.py` (`AdminService`, `TenantAdmin`, `PlatformAdmin`),
+  `usage.py` (daily rollups), `ratelimit.py` (policy + IP guard), `auth.py`, `reindex.py`, `health.py` (readiness),
+  `worker.py` (`StageRunner`, `RetryRelay`, `PeriodicRunner`).
+- Ports: `ports.py`. Adapters (`adapters/`): `memory.py` (the reference implementation for tests), `postgres.py`,
+  `s3.py`, `kafka.py`, `elastic.py`, `clamav.py`, `redis.py`, `llm.py` (Claude, extractive), `embedder.py`
+  (`HttpEmbedder` → the `embeddings` service; `HashingEmbedder` for tests), `extractors.py` + `extract_child.py`
+  (the sandbox; `extractor_server` = the no-network `extractor` service).
+- Pure: `domain.py` (models, statuses, validation), `messages.py` (every outbox message), `prompting.py` (prompt,
+  fencing). Shared: `config.py` (`Settings`), `obs.py` (JSON logs, trace ids), `metrics.py`.
+- `migrations/NNN_name.sql` + `migrate.py`: versioned migrations (checksums, advisory lock, one transaction each;
+  `-- migrate: no-transaction` opt-out, exactly one statement); compose's `migrate` service runs them first.
+
+**Tests:** `tests/unit` (incl. the static `test_deploy_config.py`, `test_layers.py`, `test_ts_sync.py`),
+`tests/integration`, `tests/e2e` (`test_stack.py`; `search_quality.py` = `make search-eval`); `tests/helpers.py`
+(`upload()`, `drain()` runs the pipeline in memory, `AsgiClient`); `tests/pgfixture.py` (temporary Postgres:
+`TEST_DATABASE_URL` → local binaries → testcontainers).
+
+**Web** (npm workspaces):
+- `packages/shared` (`@searchsvc/shared`: `./http`, `./format`, `./types`, `./upload`, `./oidc`, `./auth`),
+  framework-free and tested with `tsx --test`; `src/upload/` is the upload queue (`UploadQueue`, XHR transport,
+  IndexedDB resume, reason messages).
+- `apps/web`: the user app (:3001): upload, files, sharing, versions, activity, search, ask; `app/actions.ts` = all
+  server actions. `apps/web/e2e`: Playwright + `fixtures.ts`; every test is a fresh user in a fresh tenant; selectors
+  are roles/labels/headings plus `.upload-row`, `.results`, `.answer`, `.share-list` (rename those → update fixtures).
+- `apps/admin-web`: the admin console, run twice by compose: the tenant console (`admin-web`, :3000, public `api`)
+  and the operator console (`operator-web`, :3002, `api-internal`); its Playwright suite uses both.
+- Both apps build from the repo root (`docker build -f apps/<app>/Dockerfile .`).
+
+**Infrastructure:** `docker-compose.yml`; `docker-compose.oidc.yml` + `oidc/config.json` (opt-in mock OIDC provider,
+a second `staff` issuer for the operator console); `seaweedfs/` (per-service identities `s3.json`, CORS, lifecycle
+rules); `es/` (index mapping); `adapter/` (SeaweedFS filer events → S3-style events); `files-proxy/` (nginx download
+origin); `observability/` (Prometheus config + alert rules); `deploy/edge-nginx.conf` (example edge, untested).
+
+**Locks and CI:** `uv.lock`, `package-lock.json`, `adapter/requirements.txt` (hashed); `renovate.json`;
+`.github/workflows/ci.yml` (locks, unit + integration with Postgres, npm checks) and `e2e.yml` (stack + Playwright).
+
+**Docs:** `README.md` (user-facing), `docs/DESIGN_LOG.md` (why), `docs/RUNBOOK.md` (outages), `docs/STATUS.md`
+(verified / open), `docs/DESIGN_REVIEW_2026-11.md`.
 
 ## Invariants — do not break these
 
