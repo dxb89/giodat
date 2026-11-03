@@ -4,7 +4,8 @@ Multi-tenant document search: direct-to-storage uploads → ingestion pipeline
 (scan → extract → chunk → embed → index) → hybrid search, ask-your-documents,
 versioning, sharing, audit log. Python 3.14, FastAPI, Kafka, Postgres,
 Elasticsearch 8.15, SeaweedFS (S3 API), Redis, ClamAV. See `README.md` for the
-user-facing description and `docs/DESIGN_LOG.md` for why things are the way they are.
+user-facing description, `docs/DESIGN_LOG.md` for why things are the way they are, and
+`docs/RUNBOOK.md` for recovering from outages (update it when a recovery path changes).
 
 ## Commands
 
@@ -273,7 +274,8 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
   3 a `reindex` command: **done** (`reindex.py`, README "Rebuilding the search index");
   5 a real embedding service: **done** (`embeddings` service, `multilingual-e5-small`, README "Embeddings"; per-file
   `EMBED_BUDGET_S`); still open: 4 partition the audit log, 6 PgBouncer / read replica, 7 shared identity
-  invalidation, Redis refresh cache, purge as a job (4, 6, 7: when load shows it); 8 recovery runbook (docs only).
+  invalidation, Redis refresh cache, purge as a job (4, 6, 7: when load shows it); 8 recovery runbook: **done**
+  (`docs/RUNBOOK.md`; its "Gaps": no orphaned-object sweep, no retry-a-failed-file or DLQ-replay command).
 - Search quality: `make search-eval` (12 docs EN/DE, 22 queries). Baseline 2026-11-03, hit@1 keyword 55% / vector
   86% / hybrid 82%; cross-lingual 0 / 50 / 50%. Open: hybrid trails vector alone (RRF gives a wrong keyword match
   equal weight), and "Wie viele Urlaubstage habe ich?" misses the English leave policy in every mode. Grow the

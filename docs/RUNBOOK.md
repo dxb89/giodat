@@ -1,0 +1,160 @@
+# Recovery runbook
+
+What to do when something breaks. Commands are for the compose stack (`sudo docker compose ...`);
+in production run the same `python -m searchsvc ...` commands as one-off jobs of the same image,
+with the same environment as the named service.
+
+Two facts make most recoveries simple:
+
+- **Postgres is the source of truth.** Elasticsearch, Kafka and the search results are derived from
+  it (and the artifacts in storage). Anything derived can be rebuilt; Postgres has to be restored.
+- **Every pipeline step is idempotent.** Re-sending a message, re-running a stage or rebuilding the
+  index is always safe. When in doubt, re-run.
+
+## First look
+
+1. `curl -s localhost:8000/readyz`: which dependency is down. Only Postgres makes the API unready;
+   the others show `"ok": false` while the API keeps serving what it can.
+2. Prometheus alerts (http://localhost:9090/alerts) and the table below.
+3. Logs are JSON with a `trace_id`: grep one id to follow a file from upload to indexed
+   (`sudo docker compose logs --no-color | grep <trace_id>`).
+
+| Alert | Means | Go to |
+|---|---|---|
+| `OutboxBacklog` | events aren't reaching Kafka | [Kafka](#kafka-down-or-its-data-lost) |
+| `PipelineDeadLetters`, `FilesFailingAfterRetries` | messages gave up | [Dead letters](#dead-letters-and-failed-files) |
+| `PipelineRetryStorm`, `StageSlow`, `ConsumerLagHigh` | a stage fails or can't keep up | [A stage is stuck or slow](#a-stage-is-stuck-or-slow) |
+| `StorageEventsLost` | storage notifications missing; the reconciler covers it | check `s3-event-adapter` / bucket notifications |
+| `HighErrorRate`, `SearchLatencyHigh` | API errors or slow search | `/readyz`, then the dependency's section |
+| `RateLimiterBackendErrors` | Redis down; limits are off (fail open) | [Redis](#redis-down) |
+| `KafkaLagUnmonitored` | `kafka-exporter` down: lag alerts are blind | restart it |
+
+## Elasticsearch lost or corrupt
+
+Search and ask fail (500/503); uploads, downloads and sharing keep working, and new files queue in
+Kafka until the index is back.
+
+1. Bring up an empty cluster.
+2. Stop the index writers: `sudo docker compose stop worker-index worker-acl worker-deleter`.
+3. Rebuild from Postgres + artifacts and point the `chunks` alias at it:
+   `sudo docker compose run --rm worker-index python -m searchsvc reindex --into chunks-v<N> --swap`
+   (on an empty cluster there's no alias yet: `--swap` creates it). Add `--route-by-tenant --shards N`
+   if the old index was routed (`ES_ROUTE_BY_TENANT=true`).
+4. Start the writers: `sudo docker compose start worker-index worker-acl worker-deleter`. Their queued
+   messages replay idempotently.
+5. Check: `/readyz` (elasticsearch and embedder ok), `make search-eval` or a few searches.
+
+Rate: ~4–7 chunks/s on the CPU embedding service (README "Embeddings"): 100k chunks take hours. The
+report's `missing_artifacts` lists files whose extracted text is gone from storage: those users have
+to upload again.
+
+The same procedure fixes an index that drifted (stale ACLs, chunks of deleted files): rebuild into a
+new index, swap, delete the old one (`curl -X DELETE localhost:9200/<old>`).
+
+## Postgres lost: restore from backup
+
+Postgres holds files, versions, shares, tenants, quota and the audit log. Restore it from your
+backups (the managed service's point-in-time recovery; compose has none: a lost `pg-data` volume
+means starting over). After restoring to time T:
+
+1. Stop every app service first, so nothing writes to the old database meanwhile.
+2. `python -m searchsvc migrate --status` must show nothing pending or changed; `migrate` brings a
+   restore from an older release up to date. Check the services' login still exists in the restored
+   cluster (`searchsvc`, member of `searchsvc_app`; roles are per cluster, not per database).
+3. **Rebuild the search index** (previous section): it holds files and shares from after T that the
+   database no longer knows. Search already hides them (every result is re-checked against Postgres),
+   but facets and ranking are off until the rebuild.
+4. Start the services. Unsent outbox rows from before T are re-published (idempotent); Kafka messages
+   about files from after T find no record and are skipped.
+
+What is lost: everything after T (uploads, new versions, shares, audit events). Files uploaded after T
+stay in storage with no record (orphans: nothing deletes them yet, see "Gaps"). Files deleted after T
+come back as records whose bytes are gone: downloads fail, and `reindex` lists them under
+`missing_artifacts`.
+
+## Kafka down or its data lost
+
+**Down:** the API keeps accepting uploads (events wait in the Postgres outbox; `OutboxBacklog` fires)
+and search keeps working; nothing moves through the pipeline. When Kafka is back the relay sends the
+backlog and the workers catch up. Nothing to do.
+
+**Data lost** (topics recreated, offsets gone): events already marked sent are gone.
+
+1. Recreate the topics: `sudo docker compose run --rm init-topics`.
+2. Files waiting in `uploaded` / `scanned` / `extracted` recover by themselves: the reconciler
+   re-publishes their message after `STUCK_AFTER_S`.
+3. Shares and deletes are not reconciled: their index updates (`files.acl`, `files.deleted`) are lost.
+   Rebuild the index ([above](#elasticsearch-lost-or-corrupt)) so it matches Postgres. Storage objects
+   of files deleted in that window remain (see "Gaps").
+
+## Dead letters and failed files
+
+A message goes to `files.dlq` after the quick retries and every retry tier (`RETRY_TIERS`) failed, or
+at once for a permanent error. Read them:
+
+```
+sudo docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh \
+  --bootstrap-server kafka:9092 --topic files.dlq --from-beginning --timeout-ms 5000
+```
+
+Each entry has `stage`, `error`, `trace`, `attempts` and the original `value`. Fix the cause (a bug, a
+dependency, a config error), then:
+
+- **Files still in a stage** (`uploaded`, `scanned`, `extracted`) are re-published by the reconciler
+  after `STUCK_AFTER_S`, up to `MAX_STAGE_ATTEMPTS` times while their stage has stopped moving. Fix
+  within that window and they finish by themselves.
+- **Files marked `failed`** (`reason_code` `stuck` or a stage's verdict) stay failed: there is no
+  "retry this file" command. The user uploads again (a failed upload doesn't block it as a duplicate).
+- **Dead-lettered `acl` / `deleted` messages:** rebuild the index; for deletes, see "Gaps".
+
+## A stage is stuck or slow
+
+- `ConsumerLagHigh` / `StageSlow` for one stage: is its worker running
+  (`sudo docker compose ps`), and what does it log?
+- **`worker-extract`:** the `extractor` must be healthy (`sudo docker compose ps extractor`). With several
+  extract workers sharing one extractor, `--concurrency` must be at least the worker count (else
+  requests are answered "busy" and retried).
+- **`worker-index` exits with "the search index holds X vectors, but the embedder is Y":** the
+  configured model doesn't match the live index. Either set `EMBEDDING_MODEL` back, or rebuild the
+  index with the new model ([above](#elasticsearch-lost-or-corrupt)). Its messages wait in Kafka.
+- **`worker-index` slow:** embedding is CPU-bound (~4–7 chunks/s for everyone). A large backlog
+  doesn't fail files (the reconciler counts it as `backlog`), it just takes time. More CPU or the
+  service's GPU image helps; more index workers don't.
+- **`worker-scan`:** ClamAV must be up; on first start it loads signatures for minutes.
+
+## Embedding service down
+
+Search answers keyword-only (`searchsvc_search_vector_skipped_total{reason="embedder_error"}`),
+`/readyz` shows `embedder` not ok, indexing is retried. Restart it
+(`sudo docker compose restart embeddings`); it loads the model from its volume. If the volume was lost
+it downloads the model again (~470 MB, needs internet).
+
+## Redis down
+
+Rate limits are off while it's down (`RATE_LIMIT_FAIL_OPEN=true`, `RateLimiterBackendErrors` fires);
+everything else works. Restart it; limits resume. Set `RATE_LIMIT_FAIL_OPEN=false` to refuse requests
+instead (an outage then becomes a full API outage).
+
+## Storage (S3 / SeaweedFS) down
+
+Uploads, downloads and the pipeline stop; search still works (it reads Elasticsearch and Postgres).
+When storage is back, uploads in `pending` are finalized by the reconciler (or expire after
+`PENDING_TTL_S`), and stuck stages are re-published.
+
+## Rotating credentials
+
+| Credential | Who has it | How |
+|---|---|---|
+| Postgres login (`searchsvc`) | every app service | `ALTER ROLE searchsvc PASSWORD '...'`, update `DATABASE_URL`, restart the services one by one (new connections use the new password; open ones keep working until closed). For zero downtime create a second login in `searchsvc_app`, move services to it, drop the old one. |
+| Storage keys | per service (`seaweedfs/s3.json`) | Add the new key to the identity's `credentials` list (an identity can hold several), restart `seaweedfs`, move the service to the new key, then remove the old one. On AWS: a second access key per IAM user, same order. |
+| `JWT_SECRET` (dev, HS256) | `api`, `api-internal`, the web apps' `DEV_JWT_SECRET` | Change all together; every session and token becomes invalid, everyone signs in again. Production uses `JWT_JWKS_URL`: the IdP rotates keys, the API refetches on an unknown `kid` (cached 5 min). |
+| `ANTHROPIC_API_KEY` | `api`, `api-internal` | Set the new key, restart both, revoke the old one. |
+
+## Gaps (no tool yet)
+
+- **Orphaned storage objects:** after a Postgres restore, or lost `files.deleted` messages, objects
+  without a live record stay in storage. A sweep (list the buckets, delete keys with no live version)
+  doesn't exist.
+- **Retry a failed file:** users upload again; there's no admin command.
+- **Replay the DLQ:** read it as above; republishing a message's `value` to its `source_topic` is safe
+  (idempotent) but there's no command for it.

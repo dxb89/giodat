@@ -2,6 +2,8 @@
 
 Local-dev implementation of the design: direct-to-storage uploads, verified completion with a transactional outbox, scan → extract → index workers on Kafka, and BM25 + kNN search in Elasticsearch.
 
+When something breaks: [`docs/RUNBOOK.md`](docs/RUNBOOK.md).
+
 ## Architecture
 
 ```
