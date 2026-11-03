@@ -185,7 +185,13 @@ SQL injection checked the same day, nothing found):
    both. ILIKE patterns escape `\`, `%`, `_`. Relatives: Elasticsearch gets JSON built with `json.dumps`
    (`multi_match`, never `query_string`), Redis gets keys and numbers as script arguments, not script text.
 
-Not covered by the 2026-11-03 audit: dependency CVE scans (`pip-audit`, `npm audit`), live exploit attempts.
+Dependency scan (2026-11-03): `pip-audit` on `uv export` (runtime + dev) and `adapter/requirements.txt`: none.
+`npm audit`: `next-auth` beta.25 → beta.32 (`@auth/core` 0.41.3) for its email-provider / `getToken()` advisories
+(neither used here). Left open, not exploitable here: `postcss` (high) bundled by Next 15 (8.4.31): build-time,
+only our own CSS; the fix is Next 16 (major). Dev-only moderates (`minimatch` ReDoS via eslint, typescript-eslint,
+openapi-typescript): tooling over our own files. Re-run: `uvx pip-audit -r <(uv export --frozen --no-dev
+--no-emit-project --format requirements-txt) --no-deps --disable-pip` and `npm audit --omit=dev`.
+Not covered: live exploit attempts.
 
 ## Conventions
 
@@ -279,9 +285,9 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
 - The `embeddings` service (text-embeddings-inference `cpu-1.9.4`, `multilingual-e5-small`): runs in the stack;
   `reindex --swap` to `chunks-v3`, `/readyz` embedder ok, `make e2e` 30/30, `make web-e2e` 13/13; `/info` and batch
   timings measured against it. Search quality on real documents, and multilingual queries, not evaluated.
-- The tenant/operator console split (`admin-web` on `api`, `operator-web` on `api-internal`, the `staff` issuer in
-  the OIDC overlay, `SESSION_MAX_AGE_S`): unit-tested (`/v1/me` flag) and typechecked; the compose stack, the
-  Playwright suite against both consoles and the overlay's staff sign-in haven't been run since.
+- The tenant/operator console split: the Playwright suite against both consoles passes on the compose stack
+  (2026-11-03, `make admin-e2e` 5/5 in Chromium, dev login, after the `next-auth` beta.32 upgrade); the OIDC overlay's
+  sign-in (incl. the `staff` issuer) hasn't been run since the split or the upgrade.
 - The CI workflows (`ci.yml`, `e2e.yml`) have never run: the repo has no remote. `ci.yml` triggers
   pushes on `main`, but the working branch is `master`. Not linted with `actionlint`.
 - Reconciler backlog vs lost (`repo.progressed_past`, `backlog` count): unit-tested on both repos with fake
