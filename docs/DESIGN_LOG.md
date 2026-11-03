@@ -289,4 +289,4 @@ Read this before changing architecture.
   existing version-scope deletion (stage `_fail`, the reconciler's "stuck"); the quarantine keeps
   rejected bytes 30 days (bucket lifecycle). PDFs over MAX_PAGES are counted before extraction.
 
-## Known gaps (see CLAUDE.md "Unverified" and "Open items")
+## Known gaps (see docs/STATUS.md)

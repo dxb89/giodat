@@ -1,0 +1,122 @@
+# Project status
+
+What has been checked, what hasn't, and what's next. Moved out of CLAUDE.md (2026-11-03) so the
+rules there stay short. Entries are history: numbers (test counts, timings) are as of their date.
+Update this file when something gets verified, found unverified, or a task opens or closes.
+
+## Verified (2026-11-01; updated 2026-11-03)
+
+2026-11-03, end of day (latest): unit + integration 700 passed on both backends; `make e2e` 30/30,
+`make web-e2e` 13/13, `make admin-e2e` 5/5 against the rebuilt stack. The entries below are earlier.
+
+2026-11-03: unit + integration 646 passed on both backends (the Postgres variants connect as the
+`searchsvc_app` role); migrations 001–008; `make e2e` 30/30 and `make web-e2e` 13/13 (Chromium) against the
+rebuilt stack with the `extractor`, `embeddings` and per-service credentials; the live index is `chunks-v3`
+(e5 vectors). Embedding budget on the stack: a 3.7 MB text file (1,500 chunks) indexed in 356 s, 768 chunks
+embedded within `EMBED_BUDGET_S`=180, 732 keyword-only, first- and last-chunk words both found (~4.3 chunks/s
+for token-dense text; ~7 for prose-like text).
+
+2026-11-01: the compose stack builds and starts; all 30 e2e tests (`tests/e2e/test_stack.py`) pass against it,
+covering SeaweedFS presigned POST + multipart uploads, downloads via `files-proxy` (:8334) with
+attachment/nosniff/sandbox headers, filer→Kafka events (`adapter/`), Kafka, Elasticsearch facets/filters,
+ClamAV (EICAR), Redis rate limits, `/readyz` against every dependency, metrics off the API port, the IP
+guard, storage CORS and the platform-API switch. Unit + integration: 563 passed on both backends with
+real psycopg against Postgres 16 (then); migrations applied by the compose `migrate` service; the
+FastAPI tests in `tests/unit/test_api.py` run. Both Next apps pass `npm run typecheck` and `npm run build`.
+Playwright (`apps/web/e2e`): all 13 tests pass in Chromium against a local production build of `apps/web`
+(`WEB_URL=http://localhost:5173`, an origin `seaweedfs/cors.json` allows) plus the stack, covering browser
+uploads to SeaweedFS, Web Worker hashing, and the re-auth popup + `Next-Action` bypass with dev login.
+All 39 (13 × Chromium, Firefox, WebKit) pass against the rebuilt `web` container (`npm run e2e:all -w apps/web`), again
+after the Node.js-runtime middleware change, with `make e2e` 30/30;
+WebKit skips the two download checks (`downloadsTextInline`: Linux WebKit shows text/plain attachments inline). Admin console (local build, dev login as tenant + platform admin): every page
+(`/`, users, audit, usage, platform, platform/[tenant]) renders with its charts, no errors or 5xx.
+Admin console Playwright (`apps/admin-web/e2e`, 4 tests × 3 browsers, 60/60 over 5 runs): role gating, deactivate/
+activate/purge (typed confirm) with the API refusing the user and the audit log, tenant settings + suspend enforced.
+Consumer lag: Prometheus scrapes `kafka-exporter` (up); `kafka_consumergroup_lag_sum` per `searchsvc-*` stage group;
+`ConsumerLagHigh` / `KafkaLagUnmonitored` loaded and healthy (`searchsvc-retrier` appears once it commits an offset).
+CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not CI's pinned 0.11.32).
+
+## Unverified
+
+- The Anthropic API call in `adapters/llm.py` (`test_ask_end_to_end` passed, but not necessarily with
+  `ANTHROPIC_API_KEY` set; otherwise only a mocked HTTP session).
+- `deploy/edge-nginx.conf` (not used by compose; never run through `nginx -t`; its web-app block that
+  replaces `X-Forwarded-For` is untested). Compose exposes the web apps directly, so there a browser can
+  still choose the forwarded address (local dev only).
+- In a browser: folder drag-drop (`webkitGetAsEntry` can't be faked by Playwright; tests use the file
+  input).
+- OIDC refresh against a real IdP (refresh logic is unit-tested with a fake IdP; the Auth.js wiring isn't).
+  With the mock-provider overlay (`docker-compose.oidc.yml`) SSO sign-in and quiet refresh work in both apps
+  (local builds against the overlay stack, across two token expiries; refresh tokens rotate). Real IdPs differ.
+  Several Next instances need sticky sessions for refresh dedupe (see `packages/shared/src/oidc.ts`); the
+  `deploy/edge-nginx.conf` web upstream does that (`hash $remote_addr consistent`), untested with real nginx.
+- Consumer-lag alerts: fire/no-fire cases are unit-tested (`make alerts-test`), but they've never fired on real lag;
+  the thresholds (over 100 messages for 15 min) are untuned until there's production traffic.
+- Downloads in WebKit/Safari: skipped in the browser tests (see above); Safari on macOS is expected
+  to honor `Content-Disposition: attachment`, untested.
+- Search pages (`cursor`/`next_cursor`, the web app's "More results" link) and `ES_ROUTE_BY_TENANT`:
+  unit-tested (memory index, fake ES session) only, not yet against the stack or real Elasticsearch.
+- `reindex`: unit-tested on both repos (a rebuild equals what the pipeline indexed; count check; fake ES
+  session for create/alias/count). Against the stack: a rebuild matched the live index (1202 chunks, same ids;
+  it repaired 2 ACLs left stale by the bug fixed in eb6c570), and `--swap` moved the alias in the container. Then
+  compose's `init-es` re-added chunks-v1 (fixed: it skips when the alias exists; `make e2e` 30/30 and `make web-e2e`
+  13/13 on chunks-v2 after that). `--route-by-tenant` not run.
+- The `embeddings` service (text-embeddings-inference `cpu-1.9.4`, `multilingual-e5-small`): runs in the stack;
+  `reindex --swap` to `chunks-v3`, `/readyz` embedder ok, `make e2e` 30/30, `make web-e2e` 13/13; `/info` and batch
+  timings measured against it. Search quality on real documents, and multilingual queries, not evaluated.
+- The tenant/operator console split: the Playwright suite against both consoles passes on the compose stack
+  (2026-11-03, `make admin-e2e` 5/5 in Chromium, dev login, after the `next-auth` beta.32 upgrade); the OIDC overlay's
+  sign-in (incl. the `staff` issuer) hasn't been run since the split or the upgrade.
+- The CI workflows (`ci.yml`, `e2e.yml`) have never run: the repo has no remote. `ci.yml` triggers
+  pushes on `main`, but the working branch is `master`. Not linted with `actionlint`.
+- Reconciler backlog vs lost (`repo.progressed_past`, `backlog` count): unit-tested on both repos with fake
+  clocks; a real backlog longer than `STUCK_AFTER_S` x `MAX_STAGE_ATTEMPTS` hasn't run on the stack.
+- OCR in the sandbox (`SandboxedOcr`): `make e2e` passed against the rebuilt stack (its facet test goes through OCR);
+  the real-tesseract unit test skips where tesseract isn't installed (it isn't on the dev host).
+- Per-service credentials (2026-11-03): unit + integration pass as the `searchsvc_app` role; `make e2e` and
+  `make web-e2e` pass against the stack with the scoped SeaweedFS identities.
+- The `extractor` container (no network, Unix socket): `make e2e` (30/30) and `make web-e2e` pass against the rebuilt
+  stack with `--concurrency 1`. Sharing one extractor between scaled extract workers (`--concurrency N`, "busy" →
+  retried) is unit-tested only.
+
+## Open items / next steps
+
+- Design review 2026-11-02 (`docs/DESIGN_REVIEW_2026-11.md`), in its priority order: 1 extraction blast radius
+  (**done**: OCR in the sandbox, per-service credentials (migration 008, `x-api-env`, `seaweedfs/s3.json`), parsing in
+  the no-network `extractor` container; left for production: gVisor); 2 LLM concurrency cap: **done** (`ASK_MAX_CONCURRENT`);
+  3 a `reindex` command: **done** (`reindex.py`, README "Rebuilding the search index");
+  5 a real embedding service: **done** (`embeddings` service, `multilingual-e5-small`, README "Embeddings"; per-file
+  `EMBED_BUDGET_S`); still open: 4 partition the audit log, 6 PgBouncer / read replica, 7 shared identity
+  invalidation, Redis refresh cache, purge as a job (4, 6, 7: when load shows it); 8 recovery runbook: **done**
+  (`docs/RUNBOOK.md`; its "Gaps": no orphaned-object sweep, no retry-a-failed-file or DLQ-replay command).
+- Search quality: `make search-eval` (12 docs EN/DE, 22 queries). Baseline 2026-11-03, hit@1 keyword 55% / vector
+  86% / hybrid 82%; cross-lingual 0 / 50 / 50%. Open: hybrid trails vector alone (RRF gives a wrong keyword match
+  equal weight), and "Wie viele Urlaubstage habe ich?" misses the English leave policy in every mode. Grow the
+  corpus with real documents before tuning fusion weights.
+
+- Next apps: in-browser PDF preview.
+- Decided against for now: upload notifications over SSE. Polling is per tab, only while uploads process,
+  batched (≤100 ids) and backs off 1.5→10 s; SSE would need Postgres NOTIFY, an async streaming API endpoint,
+  a Next relay and a fallback. Revisit only if real polling load shows up.
+- OIDC: a token refresh against a real IdP is still unchecked (use the mock-provider overlay first, then
+  your IdP). Several instances of either Next app need sticky sessions (refreshes are deduplicated per
+  process; an IdP that rotates refresh tokens may sign a user out if two instances present one): the
+  edge-nginx example is sticky; other front ends need their own affinity, or move the refresh cache to Redis.
+- Deferred until production data shows a need: a dedicated index (behind a per-tenant alias) for the few
+  largest tenants, everyone else on the shared routed index (`ES_ROUTE_BY_TENANT`). Trigger: one tenant
+  holds over ~10–20% of the chunks, or one shard is much larger/busier than the rest (`_cat/shards`,
+  per-shard search latency). Not per-tenant aliases for everyone (cluster metadata grows with tenants).
+- **Production deployment config (task, not started; target platform undecided: Kubernetes/Helm, ECS, …):** the repo
+  has only the dev compose file and the untested `deploy/edge-nginx.conf`. Needed: manifests per service carrying the
+  per-service credentials and env split from compose; the extract sandbox with no network and gVisor (`runsc`) or
+  Firecracker; secrets from a secret store (not env files); the README "Production swaps" (JWKS/RS256 auth, S3 with
+  bucket notifications instead of SeaweedFS + `adapter/`, CDN download domain, managed Kafka/Postgres/ES/Redis);
+  `migrate` as a pre-deploy job; `api-internal` + `operator-web` on an internal network only (invariant 11).
+- Artifacts in their own bucket (parked behind the no-network sandbox): the extract worker's storage key can write
+  all of `uploads-clean`, so a worker compromise could replace a scanned file that others download. With an
+  `uploads-artifacts` bucket it would only read clean files. Touches the API's dedupe copy, index, deleter and existing
+  artifacts (move, or read both during a transition).
+- Production swaps listed in README (JWKS auth, S3 + bucket notifications, CDN download domain,
+  managed Kafka/Postgres/ES/Redis, gVisor sandbox for extraction).
+- Product ideas not built yet: connectors (Drive/SharePoint/Slack), share links, groups/teams,
+  SCIM, retention/legal hold, PII detection, webhooks/API keys, usage metering, reranker.
