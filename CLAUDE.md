@@ -198,8 +198,16 @@ structure itself is in "Layered architecture"). **When these don't settle a case
 stop and ask the user: give the options, the trade-off and your recommendation; never decide silently.** Add
 the answer to "Rulings" below.
 
-- **Separation of concerns:** a route checks the shape of its input and response, a service holds the rules and
-  authorisation, an adapter does the I/O.
+- **Separation of concerns:** in code, a route checks the shape of its input and response, a service holds the
+  rules and authorisation, an adapter does the I/O. Across the system: each deployable has one job and only the
+  credentials it needs (invariant 7b); Postgres owns the data, while Elasticsearch, the artifacts and the rollups are
+  derived and rebuildable; cross-cutting concerns have one home (`obs`, `metrics`, `ratelimit`, `AuditService`,
+  `access.py`).
+- **Separation of concerns within a class:** keep decisions apart from I/O, so a method reads "load, decide, write"
+  with the deciding in pure functions (`chunk_pages`, `rrf`, `sniff_mime`, `messages.py`), which are tested
+  directly; keep mechanism apart from policy (`StageRunner` retries, handlers decide; `IpGuard` decides, the
+  `RateLimiter` counts). Separate first with pure functions and private helpers; make a new class only when a
+  concern has its own state or its own reason to change (deep modules).
 - **Dependency inversion:** ports speak the service's types (`FileRecord`, `Hit`), never an adapter's (psycopg rows,
   HTTP responses); a service takes the narrowest port that covers it.
 - **KISS beats DRY, except for rules.** Merge duplicated code only when it is a rule that must change everywhere at
@@ -214,6 +222,13 @@ the answer to "Rulings" below.
   because a file is long. No pass-through layers.
 - **Law of Demeter for behaviour, not data:** call the collaborators you were given, never theirs; reading fields
   of records and settings is fine.
+- **Contracts change compatibly:** deploys aren't atomic, so any contract between deployables (outbox messages,
+  the extractor protocol, the API, the web apps' server actions) expands first and contracts in a later release,
+  like migrations (invariant 9).
+- **Degrade, don't fail:** a new dependency or slow step comes with an answer for when it's down or over budget
+  (serve what you can, report it, retry later); only data-returning reads and security fail closed (invariant 10).
+- **Validate at the boundary:** check input from users and other processes where it enters (`validate_init`,
+  `SearchFilters.parse`, `text()` in TypeScript); code past the boundary trusts it.
 - **One owner per shared value:** a value two services must agree on is defined once and checked
   (`test_deploy_config.py`); a rule Python and TypeScript both hold is kept in both and checked (`test_ts_sync.py`).
   Add a new pair to those tests.
