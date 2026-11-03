@@ -241,6 +241,9 @@ the answer to "Rulings" below.
   that exists only for tests is fine when both repos implement it (`FileRepo.fetch_outbox`).
 - 2026-11-03: `UploadService.access` / `_require` stay as pass-through test hooks (race tests patch them).
 - 2026-11-03: `IndexAdmin` has one real implementation; it stays a port because tests use a fake in its place.
+- 2026-11-03: the upload queue (`packages/shared/src/upload/`) stays in `shared` though only `apps/web` uses it:
+  it's framework-free and app-neutral (server and transport behind interfaces), tested, and a candidate for the
+  admin console; moving it would be churn.
 
 ## Security audits
 
@@ -302,14 +305,28 @@ Not covered: live exploit attempts.
 
 ## Tests
 
-- **The `c` fixture runs every service test against both repositories**: `MemoryRepo` and the
-  real `PostgresRepo` on a temporary database migrated with the real migration tool. If you change
-  a repo method, both variants must pass. Tests that inspect MemoryRepo internals are marked
-  `@pytest.mark.memory_only` (avoid adding more; assert through public methods).
-- CI sets `SEARCHSVC_REQUIRE_POSTGRES=1`, so the Postgres variants can't silently skip.
-- `tests/unit/test_migrate.py` covers the tool and upgrading a database with data (005's move).
-- Hybrid search always returns the nearest documents (no similarity cutoff), so browser tests check
-  `expectNotInResults` (a word absent from results), not "No matches.", unless the user has no documents.
+How to prove a change: "Tests prove the change" under Commands. Where a test goes:
+
+- **Service behaviour** → the `c` fixture, which runs each test against `MemoryRepo` and the real `PostgresRepo` (a
+  temporary database migrated with the real tool). Repository behaviour must use it: some files override `c` with a
+  memory-only one (e.g. `test_finalizer.py`). Check that `[postgres]` shows in `-v` output. Locally, run with
+  `TEST_DATABASE_URL` (see Commands) before calling a repository change done: without it the Postgres variants
+  skip (CI sets `SEARCHSVC_REQUIRE_POSTGRES=1`). Tests that inspect `MemoryRepo` internals are
+  `@pytest.mark.memory_only`; avoid adding more.
+- **Config and structure** → static tests: `test_deploy_config.py` (compose, `s3.json`), `test_layers.py` (imports),
+  `test_ts_sync.py` (Python and TypeScript agree). **Stack** → `tests/e2e` (`make e2e`), browser → `make web-e2e` /
+  `make admin-e2e`; alerts → `make alerts-test`. `make search-eval` measures quality; it isn't a test.
+- **TypeScript:** `packages/shared` holds code that is framework-free (no React/Next) and knows nothing app-specific
+  (no app routes, components or server actions), whether one app uses it today or more; it's tested there with
+  `tsx --test`. Other logic stays in its app and is tested there (add a `tsx --test` script to the app with its
+  first test). When in doubt, ask.
+- **Races and time:** deterministic only. Wrap a collaborator so the competing step runs at the right moment (e.g.
+  patch `repo.transition`), and inject a clock; never sleep or rely on timing.
+- **Stack tests** accept every legitimate ordering of concurrent paths and check the final state. Hybrid search
+  always returns the nearest documents, so browser tests check `expectNotInResults`, not "No matches.". Keep the
+  full output of a failing run.
+- **Judge a run by pytest's exit code and the failing test's name**, not by grepping its output.
+- `test_migrate.py` covers the migration tool and upgrading a database with data (005's move).
 
 ## Project status
 
