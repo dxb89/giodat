@@ -74,8 +74,17 @@ export function Uploader({ mode = { kind: "new" }, compact = false }: Props) {
     .filter((i) => i.fileId && SERVER_STATES.has(i.state))
     .map((i) => `${i.id}:${i.state}`)
     .join();
+  // At most one refresh per 2 s (each re-renders the page and calls the API; a 1,000-file drop
+  // changes state ~2,000 times): the first at once, then on a fixed deadline that later changes
+  // don't push back, so the last change is always picked up.
+  const lastRefresh = useRef(0);
   useEffect(() => {
-    if (settled) router.refresh();
+    if (!settled) return;
+    const t = setTimeout(() => {
+      lastRefresh.current = Date.now();
+      router.refresh();
+    }, Math.max(0, lastRefresh.current + 2000 - Date.now()));
+    return () => clearTimeout(t);
   }, [settled, router]);
 
   // warn before leaving while uploads would be lost (the picked files only live in this page)

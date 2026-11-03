@@ -513,10 +513,15 @@ class UploadService:
         if rec.status in IN_FLIGHT - {FileStatus.PENDING}:
             raise Conflict("version is still processing")
         msg = deletion_message(self.s.topics.deleted, file_id, [rec], scope="version")
+        # conditional, and before touching storage: a pending version may have been verified
+        # since the check above, and must not be reported deleted while it goes on to be indexed
+        if not self.repo.transition(file_id, [rec.status], FileStatus.DELETED, outbox=[msg], version=version,
+                                    reason="deleted by owner", reason_code=ReasonCode.DELETED,
+                                    updated_at=self.clock()):
+            raise Conflict("version changed meanwhile (it may be processing now); reload and try again",
+                           code="not_pending")
         if rec.status == FileStatus.PENDING:
-            self._abort(rec)
-        self.repo.transition(file_id, [rec.status], FileStatus.DELETED, outbox=[msg], version=version,
-                             reason="deleted by owner", reason_code=ReasonCode.DELETED, updated_at=self.clock())
+            self._abort_quietly(rec)  # the deleter repeats it from the outbox message
         self._audit(user, "version.delete", file_id, version=version)
         return {"file_id": file_id, "version": version, "status": "deleted"}
 

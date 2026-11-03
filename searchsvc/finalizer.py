@@ -226,15 +226,24 @@ class Housekeeper:
         self.store = store
 
     def run_once(self) -> dict[str, int]:
+        """Each job on its own: one failing (a timeout, storage down) must not skip the rest,
+        or e.g. a stuck audit purge would stop usage rollups for good. Failed jobs are left out."""
         now = self.clock()
-        return {
-            "outbox_purged": self.repo.purge_outbox(now - self.s.outbox_retention_s),
-            "idempotency_expired": self.repo.expire_idempotency_keys(now - self.s.idempotency_ttl_s),
-            "versions_pruned": self.prune_versions(now),
-            "audit_purged": self.repo.purge_audit(now - self.s.audit_retention_s),
-            "usage_rows": self.usage.rollup() if self.usage is not None else 0,
-            "multipart_aborted": self.abort_stale_multipart(now),
+        jobs: dict[str, Callable[[], int]] = {
+            "outbox_purged": lambda: self.repo.purge_outbox(now - self.s.outbox_retention_s),
+            "idempotency_expired": lambda: self.repo.expire_idempotency_keys(now - self.s.idempotency_ttl_s),
+            "versions_pruned": lambda: self.prune_versions(now),
+            "audit_purged": lambda: self.repo.purge_audit(now - self.s.audit_retention_s),
+            "usage_rows": lambda: self.usage.rollup() if self.usage is not None else 0,
+            "multipart_aborted": lambda: self.abort_stale_multipart(now),
         }
+        done = {}
+        for name, job in jobs.items():
+            try:
+                done[name] = job()
+            except Exception:  # noqa: BLE001 - logged; the next run tries again
+                log.exception("housekeeping: %s failed", name)
+        return done
 
     def abort_stale_multipart(self, now: float) -> int:
         """Abort multipart uploads nothing will ever complete. Normally the

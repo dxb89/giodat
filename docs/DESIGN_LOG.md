@@ -278,5 +278,8 @@ Read this before changing architecture.
   counts (`StageRunner.on_dead_letter` → `Reconciler.count_dead_letter`), backlog or not: waiting
   files never reach the DLQ, so they still never fail. clamd's size refusal became a rejection
   (`too_large`), and cancel changes the database before it deletes bytes (it raced verification).
+- Second audit, same day: `delete_version` had cancel's race (fixed the same way: conditional
+  change first, 409 when it lost). Housekeeping jobs run independently (a failing audit purge had
+  stopped usage rollups), and purges delete in batches under the statement timeout.
 
 ## Known gaps (see CLAUDE.md "Unverified" and "Open items")

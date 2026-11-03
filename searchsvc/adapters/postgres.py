@@ -329,10 +329,22 @@ class PostgresRepo:
                                "WHERE sent_at IS NULL").fetchone()
         return float(row[0] or 0.0) if row else 0.0
 
+    # Purges delete in batches, one transaction each: a backlog (e.g. AUDIT_RETENTION_S lowered from
+    # 400 to 90 days) would otherwise be one DELETE that hits DB_STATEMENT_TIMEOUT_MS every run, forever.
+    PURGE_BATCH = 10_000
+
+    def _purge(self, table: LiteralString, where: LiteralString, param: object) -> int:
+        total = 0
+        while True:
+            with self.pool.connection() as conn:
+                n = conn.execute(f"DELETE FROM {table} WHERE id IN (SELECT id FROM {table} WHERE {where} LIMIT %s)",
+                                 (param, self.PURGE_BATCH)).rowcount
+            total += n
+            if n < self.PURGE_BATCH:
+                return total
+
     def purge_outbox(self, sent_before: float) -> int:
-        with self.pool.connection() as conn:
-            cur = conn.execute("DELETE FROM outbox WHERE sent_at < to_timestamp(%s)", (sent_before,))
-        return cur.rowcount
+        return self._purge("outbox", "sent_at < to_timestamp(%s)", sent_before)
 
     def expire_idempotency_keys(self, created_before: float) -> int:
         with self.pool.connection() as conn:
@@ -648,6 +660,4 @@ class PostgresRepo:
                            trace_id=r[6], created_at=r[7]) for r in rows]
 
     def purge_audit(self, created_before: float) -> int:
-        with self.pool.connection() as conn:
-            cur = conn.execute("DELETE FROM audit_events WHERE created_at < %s", (created_before,))
-        return cur.rowcount
+        return self._purge("audit_events", "created_at < %s", created_before)

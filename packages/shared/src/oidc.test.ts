@@ -71,6 +71,9 @@ test("rejected refresh tokens are permanent failures; outages are not", async ()
   await assert.rejects(rejected("rt0"), (e: RefreshError) => e instanceof RefreshError && e.permanent);
   const flaky = createRefresher({ issuer: "https://idp.test", clientId: "web", fetch: fakeIdp({ fail: 503 }).fetchImpl });
   await assert.rejects(flaky("rt0"), (e: RefreshError) => !e.permanent);
+  // rate limited (e.g. a burst after a deploy): the refresh token is fine, keep it for the next try
+  const limited = createRefresher({ issuer: "https://idp.test", clientId: "web", fetch: fakeIdp({ fail: 429 }).fetchImpl });
+  await assert.rejects(limited("rt0"), (e: RefreshError) => !e.permanent);
   const down = createRefresher({ issuer: "https://idp.test", clientId: "web", fetch: fakeIdp({ down: true }).fetchImpl });
   await assert.rejects(down("rt0"), (e: RefreshError) => !e.permanent && /unreachable/.test(e.message));
 });

@@ -77,7 +77,9 @@ export function createRefresher(o: RefresherOptions): (refreshToken: string) => 
     }
     const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (!res.ok || typeof body.access_token !== "string") {
-      throw new RefreshError(`refresh failed: HTTP ${res.status} ${text(body.error)}`.trim(), res.status < 500);
+      // 4xx: the IdP rejected this refresh token, except 429 (rate limited: the token is still good)
+      throw new RefreshError(`refresh failed: HTTP ${res.status} ${text(body.error)}`.trim(),
+        res.status < 500 && res.status !== 429);
     }
     const expiresIn = Number(body.expires_in);
     return {

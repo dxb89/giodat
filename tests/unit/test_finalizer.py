@@ -222,3 +222,12 @@ def test_housekeeping_purges_old_outbox_and_idempotency_keys(c, alice):
     assert {k: result[k] for k in ("outbox_purged", "idempotency_expired", "versions_pruned", "audit_purged")} == \
         {"outbox_purged": 2, "idempotency_expired": 1, "versions_pruned": 0, "audit_purged": 0}
     assert c.repo.find_by_idempotency("alice", "k1") is None
+
+
+def test_one_failing_housekeeping_job_does_not_skip_the_others(c):
+    def stuck():
+        raise TimeoutError("canceling statement due to statement timeout")
+    c.repo.purge_audit = lambda before: stuck()
+    out = c.housekeeper.run_once()
+    assert "audit_purged" not in out  # failed (logged), and the jobs after it still ran:
+    assert {"usage_rows", "multipart_aborted"} <= set(out)

@@ -1,4 +1,5 @@
 """Tenant-admin / platform-operator services and daily usage rollups."""
+import time
 from datetime import date
 
 import pytest
@@ -216,3 +217,20 @@ def test_both_repositories_count_audit_actions_by_the_one_rule(c):
     expected = {k: list(ACTION_COUNTERS.values()).count(k) for k in COUNTERS if k != "llm_tokens"}
     expected["llm_tokens"] = 7 * sum(1 for a in ACTION_COUNTERS if a == LLM_TOKENS_ACTION)
     assert {k: getattr(row, k) for k in COUNTERS} == expected
+
+
+def test_purges_delete_a_backlog_in_batches(c):
+    # one DELETE for a large backlog hits the statement timeout every run; batches always finish
+    from searchsvc.domain import AuditEvent
+    from searchsvc.ports import OutboxMessage
+
+    c.repo.PURGE_BATCH = 2  # Postgres batches; the memory repo has no statement timeout to dodge
+    for i in range(5):
+        c.repo.add_audit(AuditEvent(tenant_id="acme", actor_id="alice", action="search", created_at=1000.0 + i))
+    c.repo.add_audit(AuditEvent(tenant_id="acme", actor_id="alice", action="search", created_at=9000.0))
+    assert c.repo.purge_audit(2000.0) == 5
+    assert [e.created_at for e in c.repo.list_audit("acme")] == [9000.0]
+
+    c.repo.enqueue([OutboxMessage(topic="t", key=str(i), payload={"i": i}) for i in range(5)])
+    assert c.relay.run_once() == 5  # marked sent
+    assert c.repo.purge_outbox(time.time() + 60) == 5

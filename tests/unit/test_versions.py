@@ -263,3 +263,24 @@ def test_dedupe_only_matches_the_current_version(c):
     assert not again.get("deduplicated") and again["file_id"] != fid
     same = c.uploads.init_upload(ALICE, init_body("plan-copy.txt", V2), None)
     assert same["deduplicated"] and same["file_id"] == fid
+
+
+def test_deleting_a_pending_version_that_verification_just_took_is_refused(c):
+    # the owner deletes an editor's v2 while it's pending; verification finishes in between:
+    # it's in the pipeline now, so "deleted" would be a lie (it would go on to become current)
+    fid = setup_file(c)
+    v2 = put_version(c, BOB, fid, V2, verify=False)["version"]
+    real = c.repo.transition
+
+    def verification_wins(file_id, from_statuses, to_status, *a, **kw):
+        if to_status == FileStatus.DELETED:
+            c.repo.transition = real
+            c.finalizer.finalize(file_id, v2)  # PENDING -> UPLOADED, just before the delete
+        return real(file_id, from_statuses, to_status, *a, **kw)
+
+    c.repo.transition = verification_wins
+    with pytest.raises(Conflict) as err:
+        c.uploads.delete_version(ALICE, fid, v2)
+    assert err.value.code == "not_pending"
+    drain(c)
+    assert c.repo.get(fid).current_version == v2  # it went live: refusing was the truth
