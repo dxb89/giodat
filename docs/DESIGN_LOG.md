@@ -261,4 +261,16 @@ Read this before changing architecture.
   compares the service's own `model_id` (`/info`) with `EMBEDDING_MODEL`. An outage of the service: the
   keyword half answers alone. Both are counted (`searchsvc_search_vector_skipped_total`).
 
+## 20. The reconciler tells a backlog from a lost message
+
+- "Stuck for STUCK_AFTER_S" meant "lost": re-publish, count, and after MAX_STAGE_ATTEMPTS mark
+  failed. With embedding at ~7 chunks/s, a folder drop queues ~45 min of indexing; in compose
+  (4 x 300 s) everything waiting past ~20 min was marked failed, and the original message then
+  found it failed and did nothing: good files lost for good.
+- Signal: has the stage moved any file on (a later pipeline status, `updated_at` within
+  STUCK_AFTER_S)? Postgres has that (`repo.progressed_past`, an index probe). Kafka consumer lag
+  would be more exact but needs the partition of each key; the reconciler stays Kafka-free.
+- In a backlog the file is still re-published, just not counted: a message that really was lost
+  is recovered even while traffic never stops; behind the original, the copy is a no-op.
+
 ## Known gaps (see CLAUDE.md "Unverified" and "Open items")

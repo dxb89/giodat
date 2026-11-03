@@ -124,6 +124,10 @@ class Reconciler:
     - UPLOADED / SCANNED / EXTRACTED past stuck_after_s: the stage message was
       lost or dead-lettered -> re-publish it, up to max_stage_attempts times,
       then mark the file FAILED so the user isn't left waiting forever.
+      Unless the stage is still getting through its queue (some file moved on within
+      stuck_after_s): then the file is waiting in a backlog, not lost. Re-publish it
+      anyway (in case it was lost; behind the original it's a no-op) but don't count
+      it, so a long backlog (a folder drop, CPU-bound embedding) never fails files.
     """
 
     def __init__(self, settings: Settings, repo: FileRepo, finalizer: Finalizer,
@@ -140,7 +144,7 @@ class Reconciler:
 
     def run_once(self, limit: int = 500) -> dict[str, int]:
         counts = {"checked": 0, "finalized": 0, "expired": 0, "rejected": 0,
-                  "stuck": 0, "requeued": 0, "failed": 0}
+                  "stuck": 0, "backlog": 0, "requeued": 0, "failed": 0}
         now = self.clock()
         for rec in self.repo.list_stale(FileStatus.PENDING, now - self.s.reconcile_after_s, limit):
             counts["checked"] += 1
@@ -155,9 +159,13 @@ class Reconciler:
                 counts["rejected"] += 1
 
         for status, topic in self._stage_topics().items():
-            for rec in self.repo.list_stale(status, now - self.s.stuck_after_s, limit):
+            stale = self.repo.list_stale(status, now - self.s.stuck_after_s, limit)
+            busy = bool(stale) and self.repo.progressed_past(status, now - self.s.stuck_after_s)
+            for rec in stale:
                 counts["stuck"] += 1
-                if rec.attempts >= self.s.max_stage_attempts:
+                if busy:
+                    counts["backlog"] += 1
+                elif rec.attempts >= self.s.max_stage_attempts:
                     if self.repo.transition(rec.file_id, [status], FileStatus.FAILED, version=rec.version,
                                             updated_at=now, reason_code=ReasonCode.STUCK,
                                             reason=f"stuck in {status.value} after {rec.attempts} retries"):
@@ -165,11 +173,11 @@ class Reconciler:
                     continue
                 msg = uploaded_message(topic, rec) if status == FileStatus.UPLOADED else \
                     stage_message(topic, rec.file_id, rec.version)
-                # same-status transition: bumps attempts + updated_at, only if still stuck
+                # same-status transition: bumps attempts (not in a backlog) + updated_at, only if still stuck
                 if self.repo.transition(rec.file_id, [status], status, outbox=[msg], version=rec.version,
-                                        attempts=rec.attempts + 1, updated_at=now):
+                                        attempts=rec.attempts + (0 if busy else 1), updated_at=now):
                     counts["requeued"] += 1
-        for action in ("finalized", "expired", "rejected", "requeued", "failed"):
+        for action in ("finalized", "expired", "rejected", "requeued", "backlog", "failed"):
             if counts[action]:
                 metrics.RECONCILER_ACTIONS.inc(counts[action], action=action)
         return counts

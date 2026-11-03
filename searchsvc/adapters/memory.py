@@ -38,7 +38,7 @@ from ..obs import stamp
 from ..ports import Decision, FacetBucket, Hit, Message, ObjectInfo, OutboxMessage, ScanResult
 
 EICAR = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
-from ..domain import DEAD  # noqa: E402
+from ..domain import DEAD, PIPELINE  # noqa: E402
 
 
 # ------------------------------------------------------------------ storage
@@ -484,6 +484,11 @@ class MemoryRepo:
             ids = sorted(fid for fid, h in self.heads.items()
                          if not h["deleted"] and h["current_version"] and (after is None or fid > after))
             return [self._view(self.versions[(fid, self.heads[fid]["current_version"])]) for fid in ids[:limit]]
+
+    def progressed_past(self, status: FileStatus, since: float) -> bool:
+        later = PIPELINE[PIPELINE.index(status) + 1:]
+        with self.lock:
+            return any(v.status in later and v.updated_at > since for v in self.versions.values())
 
     def list_stale(self, status: FileStatus, older_than: float, limit: int = 100) -> list[FileRecord]:
         with self.lock:

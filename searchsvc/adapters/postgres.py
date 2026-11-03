@@ -13,6 +13,7 @@ from ..domain import (
     COUNTERS,
     DEAD,
     LLM_TOKENS_ACTION,
+    PIPELINE,
     SNAPSHOTS,
     Account,
     AccountStatus,
@@ -276,6 +277,13 @@ class PostgresRepo:
         return self._fetch('v.version = f.current_version AND f.deleted_at IS NULL '
                            'AND v.file_id COLLATE "C" > %s ORDER BY v.file_id COLLATE "C" LIMIT %s',
                            (after or "", limit), many=True)
+
+    def progressed_past(self, status: FileStatus, since: float) -> bool:
+        later = [s.value for s in PIPELINE[PIPELINE.index(status) + 1:]]
+        with self.pool.connection() as conn:  # file_versions_status_updated: an index probe per status
+            row = conn.execute("SELECT EXISTS (SELECT 1 FROM file_versions WHERE status = ANY(%s) AND updated_at > %s)",
+                               (later, since)).fetchone()
+        return bool(row and row[0])
 
     def list_stale(self, status: FileStatus, older_than: float, limit: int = 100) -> list[FileRecord]:
         return self._fetch("v.status = %s AND v.updated_at < %s AND f.deleted_at IS NULL "

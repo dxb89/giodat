@@ -27,6 +27,9 @@ class FileStatus(str, Enum):
     DELETED = "deleted"
 
 
+# the stages a file moves through after its upload completes, in order
+PIPELINE = (FileStatus.UPLOADED, FileStatus.SCANNED, FileStatus.EXTRACTED, FileStatus.INDEXED)
+
 # statuses whose bytes no longer count against the tenant's quota
 DEAD = frozenset({FileStatus.REJECTED, FileStatus.FAILED, FileStatus.EXPIRED, FileStatus.DELETED})
 

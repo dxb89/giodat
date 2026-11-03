@@ -359,3 +359,54 @@ def test_index_embeds_a_huge_file_only_within_its_budget(c, alice):
     vector_hits = c.index.knn(c.embedder.embed(["w2990"], kind="query")[0], filters, 50)
     assert {h.source["chunk_no"] for h in vector_hits} == set(embedded)  # vector search skips the rest, like ES
 
+
+# ------------------------------------------------------------------ reconciler: backlog vs lost (both repos)
+def stuck_file(c, user):
+    rec = upload(c, user, "a.txt", b"waiting in the scan queue")  # uploaded; its message never handled
+    c.relay.run_once()
+    return c.repo.get(rec["file_id"])
+
+
+def scanned_at(c, user, name, when):
+    """Another file that the scan stage got through at `when` (the stage is making progress)."""
+    rec = upload(c, user, name, name.encode() + b" other content")
+    c.scan_stage.clock = lambda: when
+    c.scan_stage.handle({"file_id": rec["file_id"]})
+    return rec
+
+
+def test_progressed_past_sees_a_stage_moving_files_on(c, alice):
+    rec = stuck_file(c, alice)
+    since = rec.updated_at
+    assert not c.repo.progressed_past(FileStatus.UPLOADED, since)
+    c.reconciler.clock = lambda: rec.updated_at + c.settings.stuck_after_s + 1
+    c.reconciler.run_once()  # a same-status re-publish isn't progress
+    assert not c.repo.progressed_past(FileStatus.UPLOADED, since)
+    scanned_at(c, alice, "b.txt", since + 5)
+    assert c.repo.progressed_past(FileStatus.UPLOADED, since)
+    assert not c.repo.progressed_past(FileStatus.UPLOADED, since + 5)  # strictly after
+    assert not c.repo.progressed_past(FileStatus.SCANNED, since)  # nothing extracted
+
+
+def test_reconciler_never_fails_files_waiting_in_a_backlog(c, alice):
+    # a folder drop queues hours of work behind one slow stage (CPU embedding): files waiting in
+    # the queue aren't lost, and must not be marked failed while the stage gets through them
+    rec = stuck_file(c, alice)
+    now = [rec.updated_at]
+    c.reconciler.clock = lambda: now[0]
+    for n in range(1, 8):  # far past max_stage_attempts rounds
+        now[0] += c.settings.stuck_after_s + 1
+        scanned_at(c, alice, f"other{n}.txt", now[0] - 10)  # the stage moved another file on meanwhile
+        before = len([m for m in c.repo.fetch_outbox() if m.payload.get("file_id") == rec.file_id])
+        assert c.reconciler.run_once()["backlog"] == 1  # only this file waits in `uploaded`
+        resent = [m for m in c.repo.fetch_outbox() if m.payload.get("file_id") == rec.file_id]
+        assert len(resent) == before + 1  # re-sent each round, in case it really was lost
+        assert c.repo.get(rec.file_id).attempts == 0
+    after = c.repo.get(rec.file_id)
+    assert after.status == FileStatus.UPLOADED and after.attempts == 0  # re-sent, never counted
+
+    # the stage stops moving (dead worker, poison message): counting resumes, then the file fails
+    for _ in range(c.settings.max_stage_attempts + 1):
+        now[0] += c.settings.stuck_after_s + 1
+        c.reconciler.run_once()
+    assert c.repo.get(rec.file_id).status == FileStatus.FAILED

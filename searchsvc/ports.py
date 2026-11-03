@@ -136,6 +136,10 @@ class FileRepo(Protocol):
         """Every live file's current (searchable) version, by file_id (bytewise) after `after`:
         what the search index should hold. For rebuilding it (`reindex`)."""
         ...
+    def progressed_past(self, status: FileStatus, since: float) -> bool:
+        """Did any version move from `status` to a later pipeline stage after `since`? (Is that
+        stage's worker getting through its queue, so a file waiting in `status` is queued, not lost?)"""
+        ...
     def list_stale(self, status: FileStatus, older_than: float, limit: int = 100) -> list[FileRecord]:
         """Versions of non-deleted files stuck in `status`."""
         ...
