@@ -191,6 +191,39 @@ domain (pure)   domain.py, messages.py, prompting.py; shared + dependency-free: 
 - Next apps: browser code reaches the API only through server actions; `lib/api.ts` is `server-only`
   (invariant 12).
 
+## Design principles
+
+Check changes against KISS, DRY, YAGNI, SOLID, separation of concerns and the Law of Demeter, with these
+project rulings. **When they don't settle a case, or two of them pull in different directions, stop and
+ask the user (the options, the trade-off, your recommendation): never decide silently.** Record the answer
+here as a new ruling, so the question is asked once.
+
+- **Separation of concerns:** a route checks the shape of its input and the shape of its response; a service
+  holds the business rules and authorisation; an adapter does the I/O; pure modules (`domain`, `messages`,
+  `prompting`) hold logic with no I/O. The import side is in "Layered architecture" (`test_layers.py`).
+- **Dependency inversion:** services depend on ports, which say what the service needs in its own terms
+  (`FileRecord`, `ObjectInfo`, `Hit`), never an adapter's types (psycopg rows, boto3 or HTTP responses). Ports
+  are split by what their users need (`FileRepo`, `DirectoryRepo`, `AdminRepo`, `AuditRepo`); a service takes the
+  narrowest one that covers it. A new external system = a port + an adapter + its memory twin, wired in `bootstrap.py`.
+- **KISS beats DRY, except for rules.** Merge duplicated code only when it is a rule that must change everywhere at
+  once (access policy → `access.py`, ILIKE escaping → `_like()`, event shapes → `messages.py`, cursors →
+  `domain.encode_cursor`). Plain code that only looks alike stays duplicated if a shared version would need
+  parameters or flags to cover the variants.
+- **Deliberate duplication, don't "fix":** the memory/Postgres repos (invariant 9); `Settings.from_env()` listing
+  every variable by hand (greppable); per-route `Depends(rate_limit(...))`; the `limit + 1` pagination snippets (each
+  has its own key shape); one-line store calls in each stage; `metrics.py` instead of `prometheus_client` (no dependency).
+- **YAGNI:** no option, setting, port or abstraction without a caller today. A port with one real implementation is
+  fine when tests use a fake in its place (`IndexAdmin`). Remove dead code when found (grep code, tests and config first).
+- **Deep modules over small ones:** judge a module by how much it hides compared with how wide its interface is,
+  not by its line count (`UploadQueue`, `StageRunner`, `access.py`). Split when a group of methods has its own rules
+  and state (in `UploadService`, versioning first), never only because a file is long. Avoid pass-through layers; the
+  two in `UploadService` (`access`, `_require`) exist only as test hooks.
+- **Law of Demeter for behaviour, not data:** call the collaborators you were given, never theirs (no
+  `c.uploads.repo…`, no `self.search.index…`; inject what you need). Reading fields of records and settings
+  (`rec.object_key`, `ident.user.tenant_id`, `self.s.topics.deleted`) is fine.
+- **Each setting has one owner.** A value two services must agree on is defined once and shared (e.g. the
+  `x-extract-limits` anchor), with a test that they agree.
+
 ## Security audits
 
 Every security review or audit covers these seven server-side classes explicitly, one by one, and reports
