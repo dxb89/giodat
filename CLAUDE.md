@@ -193,14 +193,21 @@ Always run the unit + integration suite, `make lint` and `make typecheck` after 
 - Hybrid search always returns the nearest documents (no similarity cutoff), so browser tests check
   `expectNotInResults` (a word absent from results), not "No matches.", unless the user has no documents.
 
-## Verified (2026-11-01)
+## Verified (2026-11-01; updated 2026-11-03)
 
-The compose stack builds and starts; all 30 e2e tests (`tests/e2e/test_stack.py`) pass against it,
+2026-11-03: unit + integration 646 passed on both backends (the Postgres variants connect as the
+`searchsvc_app` role); migrations 001–008; `make e2e` 30/30 and `make web-e2e` 13/13 (Chromium) against the
+rebuilt stack with the `extractor`, `embeddings` and per-service credentials; the live index is `chunks-v3`
+(e5 vectors). Embedding budget on the stack: a 3.7 MB text file (1,500 chunks) indexed in 356 s, 768 chunks
+embedded within `EMBED_BUDGET_S`=180, 732 keyword-only, first- and last-chunk words both found (~4.3 chunks/s
+for token-dense text; ~7 for prose-like text).
+
+2026-11-01: the compose stack builds and starts; all 30 e2e tests (`tests/e2e/test_stack.py`) pass against it,
 covering SeaweedFS presigned POST + multipart uploads, downloads via `files-proxy` (:8334) with
 attachment/nosniff/sandbox headers, filer→Kafka events (`adapter/`), Kafka, Elasticsearch facets/filters,
 ClamAV (EICAR), Redis rate limits, `/readyz` against every dependency, metrics off the API port, the IP
 guard, storage CORS and the platform-API switch. Unit + integration: 563 passed on both backends with
-real psycopg against Postgres 16; migrations 001–007 applied by the compose `migrate` service; the
+real psycopg against Postgres 16 (then); migrations applied by the compose `migrate` service; the
 FastAPI tests in `tests/unit/test_api.py` run. Both Next apps pass `npm run typecheck` and `npm run build`.
 Playwright (`apps/web/e2e`): all 13 tests pass in Chromium against a local production build of `apps/web`
 (`WEB_URL=http://localhost:5173`, an origin `seaweedfs/cors.json` allows) plus the stack, covering browser
@@ -248,7 +255,8 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
   Playwright suite against both consoles and the overlay's staff sign-in haven't been run since.
 - The CI workflows (`ci.yml`, `e2e.yml`) have never run: the repo has no remote. `ci.yml` triggers
   pushes on `main`, but the working branch is `master`. Not linted with `actionlint`.
-
+- Reconciler backlog vs lost (`repo.progressed_past`, `backlog` count): unit-tested on both repos with fake
+  clocks; a real backlog longer than `STUCK_AFTER_S` x `MAX_STAGE_ATTEMPTS` hasn't run on the stack.
 - OCR in the sandbox (`SandboxedOcr`): `make e2e` passed against the rebuilt stack (its facet test goes through OCR);
   the real-tesseract unit test skips where tesseract isn't installed (it isn't on the dev host).
 - Per-service credentials (2026-11-03): unit + integration pass as the `searchsvc_app` role; `make e2e` and
@@ -263,8 +271,11 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
   (**done**: OCR in the sandbox, per-service credentials (migration 008, `x-api-env`, `seaweedfs/s3.json`), parsing in
   the no-network `extractor` container; left for production: gVisor); 2 LLM concurrency cap: **done** (`ASK_MAX_CONCURRENT`);
   3 a `reindex` command: **done** (`reindex.py`, README "Rebuilding the search index");
-  5 a real embedding service: **done** (`embeddings` service, `multilingual-e5-small`, README "Embeddings"); 4 partition the audit log; 5 a real embedding service;
-  6 PgBouncer / read replica; 7 shared identity invalidation, Redis refresh cache, purge as a job; 8 recovery runbook.
+  5 a real embedding service: **done** (`embeddings` service, `multilingual-e5-small`, README "Embeddings"; per-file
+  `EMBED_BUDGET_S`); still open: 4 partition the audit log, 6 PgBouncer / read replica, 7 shared identity
+  invalidation, Redis refresh cache, purge as a job (4, 6, 7: when load shows it); 8 recovery runbook (docs only).
+- Search quality with the e5 model (incl. non-English queries) is unmeasured: a small query set with expected
+  results would show whether the vector half helps.
 
 - Next apps: in-browser PDF preview.
 - Decided against for now: upload notifications over SSE. Polling is per tab, only while uploads process,
