@@ -28,7 +28,11 @@ make admin-e2e                               # admin console Playwright suite (a
 docker compose -f docker-compose.yml -f docker-compose.oidc.yml up -d   # SSO via a mock OIDC provider (dev login off)
 ```
 
-Always run the unit + integration suite, `make lint` and `make typecheck` after a change (for TypeScript: `make web-test`). Add tests with every change.
+**Tests prove the change:** a bug fix starts with a test that reproduces the bug and fails; new behaviour gets a
+test that fails without the change (check it: revert the fix, run the test, restore). A refactor (no behaviour
+change) keeps the existing tests green without editing their assertions; that's its proof only if they cover it:
+break the refactored code on purpose and see a test fail, and if none does, first add a test pinning today's
+behaviour. Then run the unit + integration suite, `make lint` and `make typecheck` (TypeScript: `make web-test`).
 
 ## Layout
 
