@@ -4,12 +4,21 @@ What to do when something breaks. Commands are for the compose stack (`sudo dock
 in production run the same `python -m searchsvc ...` commands as one-off jobs of the same image,
 with the same environment as the named service.
 
-Two facts make most recoveries simple:
+Two facts make most recoveries simple, and one makes long outages dangerous:
 
 - **Postgres is the source of truth.** Elasticsearch, Kafka and the search results are derived from
   it (and the artifacts in storage). Anything derived can be rebuilt; Postgres has to be restored.
 - **Every pipeline step is idempotent.** Re-sending a message, re-running a stage or rebuilding the
   index is always safe. When in doubt, re-run.
+- **A long stall fails the files waiting behind it.** The reconciler can't tell a stage that is down
+  from messages that are lost: when nothing moves past a stage for `STUCK_AFTER_S` (15 min), it counts
+  an attempt for every file waiting there, and after `MAX_STAGE_ATTEMPTS` (3) it marks them `failed` and
+  purges their bytes (users upload again). Dead letters during the outage count too. So within about an
+  hour of a stage's dependency going down (Elasticsearch, Kafka, storage, ClamAV, the `extractor`), files
+  start failing. **For an outage that may last longer, or a planned rebuild, stop the reconciler first**
+  (`sudo docker compose stop worker-reconciler`) and start it once the dependency is back
+  (`sudo docker compose start worker-reconciler`). That's safe: pending uploads and stuck files just wait,
+  and it catches up when it starts.
 
 ## First look
 
@@ -32,16 +41,17 @@ Two facts make most recoveries simple:
 ## Elasticsearch lost or corrupt
 
 Search and ask fail (500/503); uploads, downloads and sharing keep working, and new files queue in
-Kafka until the index is back.
+Kafka until the index is back: for about an hour, unless the reconciler is stopped (see above).
 
 1. Bring up an empty cluster.
-2. Stop the index writers: `sudo docker compose stop worker-index worker-acl worker-deleter`.
+2. Stop the index writers and the reconciler (the rebuild can take hours, see above):
+   `sudo docker compose stop worker-index worker-acl worker-deleter worker-reconciler`.
 3. Rebuild from Postgres + artifacts and point the `chunks` alias at it:
    `sudo docker compose run --rm worker-index python -m searchsvc reindex --into chunks-v<N> --swap`
    (on an empty cluster there's no alias yet: `--swap` creates it). Add `--route-by-tenant --shards N`
    if the old index was routed (`ES_ROUTE_BY_TENANT=true`).
-4. Start the writers: `sudo docker compose start worker-index worker-acl worker-deleter`. Their queued
-   messages replay idempotently.
+4. Start them again: `sudo docker compose start worker-index worker-acl worker-deleter worker-reconciler`.
+   Their queued messages replay idempotently.
 5. Check: `/readyz` (elasticsearch and embedder ok), `make search-eval` or a few searches.
 
 Rate: ~4–7 chunks/s on the CPU embedding service (README "Embeddings"): 100k chunks take hours. The
@@ -76,7 +86,8 @@ come back as records whose bytes are gone: downloads fail, and `reindex` lists t
 
 **Down:** the API keeps accepting uploads (events wait in the Postgres outbox; `OutboxBacklog` fires)
 and search keeps working; nothing moves through the pipeline. When Kafka is back the relay sends the
-backlog and the workers catch up. Nothing to do.
+backlog and the workers catch up. If it may stay down for more than about an hour, stop the
+reconciler meanwhile (see the top), or files waiting in the pipeline are marked failed.
 
 **Data lost** (topics recreated, offsets gone): events already marked sent are gone.
 
@@ -139,7 +150,8 @@ instead (an outage then becomes a full API outage).
 
 Uploads, downloads and the pipeline stop; search still works (it reads Elasticsearch and Postgres).
 When storage is back, uploads in `pending` are finalized by the reconciler (or expire after
-`PENDING_TTL_S`), and stuck stages are re-published.
+`PENDING_TTL_S`), and stuck stages are re-published. If it may stay down for more than about an hour, stop
+the reconciler meanwhile (see the top); the same goes for a long ClamAV or `extractor` outage.
 
 ## Rotating credentials
 
@@ -155,6 +167,7 @@ When storage is back, uploads in `pending` are finalized by the reconciler (or e
 - **Orphaned storage objects:** after a Postgres restore, or lost `files.deleted` messages, objects
   without a live record stay in storage. A sweep (list the buckets, delete keys with no live version)
   doesn't exist.
-- **Retry a failed file:** users upload again; there's no admin command.
+- **Retry a failed file:** users upload again; there's no admin command. That includes files failed
+  by a long outage while the reconciler was running.
 - **Replay the DLQ:** read it as above; republishing a message's `value` to its `source_topic` is safe
   (idempotent) but there's no command for it.
