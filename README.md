@@ -16,7 +16,7 @@ client ──POST /v1/uploads──► API ──presigned URL──► client �
                                                                         │ outbox relay
                                                                         ▼
    files.uploaded ─► scan (magic bytes, zip-bomb guard, ClamAV) ─► uploads-clean | uploads-quarantine
-   files.scanned  ─► extract (sandboxed subprocess, OCR for empty PDF pages, chunking) ─► artifact JSON
+   files.scanned  ─► extract (parsing + OCR in the no-network `extractor`, chunking) ─► artifact JSON
    files.extracted─► index (embed + bulk into ES alias `chunks`) ─► status=indexed
    files.deleted  ─► deleter (purge ES docs + all objects)
    files.acl      ─► acl worker (rewrite chunk ACLs after share/unshare)
@@ -93,6 +93,7 @@ Each service gets only what it needs, so a compromised one (the extract worker o
 
 - **Postgres:** migrations run as the schema owner (compose: `postgres`); everything else connects as a login in the `searchsvc_app` role (migration 008): rows only, no DDL, no `TRUNCATE`, no edits to the migration history or the audit log. Compose's `init-db-roles` creates the dev login `searchsvc`. In production create it yourself, with a generated password (`CREATE ROLE ... LOGIN PASSWORD ... IN ROLE searchsvc_app`); where the migrate user can't `CREATE ROLE`, create `searchsvc_app` (NOLOGIN) before migration 008 runs.
 - **Storage:** one key per service, scoped to its buckets (`seaweedfs/s3.json`; on AWS, one IAM policy each). The extract worker can only read and write the clean bucket; relay, retrier and acl get no key. The `devkey` Admin identity is for `init-buckets` only.
+- **Extraction:** the files are parsed in the `extractor` container: no network (`network_mode: none`), no environment, read-only, no capabilities. `worker-extract` (which has the storage key) only passes bytes over a Unix socket on a shared volume.
 - **API only:** the token secret (`JWT_SECRET`), `ANTHROPIC_API_KEY` and the API's storage key (`x-api-env` in compose).
 
 `tests/unit/test_deploy_config.py` checks the compose file and `s3.json` against this.
@@ -405,7 +406,7 @@ With none of them available, the Postgres variants are skipped. CI sets `SEARCHS
 | HS256 dev secret | `JWT_JWKS_URL` from your IdP, RS256 |
 | SeaweedFS + `adapter/` | S3 with bucket notifications → SQS/Kafka (finalizer code unchanged) |
 | `HashingEmbedder` (lexical-only vectors) | `EMBEDDER=sentence-transformers` or a GPU embedding service |
-| Subprocess sandbox (rlimits) | No-network container + gVisor/Firecracker for the extract worker |
+| `extractor` container (no network, read-only, rlimit'd child per request) | The same, as a sidecar per extract worker, under gVisor (`runsc`) or Firecracker |
 | Dev passwords and keys in `docker-compose.yml` / `seaweedfs/s3.json` | Per-service credentials from a secret store; IAM policies per service |
 | Single Redis | Managed Redis with a replica (the limiter fails open meanwhile) |
 | `files-proxy` nginx on `:8334` | CDN on a separate registrable domain with a response-headers policy |
@@ -477,13 +478,15 @@ Don't expose port 9100 publicly.
 | `S3_CONNECT_TIMEOUT_S` / `S3_READ_TIMEOUT_S` | 5 / 30 | boto3 timeouts |
 | `ES_SEARCH_TIMEOUT_S` | 5 | client timeout for searches; ES is also told to stop at ~4.5 s |
 | `ES_ROUTE_BY_TENANT` | false | route chunks and searches to the tenant's shards; needs an index built for it (see "Elasticsearch routing by tenant") |
-| `EXTRACT_TIMEOUT_S` | 60 | text extraction subprocess is killed after this (also the limit for OCR of one page) |
+| `EXTRACT_TIMEOUT_S` | 60 | text extraction subprocess is killed after this, with every tool it started (also the limit for OCR of one page) |
+| `EXTRACT_SOCKET` | (empty) | Unix socket of the `extractor` service (compose: `/run/extract/extract.sock`); empty runs the sandbox as a local subprocess (tests, dev without compose) |
 | `OCR_BUDGET_S` | 600 | OCR for a file stops after this; the pages done so far are indexed, the rest keep their (empty) text. With `EXTRACT_TIMEOUT_S` it must stay below `STUCK_AFTER_S` and Kafka's 900 s poll interval (checked at startup), or a long scan would be redelivered and start over |
 
 Scale the API with more processes or replicas. Keep `DB_POOL_MAX × processes` under Postgres `max_connections`.
 
 ## Known limitations
 
-- OCR (poppler + tesseract) runs in the same rlimit'd sandbox process as text extraction, one page per call, each capped to what's left of `OCR_BUDGET_S` (and `EXTRACT_TIMEOUT_S`). A page whose OCR crashes or times out keeps its embedded text; the file is still indexed. The sandbox still has network access (see the production swaps above).
+- OCR (poppler + tesseract) runs in the same rlimit'd sandbox process as text extraction, one page per call, each capped to what's left of `OCR_BUDGET_S` (and `EXTRACT_TIMEOUT_S`). A page whose OCR crashes or times out keeps its embedded text; the file is still indexed.
+- The `extractor` runs up to `--concurrency` sandboxes at once (default 1; memory: N × `EXTRACT_MEM_BYTES`). Production: one per extract worker (a sidecar). Extract workers sharing one (`--scale worker-extract=N`) need `--concurrency N`: a request that gets no slot within `EXTRACT_TIMEOUT_S` is answered "busy" and retried later. If it's down, extract messages are retried (then dead-lettered), not failed.
 - OCR runs on PDF pages with under 50 characters of embedded text, and only ever adds text: it's kept when it's more than twice as long as the embedded text (a scanned page, or an image full of text). A re-read of short real text, which tesseract sometimes misreads (`z`→`2`, an extra character), is dropped, so exact search still finds the real words.
 - Keep `MAX_FILE_BYTES` under ClamAV's `StreamMaxLength` (25 MB default), or raise both.

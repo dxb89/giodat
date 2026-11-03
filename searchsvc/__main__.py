@@ -3,6 +3,7 @@
   python -m searchsvc api [--host 0.0.0.0 --port 8000]
   python -m searchsvc worker {finalizer|scan|extract|index|deleter|acl}
   python -m searchsvc relay
+  python -m searchsvc extractor --socket PATH   (the no-network extraction sandbox)
   python -m searchsvc reconciler [--interval 60]
   python -m searchsvc housekeeping [--interval 3600]
   python -m searchsvc token --user alice --tenant acme [--email a@acme.com --name Alice]
@@ -15,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import signal
+import threading
 from typing import Optional, Sequence
 
 from .bootstrap import Container
@@ -74,6 +76,10 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     mg.add_argument("--baseline", type=int, metavar="N",
                     help="adopt a database created by initdb: record 001..N as applied, then migrate")
     mg.add_argument("--dir", default=None, help="migrations directory (default: ./migrations)")
+    ex = sub.add_parser("extractor", help="serve the extraction sandbox on a Unix socket (no network needed)")
+    ex.add_argument("--socket", required=True)
+    ex.add_argument("--concurrency", type=int, default=1,
+                    help="sandboxes at once (memory: N x EXTRACT_MEM_BYTES); extract workers sharing it")
     sub.add_parser("relay")
     sub.add_parser("retrier", help="send messages in the retry tier topics back to their stage when due")
     rc = sub.add_parser("reconciler")
@@ -96,6 +102,15 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     ad.add_argument("--name")
     ad.add_argument("--keep-versions", type=int)
     args = parser.parse_args(argv)
+
+    if args.cmd == "extractor":  # before Container: this process has no network and no credentials
+        from .adapters.extractors import extractor_server
+        s = Settings.from_env()
+        server = extractor_server(args.socket, s.extract_timeout_s, s.extract_mem_bytes, args.concurrency)
+        signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=server.shutdown).start())
+        print(f"extractor listening on {args.socket}", flush=True)
+        server.serve_forever()
+        return
 
     if args.cmd == "admin":
         import json

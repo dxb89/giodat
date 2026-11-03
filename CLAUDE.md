@@ -41,7 +41,7 @@ Always run the unit + integration suite, `make lint` and `make typecheck` after 
   `sharing.py`, `identity.py`, `audit.py`, `admin.py`, `ratelimit.py` (policy + IP guard; buckets via the `RateLimiter` port), `auth.py`
 - `searchsvc/adapters/` — `memory.py` (reference implementation used by tests),
   `postgres.py`, `s3.py`, `kafka.py`, `elastic.py`, `clamav.py`, `llm.py` (Claude, extractive), `redis.py` (rate limiter), `extractors.py` (+ `extract_child.py`,
-  the rlimit'd extraction subprocess), `embedder.py`
+  the rlimit'd extraction subprocess; `extractor_server` = the no-network `extractor` service, `EXTRACT_SOCKET`), `embedder.py`
 - `searchsvc/bootstrap.py` — `Container` wires everything; `Container(settings, memory=True)` for tests;
   `stage_runner(name)` / `retrier()` build workers with the configured retry policy
 - `searchsvc/worker.py` — `StageRunner` (quick retries → retry tier → DLQ), `RetryRelay` (the retrier;
@@ -100,7 +100,7 @@ Always run the unit + integration suite, `make lint` and `make typecheck` after 
 6. **Quota**: bytes reserved on create/create_version, released on live→dead transitions,
    all inside the same transaction (`tenants.used_bytes`).
 7. **Untrusted content**: uploaded files are hostile (scan before extract; extractor runs in a
-   rlimit'd subprocess; downloads only from the separate origin with `Content-Disposition: attachment`).
+   rlimit'd subprocess in the no-network `extractor` container: never parse in a service with credentials; downloads only from the separate origin with `Content-Disposition: attachment`).
    Document text sent to the LLM is fenced (`prompting.py`) and citations are validated (`ask.py`).
 7b. **Credentials per service** (README "Credentials per service"): only `api`/`api-internal` get `JWT_SECRET`,
     `ANTHROPIC_API_KEY` (`x-api-env`); app services connect as the `searchsvc_app` role (no DDL; new tables get its
@@ -240,13 +240,15 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
   the real-tesseract unit test skips where tesseract isn't installed (it isn't on the dev host).
 - Per-service credentials (2026-11-03): unit + integration pass as the `searchsvc_app` role; `make e2e` and
   `make web-e2e` pass against the stack with the scoped SeaweedFS identities.
+- The `extractor` container (no network, Unix socket): `make e2e` (30/30) and `make web-e2e` pass against the rebuilt
+  stack with `--concurrency 1`. Sharing one extractor between scaled extract workers (`--concurrency N`, "busy" →
+  retried) is unit-tested only.
 
 ## Open items / next steps
 
 - Design review 2026-11-02 (`docs/DESIGN_REVIEW_2026-11.md`), in its priority order: 1 extraction blast radius
-  (OCR in the sandbox: **done** (`SandboxedOcr`); per-service credentials: **done** (migration 008, `x-api-env`,
-  `seaweedfs/s3.json`); no network: extraction in
-  its own `network_mode: none` container, which also ends pdftoppm/tesseract left running after a timeout); 2 LLM concurrency cap: **done** (`ASK_MAX_CONCURRENT`);
+  (**done**: OCR in the sandbox, per-service credentials (migration 008, `x-api-env`, `seaweedfs/s3.json`), parsing in
+  the no-network `extractor` container; left for production: gVisor); 2 LLM concurrency cap: **done** (`ASK_MAX_CONCURRENT`);
   3 a `reindex` command (rebuild ES from artifacts); 4 partition the audit log; 5 a real embedding service;
   6 PgBouncer / read replica; 7 shared identity invalidation, Redis refresh cache, purge as a job; 8 recovery runbook.
 

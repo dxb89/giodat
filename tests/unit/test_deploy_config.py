@@ -36,3 +36,13 @@ def test_storage_keys_are_scoped_per_service():
     # the worker that opens hostile files can only touch the clean bucket
     assert IDENTITIES[keys["worker-extract"]] == {"Read:uploads-clean", "Write:uploads-clean"}
     assert keys["worker-relay"] == keys["worker-retrier"] == keys["worker-acl"] == ""
+
+
+def test_the_extractor_that_opens_hostile_files_is_isolated():
+    ex = COMPOSE["extractor"]
+    assert ex["network_mode"] == "none"
+    assert not ex.get("environment")  # no database, storage or token credentials
+    assert ex["read_only"] is True and ex["cap_drop"] == ["ALL"]
+    worker = COMPOSE["worker-extract"]
+    assert worker["environment"]["EXTRACT_SOCKET"].startswith("/run/extract/")  # parsing never runs in the worker
+    assert "extract-sock:/run/extract" in ex["volumes"] and "extract-sock:/run/extract" in worker["volumes"]

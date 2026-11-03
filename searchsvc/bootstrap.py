@@ -68,13 +68,15 @@ class Container:
         from .adapters.extractors import LocalExtractor, SandboxedExtractor
         if self.memory:
             return LocalExtractor()
-        return SandboxedExtractor(self.settings.extract_timeout_s, self.settings.extract_mem_bytes)
+        s = self.settings
+        return SandboxedExtractor(s.extract_timeout_s, s.extract_mem_bytes, s.extract_socket)
 
     @cached_property
     def ocr(self):
         if os.environ.get("OCR", "none") == "tesseract" and not self.memory:
             from .adapters.extractors import SandboxedOcr
-            return SandboxedOcr(self.settings.extract_timeout_s, self.settings.extract_mem_bytes)
+            s = self.settings
+            return SandboxedOcr(s.extract_timeout_s, s.extract_mem_bytes, s.extract_socket)
         from .adapters.memory import NullOcr
         return NullOcr()
 

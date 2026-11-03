@@ -116,6 +116,116 @@ def test_sandboxed_extractor_memory_limit():
         SandboxedExtractor(timeout_s=30, mem_bytes=48 * 1024 * 1024).extract(b"word " * 8_000_000, MIME_TEXT)
 
 
+@pytest.fixture
+def extractor_socket():
+    """The `extractor` service on a Unix socket (a short path: AF_UNIX allows ~100 bytes)."""
+    import tempfile
+
+    from searchsvc.adapters.extractors import extractor_server
+
+    with tempfile.TemporaryDirectory(dir="/tmp") as d:
+        path = f"{d}/x.sock"
+        server = extractor_server(path, max_timeout_s=30, mem_bytes=1 << 30)
+        t = threading.Thread(target=server.serve_forever, daemon=True)
+        t.start()
+        yield path
+        server.shutdown()
+        server.server_close()
+
+
+def test_extractor_service_roundtrip(extractor_socket):
+    res = SandboxedExtractor(timeout_s=30, socket_path=extractor_socket).extract(make_docx(["remote hello"]), MIME_DOCX)
+    assert "remote hello" in res.pages[0]
+    with pytest.raises(PermanentError, match="corrupt"):  # a verdict about the file: not retried
+        SandboxedExtractor(timeout_s=30, socket_path=extractor_socket).extract(b"%PDF-1.4 garbage", MIME_PDF)
+    with pytest.raises(PermanentError, match="ocr failed"):
+        SandboxedOcr(timeout_s=30, socket_path=extractor_socket).ocr(b"%PDF-1.4 garbage", MIME_PDF, [0], timeout_s=5)
+
+
+@pytest.mark.parametrize("concurrency", [1, 2])
+def test_extractor_service_runs_up_to_its_concurrency_and_sheds_the_rest(monkeypatch, concurrency):
+    # two extract workers share one extractor; each sandbox run takes 2.5 s here
+    import tempfile
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    from searchsvc.adapters import extractors
+
+    def slow(request, data, timeout_s, mem_bytes):
+        time.sleep(2.5)
+        return {"pages": ["done"], "metadata": {}}
+
+    monkeypatch.setattr(extractors, "_run_sandboxed", slow)
+    with tempfile.TemporaryDirectory(dir="/tmp") as d:
+        server = extractors.extractor_server(f"{d}/x.sock", max_timeout_s=1, mem_bytes=1 << 30,
+                                             concurrency=concurrency)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            client = SandboxedExtractor(timeout_s=1, socket_path=f"{d}/x.sock")
+
+            def call(_):
+                try:
+                    return client.extract(b"x", MIME_TEXT).pages
+                except extractors.ExtractorBusy:
+                    return "busy"
+
+            started = time.monotonic()
+            with ThreadPoolExecutor(2) as pool:
+                results = sorted(map(str, pool.map(call, range(2))))
+            elapsed = time.monotonic() - started
+        finally:
+            server.shutdown()
+            server.server_close()
+    if concurrency == 2:
+        assert results == ["['done']", "['done']"] and elapsed < 4  # in parallel
+    else:
+        assert results == ["['done']", "busy"]  # no slot within one extraction's limit: retried later
+    assert not issubclass(extractors.ExtractorBusy, PermanentError)
+
+
+def test_extractor_service_down_is_retried_not_failed(tmp_path):
+    with pytest.raises(OSError) as err:  # anything but PermanentError: the stage runner retries it
+        SandboxedExtractor(socket_path=str(tmp_path / "none.sock")).extract(b"x", MIME_TEXT)
+    assert not isinstance(err.value, PermanentError)
+
+
+def test_sandbox_timeout_kills_the_tools_it_started_too(tmp_path, monkeypatch):
+    # the child starts a long-running tool (like pdftoppm/tesseract) and hangs: the timeout
+    # must kill the whole process group, not just the Python child, and return right away
+    import os
+    import time
+
+    from searchsvc.adapters import extractors
+
+    marker = tmp_path / "pid"
+    child = ("import subprocess, sys, time; "
+             f"p = subprocess.Popen(['sleep', '60']); open({str(marker)!r}, 'w').write(str(p.pid)); "
+             "time.sleep(60)")
+    real_popen = extractors.subprocess.Popen
+
+    def popen(args, **kw):
+        return real_popen([args[0], "-c", child], **kw)
+
+    monkeypatch.setattr(extractors.subprocess, "Popen", popen)
+    started = time.monotonic()
+    with pytest.raises(PermanentError, match="timed out"):
+        extractors._run_sandboxed({"op": "extract", "mime": MIME_TEXT}, b"", timeout_s=2, mem_bytes=1 << 30)
+    # a surviving tool holds the output pipes open: the worker would wait for it (here 60 s)
+    assert time.monotonic() - started < 10
+    pid = int(marker.read_text())
+    for _ in range(50):  # killed: gone, or a zombie until init reaps it
+        try:
+            os.kill(pid, 0)
+            with open(f"/proc/{pid}/stat") as f:
+                if f.read().split(") ")[1][0] == "Z":
+                    break
+        except (ProcessLookupError, FileNotFoundError):
+            break
+        time.sleep(0.05)
+    else:
+        pytest.fail("the grandchild survived the timeout")
+
+
 def test_sandboxed_ocr_runs_poppler_in_the_sandbox():
     # pdf2image/poppler rejecting a hostile PDF comes back as a PermanentError from the child
     with pytest.raises(PermanentError, match="ocr failed"):

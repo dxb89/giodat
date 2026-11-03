@@ -5,9 +5,13 @@ import io
 import json
 import math
 import os
+import signal
+import socket
+import socketserver
 import subprocess
 import sys
-from typing import Callable, Optional, Sequence
+import threading
+from typing import Any, Callable, Optional, Sequence
 
 from ..domain import MIME_DOCX, MIME_MARKDOWN, MIME_PDF, MIME_TEXT, PermanentError
 from ..ports import ExtractResult
@@ -71,27 +75,34 @@ def _limit_resources(mem_bytes: int, cpu_s: int) -> Callable[[], None]:
     return apply
 
 
-def _run_sandboxed(request: dict, data: bytes, timeout_s: int, mem_bytes: int) -> dict:
+def _run_sandboxed(request: dict, data: bytes, timeout_s: int, mem_bytes: int) -> Any:
     """Run `extract_child` on `data` in a separate, resource-limited Python process.
 
     Gives crash isolation, memory/CPU/wall-clock limits (inherited by the tools it
     starts: pdftoppm, tesseract) and a clean environment, so a parser exploit lands
-    in a process without the worker's credentials. It does NOT remove network
-    access; in production run the extract worker with no network (gVisor/Firecracker).
+    in a process without the worker's credentials. Network isolation comes from
+    where this runs: the `extractor` container (no network), see `extractor_server`.
     """
     code = ("import sys; sys.path.insert(0, %r); "
             "from searchsvc.adapters.extract_child import main; main()" % PACKAGE_ROOT)
+    proc = subprocess.Popen(
+        [sys.executable, "-I", "-c", code],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        env={"PATH": "/usr/bin:/bin"}, preexec_fn=_limit_resources(mem_bytes, timeout_s),
+        start_new_session=True,  # its own process group: a timeout kills pdftoppm/tesseract too
+    )
     try:
-        proc = subprocess.run(
-            [sys.executable, "-I", "-c", code],
-            input=json.dumps(request).encode() + b"\n" + data,
-            capture_output=True, timeout=timeout_s, env={"PATH": "/usr/bin:/bin"},
-            preexec_fn=_limit_resources(mem_bytes, timeout_s),
-        )
+        stdout, _ = proc.communicate(json.dumps(request).encode() + b"\n" + data, timeout=timeout_s)
     except subprocess.TimeoutExpired as exc:
         raise PermanentError(f"{request['op']} timed out") from exc
+    finally:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass  # the group is already gone
+        proc.communicate()  # reap
     try:
-        out = json.loads(proc.stdout or b"{}")
+        out = json.loads(stdout or b"{}")
     except ValueError:
         out = {}
     if "error" in out:
@@ -101,30 +112,95 @@ def _run_sandboxed(request: dict, data: bytes, timeout_s: int, mem_bytes: int) -
     return out["result"]
 
 
-class SandboxedExtractor:
-    """LocalExtractor in the sandbox process (`_run_sandboxed`)."""
+def _call_extractor(socket_path: str, request: dict, data: bytes, wait_s: float) -> Any:
+    """`_run_sandboxed` in the `extractor` container. A down or crashed extractor raises
+    OSError/ValueError (retried); only a verdict about the file is a PermanentError."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(wait_s)
+        sock.connect(socket_path)
+        sock.sendall(json.dumps(request).encode() + b"\n" + data)
+        sock.shutdown(socket.SHUT_WR)
+        reply = b"".join(iter(lambda: sock.recv(1 << 16), b""))
+    out = json.loads(reply)
+    if "error" in out:
+        raise PermanentError(out["error"])
+    if out.get("busy"):
+        raise ExtractorBusy("every extractor slot stayed busy; retried later")
+    return out["result"]
 
-    def __init__(self, timeout_s: int = 60, mem_bytes: int = 1 << 30):
+
+class ExtractorBusy(Exception):
+    """Not a PermanentError: the stage runner retries the message (delayed retry tier)."""
+
+
+def extractor_server(socket_path: str, max_timeout_s: int, mem_bytes: int,
+                     concurrency: int = 1) -> socketserver.ThreadingUnixStreamServer:
+    """The `extractor` service: runs sandbox requests from extract workers, which reach
+    it over a Unix socket on a shared volume (the container has no network).
+
+    At most `concurrency` sandboxes at once (memory: concurrency x mem_bytes). A request
+    that gets no slot within one extraction's time limit is answered "busy" (the worker
+    retries it later) instead of waiting unseen until the worker's timeout."""
+    slots = threading.BoundedSemaphore(concurrency)
+
+    class Handler(socketserver.StreamRequestHandler):
+        def handle(self) -> None:
+            header, data = self.rfile.readline(), self.rfile.read()
+            req = json.loads(header)
+            timeout = max(1, min(max_timeout_s, math.ceil(req.pop("timeout_s", max_timeout_s))))
+            out: dict
+            if not slots.acquire(timeout=max_timeout_s):
+                out = {"busy": True}
+            else:
+                try:
+                    out = {"result": _run_sandboxed(req, data, timeout, mem_bytes)}
+                except PermanentError as exc:
+                    out = {"error": str(exc)}
+                finally:
+                    slots.release()
+            self.wfile.write(json.dumps(out).encode())
+
+    if os.path.exists(socket_path):
+        os.unlink(socket_path)  # left over from a previous run
+    server = socketserver.ThreadingUnixStreamServer(socket_path, Handler)
+    server.daemon_threads = True
+    return server
+
+
+class _Sandbox:
+    """Runs requests in the sandbox: in the `extractor` container when `socket_path`
+    is set (production, compose), else in a local subprocess (tests, dev)."""
+
+    def __init__(self, timeout_s: int = 60, mem_bytes: int = 1 << 30, socket_path: str = ""):
         self.timeout_s = timeout_s
         self.mem_bytes = mem_bytes
+        self.socket_path = socket_path
+
+    def _run(self, request: dict, data: bytes, timeout_s: int) -> Any:
+        if not self.socket_path:
+            return _run_sandboxed(request, data, timeout_s, self.mem_bytes)
+        # the server enforces timeout_s; waiting for a slot takes at most one more extraction
+        # (then "busy"), and the margin covers the transfer and process start
+        wait_s = self.timeout_s + timeout_s + 15
+        return _call_extractor(self.socket_path, {**request, "timeout_s": timeout_s}, data, wait_s)
+
+
+class SandboxedExtractor(_Sandbox):
+    """LocalExtractor in the sandbox."""
 
     def extract(self, data: bytes, mime: str) -> ExtractResult:
-        out = _run_sandboxed({"op": "extract", "mime": mime}, data, self.timeout_s, self.mem_bytes)
+        out = self._run({"op": "extract", "mime": mime}, data, self.timeout_s)
         return ExtractResult(pages=out["pages"], metadata=out.get("metadata", {}))
 
 
-class SandboxedOcr:
-    """TesseractOcr in the sandbox process: poppler and tesseract parse hostile
-    PDFs, so they never run in the worker. Raises PermanentError if OCR crashes or
-    times out (the extract stage then skips those pages)."""
-
-    def __init__(self, timeout_s: int = 60, mem_bytes: int = 1 << 30):
-        self.timeout_s = timeout_s
-        self.mem_bytes = mem_bytes
+class SandboxedOcr(_Sandbox):
+    """TesseractOcr in the sandbox: poppler and tesseract parse hostile PDFs, so they
+    never run in the worker. Raises PermanentError if OCR crashes or times out (the
+    extract stage then skips those pages)."""
 
     def ocr(self, data: bytes, mime: str, pages: Sequence[int], timeout_s: Optional[float] = None) -> dict[int, str]:
         limit = self.timeout_s if timeout_s is None else max(1, min(self.timeout_s, math.ceil(timeout_s)))
-        out = _run_sandboxed({"op": "ocr", "mime": mime, "pages": list(pages)}, data, limit, self.mem_bytes)
+        out = self._run({"op": "ocr", "mime": mime, "pages": list(pages)}, data, limit)
         return {int(i): text for i, text in out.items()}
 
 
