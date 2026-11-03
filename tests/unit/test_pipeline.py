@@ -482,3 +482,37 @@ def test_extract_rejects_a_pdf_over_max_pages_without_extracting_it(c, alice):
     after = c.repo.get(rec["file_id"])
     assert after.status == FileStatus.FAILED and after.reason_code == "too_many_pages"
     assert after.reason == "too many pages (3)"
+
+
+@pytest.mark.parametrize("stage", ["scan", "extract", "index"])
+def test_a_stage_whose_version_is_failed_meanwhile_leaves_nothing_behind(c, alice, stage):
+    # the reconciler fails the version (and purges it) while a slow handler still runs: the
+    # handler's status change then loses, and it must remove what it just wrote
+    from searchsvc.domain import ReasonCode
+
+    rec = upload(c, alice, "slow.txt", b"slow handler text words")
+    if stage in ("extract", "index"):
+        c.scan_stage.handle(payload(rec))
+    if stage == "index":
+        c.extract_stage.handle(payload(rec))
+    before = {"scan": FileStatus.UPLOADED, "extract": FileStatus.SCANNED, "index": FileStatus.EXTRACTED}[stage]
+    target = {"scan": FileStatus.SCANNED, "extract": FileStatus.EXTRACTED, "index": FileStatus.INDEXED}[stage]
+    real = c.repo.transition
+
+    def failed_meanwhile(file_id, from_statuses, to_status, *a, **kw):
+        if to_status == target:
+            real(file_id, [before], FileStatus.FAILED, version=1, reason_code=ReasonCode.STUCK)
+        return real(file_id, from_statuses, to_status, *a, **kw)
+
+    c.repo.transition = failed_meanwhile
+    getattr(c, f"{stage}_stage").handle(payload(rec))
+    c.repo.transition = real
+    v = c.repo.get(rec["file_id"])
+    assert v.status == FileStatus.FAILED
+    # each stage removes what it wrote itself (earlier stages' output goes with the purge message)
+    if stage == "scan":
+        assert c.store.head(c.settings.clean_bucket, v.object_key) is None
+    elif stage == "extract":
+        assert c.store.head(c.settings.clean_bucket, v.artifact_key) is None
+    else:
+        assert not [d for d in c.index.docs.values() if d["file_id"] == rec["file_id"]]

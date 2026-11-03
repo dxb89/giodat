@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Callable, Iterator, Optional, Sequence
 from . import metrics
 from .config import Settings
 from .domain import (
+    DEAD,
     MIME_DOCX,
     MIME_PDF,
     Chunk,
@@ -76,9 +77,11 @@ class _Stage:
             return None
         return rec
 
-    def _was_deleted(self, rec: FileRecord) -> bool:
+    def _is_dead(self, rec: FileRecord) -> bool:
+        """Deleted, failed or rejected meanwhile: its bytes were (or will be) purged, so a stage
+        that lost its status change must remove what it just wrote."""
         latest = self.repo.get(rec.file_id, rec.version)
-        return latest is not None and (latest.deleted or latest.status == FileStatus.DELETED)
+        return latest is not None and (latest.deleted or latest.status in DEAD)
 
     def _fail(self, rec: FileRecord, from_status: FileStatus, reason: str, code: str) -> None:
         log.warning("file %s v%s failed: %s", rec.file_id, rec.version, reason)
@@ -121,8 +124,8 @@ class ScanStage(_Stage):
                                   outbox=[msg], version=rec.version, updated_at=self.clock())
         # nothing downstream ever reads the untrusted bucket again
         self.store.delete(self.s.untrusted_bucket, key)
-        if not ok and self._was_deleted(rec):
-            self.store.delete(self.s.clean_bucket, key)  # deleted mid-scan: don't leave a copy
+        if not ok and self._is_dead(rec):
+            self.store.delete(self.s.clean_bucket, key)  # deleted or failed mid-scan: leave no copy
 
     def _content_problem(self, rec: FileRecord, data: bytes) -> Optional[tuple[str, str]]:
         """(reason_code, reason) or None."""
@@ -213,7 +216,7 @@ class ExtractStage(_Stage):
         msg = stage_message(self.s.topics.extracted, rec.file_id, rec.version)
         ok = self.repo.transition(rec.file_id, [FileStatus.SCANNED], FileStatus.EXTRACTED,
                                   outbox=[msg], version=rec.version, updated_at=self.clock())
-        if not ok and self._was_deleted(rec):
+        if not ok and self._is_dead(rec):
             self.store.delete(self.s.clean_bucket, rec.artifact_key)
 
 
@@ -283,8 +286,8 @@ class IndexStage(_Stage):
         # in the same transaction: search switches to this version atomically
         ok = self.repo.transition(rec.file_id, [FileStatus.EXTRACTED], FileStatus.INDEXED,
                                   version=rec.version, updated_at=self.clock())
-        if not ok and self._was_deleted(rec):
-            self.index.delete_file(rec.file_id, version=rec.version)  # deleted while we were indexing
+        if not ok and self._is_dead(rec):
+            self.index.delete_file(rec.file_id, version=rec.version)  # deleted or failed while we were indexing
             return
         latest = self.repo.get(rec.file_id, rec.version)
         if latest is None:
