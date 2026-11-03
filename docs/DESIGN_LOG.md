@@ -287,7 +287,7 @@ Read this before changing architecture.
 - Fourth audit: a dead version releases its quota but its bytes stayed until the file was deleted:
   uploads that fail on purpose were free, unlimited storage. Failing a version now queues the
   existing version-scope deletion (stage `_fail`, the reconciler's "stuck"); the quarantine keeps
-  rejected bytes 30 days (bucket lifecycle). PDFs over MAX_PAGES are counted before extraction.
+  rejected bytes 30 days (bucket lifecycle). PDFs over the page limit (`max_pages`) are counted before extraction.
 
 ## 21. Direction: a content platform (DAM, generation, orchestration) (not built; recorded 2026-11-03)
 

@@ -231,7 +231,8 @@ the answer to "Rulings" below.
   `RateLimiter` counts). Separate first with pure functions and private helpers; make a new class only when a
   concern has its own state or its own reason to change (deep modules).
 - **Dependency inversion:** ports speak the service's types (`FileRecord`, `Hit`), never an adapter's (psycopg rows,
-  HTTP responses); a service takes the narrowest port that covers it.
+  HTTP responses); a service takes the narrowest port that covers it, the combined `ports.Repo`
+  only when no single port does.
 - **KISS beats DRY, except for rules.** Merge duplicated code only when it is a rule that must change everywhere at
   once (e.g. `access.py`, `_like()`). Code that only looks alike stays duplicated if sharing it would need
   parameters or flags. Deliberately duplicated, don't "fix": the memory/Postgres repos, `Settings.from_env()`,
@@ -299,7 +300,7 @@ for a clean class so coverage is visible (past audits and their findings: `docs/
    `_ACCOUNT_UPDATABLE`) and `_file_sql()` in `migrate.py` (the repo's migration files): review every call of
    both. ILIKE patterns escape `\`, `%`, `_`. Relatives: Elasticsearch gets JSON built with `json.dumps`
    (`multi_match`, never `query_string`), Redis gets keys and numbers as script arguments, not script text.
-8. **Resource exhaustion and quota bypass:** size, page and chunk limits (`MAX_PAGES`, highlight
+8. **Resource exhaustion and quota bypass:** size, page and chunk limits (the page limit `max_pages`, 2,000; highlight
    `max_analyzed_offset`), zip limits, sandbox rlimits, rate limits, time budgets (invariant 2); nothing dead or
    rejected escapes the quota while still holding storage.
 9. **Data deletion and retention:** deleting a file or a version removes its bytes in every bucket, its index
@@ -346,8 +347,7 @@ service) and what they cost (another tenant's data, availability, money).
 - Types: ty checks `searchsvc`, `tests`, `adapter` with no ignores. In `searchsvc/` every parameter and return type
   is annotated (ruff `ANN`; an untyped parameter is unchecked by ty): except FastAPI route handlers (a return
   annotation becomes the response model) and `bootstrap.py`'s return types (whichever adapter is configured).
-  Optional collaborators (`audit`, `usage`, `directory`) are typed via `TYPE_CHECKING` imports. Services take the narrowest port that covers them,
-  the combined `ports.Repo` only when no single port does; dynamic SQL in `postgres.py` goes through `_q()` (built from constants only); re-reading a record
+  Optional collaborators (`audit`, `usage`, `directory`) are typed via `TYPE_CHECKING` imports. Dynamic SQL in `postgres.py` goes through `_q()` (built from constants only); re-reading a record
   a request just wrote uses `UploadService._reload` (404 if deleted meanwhile), not a bare `repo.get(...).x`.
 - Where a change is documented: behaviour or config → `README.md`; a design decision and why →
   `docs/DESIGN_LOG.md`; something verified or found open → `docs/STATUS.md`; a recovery path → `docs/RUNBOOK.md`.
@@ -380,9 +380,3 @@ How to prove a change: "Tests prove the change" under Commands. Where a test goe
   full output of a failing run.
 - **Judge a run by pytest's exit code and the failing test's name**, not by grepping its output.
 - `test_migrate.py` covers the migration tool and upgrading a database with data (005's move).
-
-## Project status
-
-What has been verified, what hasn't, and the open items / next steps live in `docs/STATUS.md` (history,
-not rules: its numbers are as of their date). Update it when you verify something, find a gap, or a task
-opens or closes.
