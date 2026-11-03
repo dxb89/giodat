@@ -289,4 +289,29 @@ Read this before changing architecture.
   existing version-scope deletion (stage `_fail`, the reconciler's "stuck"); the quarantine keeps
   rejected bytes 30 days (bucket lifecycle). PDFs over MAX_PAGES are counted before extraction.
 
+## 21. Direction: more products on this codebase (not built; recorded 2026-11-03)
+
+A direction, not a rule: nothing changes until one of these products is real (YAGNI).
+
+- **Features vs products.** Features that extend an existing area stay in it (the folder ruling in CLAUDE.md).
+  A new *product* raises a different question: does it belong inside this service, or next to it?
+- **Digital asset management: inside, as an extension of the core.** It needs what exists (upload, storage,
+  versions, sharing, access, search, audit, quota). New: media types (each needs sniffing, scanning and a safe
+  parser in the sandbox), a derivatives pipeline (thumbnails, previews, transcodes; heavier than extraction, so its
+  own workers and sandboxing), and asset metadata (collections, tags, rights) as an area `searchsvc/assets/`.
+- **Website generation: next to it, as a separate service.** It publishes user content inline to the public: a new
+  trust boundary, against invariant 7 (user files only ever downloaded as attachments from a separate origin), so
+  never in the same service, credentials and origins as private storage. It also differs in kind (long build jobs,
+  templates, publishing, CDN, custom domains). It reads assets through the core's public API and reacts to its
+  events (asset changed, rebuild); it never reads the core's database.
+- **Shape: a modular monolith first.** This repo becomes the platform core (tenants, identity, storage, upload,
+  search, audit, quota) with areas inside; services split off only where a real boundary exists (scaling,
+  release cycle, security), like website generation. Not microservices up front: unproven boundaries cost more
+  split than together. A second copy of upload, storage or access would be the costliest duplication of all.
+- **Decide before building either:** (1) are tenants and users shared across products (then identity is a
+  platform capability, not part of search); (2) who owns an asset's bytes and metadata, who only reads them;
+  (3) the public contract between the core and other products (API + the event shapes in `messages.py`, versioned;
+  "contracts change compatibly" applies); (4) the name: "searchsvc" stops describing a platform, and a rename is
+  cheap now, expensive later.
+
 ## Known gaps (see docs/STATUS.md)
