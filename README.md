@@ -426,16 +426,24 @@ The index is eventually consistent: deletes and share revocations reach Elastics
 
 With `ES_ROUTE_BY_TENANT=true`, chunks are written with `routing=<tenant_id>` and every search, kNN and facet query sends the same routing, so it reads the shard that holds the tenant instead of every shard. That matters once the index has many shards. Share and delete updates still go by `file_id` across all shards; they're correct, just not routed. Routing only picks shards: the tenant filter still applies to every query, since other tenants share the shard. Keyword scores shift a little, because BM25 term statistics are per shard and a shard now holds a few tenants rather than a random slice of all of them; results are fused by rank, which softens this, but compare results on real data before switching.
 
-Turn it on only for an index built for it. An existing multi-shard index has its chunks placed by `_id`: routed writes would put a second copy on another shard, and routed searches would miss the old one. (With the single shard of `es/chunks-index.json`, everything is on shard 0 either way.) To switch:
+Turn it on only for an index built for it. An existing multi-shard index has its chunks placed by `_id`: routed writes would put a second copy on another shard, and routed searches would miss the old one. (With the single shard of `es/chunks-index.json`, everything is on shard 0 either way.) To switch, rebuild into a new index (next section) with `--route-by-tenant --shards N`: it requires routing on the new index (`"_routing": {"required": true}`), so a write without routing fails instead of landing on the wrong shard. Then set `ES_ROUTE_BY_TENANT=true` on every app container before starting the workers again. For very large tenants, add `"index.routing_partition_size"` (more than 1, fewer than the shards) to the template (`--mapping`) to spread each tenant over several shards.
 
-1. Create a new index from `es/chunks-index.json` with your shard count and `"_routing": {"required": true}` under `mappings`, so a write without routing fails instead of landing on the wrong shard. For very large tenants, also set `"index.routing_partition_size"` (more than 1, fewer than the shards) to spread each tenant over several shards.
-2. Stop the workers that write to the index (`worker-index`, `worker-acl`, `worker-deleter`). Their messages wait in Kafka, and search keeps answering from the old index.
-3. Copy the chunks and set their routing: `POST _reindex {"source": {"index": "chunks-v1"}, "dest": {"index": "chunks-v2"}, "script": {"source": "ctx._routing = ctx._source.tenant_id"}}`.
-4. Move the `chunks` alias to the new index, set `ES_ROUTE_BY_TENANT=true` on every app container, and start the workers again.
+Turning it back off is the same rebuild with `--no-route-by-tenant`, because a `required` routing index refuses unrouted writes.
 
-New uploads aren't searchable between steps 2 and 4.
+## Rebuilding the search index
 
-Turning it back off needs the same move in reverse, because a `required` routing index refuses unrouted writes.
+Elasticsearch only holds what Postgres and the artifacts (`artifacts/<key>/chunks.json`) already say, so `python -m searchsvc reindex` rebuilds it from them: for a new embedding model (old and new vectors can't be mixed), tenant routing, a mapping fix, or a lost cluster. It writes every live file's current version into a new index, re-embedded with the configured embedder (`EMBEDDER`, `EMBEDDING_DIMS`), checks the new index's count, and with `--swap` moves the `chunks` alias to it in one atomic step.
+
+1. Stop the workers that write to the index (`worker-index`, `worker-acl`, `worker-deleter`). Their messages wait in Kafka, and search keeps answering from the old index.
+2. Rebuild, from a container with the index worker's access (database, read on the clean bucket, Elasticsearch):
+   `docker compose run --rm worker-index python -m searchsvc reindex --into chunks-v2 --swap`
+   Options: `--shards N`, `--route-by-tenant` / `--no-route-by-tenant` (default: `ES_ROUTE_BY_TENANT`), `--mapping FILE` (default `es/chunks-index.json`). Without `--swap` it only builds and checks; run it again with `--swap` to switch.
+3. If you changed the embedder or routing, set it on every app container. Start the workers again: their queued messages are idempotent and read the current state from Postgres.
+4. Once search looks right, delete the old index (the report lists it under `left`).
+
+Compose's `init-es` only creates `chunks-v1` and the alias when the alias doesn't exist yet, so `make up` / `docker compose run` after a swap leave it alone. Any other bootstrap script that adds an index to the alias unconditionally would put two indexes behind it, and every write to the alias would fail.
+
+New uploads aren't searchable between steps 1 and 3. It refuses to switch when the new index holds fewer chunks than it wrote (writes were lost), or more (leftovers from an earlier run into the same index, e.g. files deleted since: delete the index and rebuild). A crashed run can be repeated into the same index: documents have fixed ids. Files whose artifact is missing are listed under `missing_artifacts` and not indexed.
 
 ## Observability
 

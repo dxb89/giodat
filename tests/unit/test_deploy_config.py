@@ -46,3 +46,10 @@ def test_the_extractor_that_opens_hostile_files_is_isolated():
     worker = COMPOSE["worker-extract"]
     assert worker["environment"]["EXTRACT_SOCKET"].startswith("/run/extract/")  # parsing never runs in the worker
     assert "extract-sock:/run/extract" in ex["volumes"] and "extract-sock:/run/extract" in worker["volumes"]
+
+
+def test_init_es_never_touches_an_existing_alias():
+    # compose re-runs one-shot services on every `up` / `run`: after `reindex --swap`, re-adding
+    # chunks-v1 put two indexes behind `chunks`, and every write to it failed (2026-11-03)
+    script = COMPOSE["init-es"]["command"][0]
+    assert script.index("_alias/chunks") < script.index("-X PUT") and "exit 0" in script

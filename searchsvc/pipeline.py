@@ -10,7 +10,7 @@ import json
 import logging
 import time
 from datetime import datetime, timezone
-from typing import Any, Callable, Iterator, Optional
+from typing import Any, Callable, Iterator, Optional, Sequence
 
 from .config import Settings
 from .domain import (
@@ -207,6 +207,25 @@ class ExtractStage(_Stage):
             self.store.delete(self.s.clean_bucket, rec.artifact_key)
 
 
+def chunk_documents(rec: FileRecord, chunks: Sequence[dict], embedder: Embedder, batch: int = 64) -> list[dict]:
+    """A version's search documents: its artifact's chunks, embedded. Deterministic `_id`s,
+    so indexing again (a retry, `reindex`) overwrites instead of duplicating."""
+    created = datetime.fromtimestamp(rec.created_at, tz=timezone.utc).isoformat()
+    docs = []
+    for i in range(0, len(chunks), batch):
+        part = chunks[i:i + batch]
+        vectors = embedder.embed([c["text"] for c in part])
+        for c, vec in zip(part, vectors, strict=True):  # one vector per chunk, or fail
+            docs.append({
+                "_id": f"{rec.file_id}:{rec.version}:{c['chunk_no']}",
+                "file_id": rec.file_id, "version": rec.version, "chunk_no": c["chunk_no"],
+                "owner_id": rec.owner_id, "tenant_id": rec.tenant_id, "acl": list(rec.acl),
+                "filename": rec.filename, "mime": rec.mime, "page": c["page"], "text": c["text"],
+                "embedding": vec, "created_at": created,
+            })
+    return docs
+
+
 class IndexStage(_Stage):
     BATCH = 64
 
@@ -221,22 +240,7 @@ class IndexStage(_Stage):
         if rec is None:
             return
         artifact = json.loads(self.store.get_bytes(self.s.clean_bucket, rec.artifact_key))
-        chunks = artifact["chunks"]
-        created = datetime.fromtimestamp(rec.created_at, tz=timezone.utc).isoformat()
-
-        docs = []
-        for i in range(0, len(chunks), self.BATCH):
-            batch = chunks[i:i + self.BATCH]
-            vectors = self.embedder.embed([c["text"] for c in batch])
-            for c, vec in zip(batch, vectors, strict=True):  # one vector per chunk, or fail
-                docs.append({
-                    "_id": f"{rec.file_id}:{rec.version}:{c['chunk_no']}",
-                    "file_id": rec.file_id, "version": rec.version, "chunk_no": c["chunk_no"],
-                    "owner_id": rec.owner_id, "tenant_id": rec.tenant_id, "acl": list(rec.acl),
-                    "filename": rec.filename, "mime": rec.mime, "page": c["page"], "text": c["text"],
-                    "embedding": vec, "created_at": created,
-                })
-        self.index.bulk_index(docs)  # deterministic _ids: re-running overwrites
+        self.index.bulk_index(chunk_documents(rec, artifact["chunks"], self.embedder, self.BATCH))
 
         # INDEXED advances files.current_version to max(current, this version)
         # in the same transaction: search switches to this version atomically

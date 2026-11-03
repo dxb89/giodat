@@ -271,6 +271,12 @@ class PostgresRepo:
             with conn.transaction():
                 self._insert_outbox(conn, outbox)
 
+    def list_indexed(self, after: Optional[str] = None, limit: int = 500) -> list[FileRecord]:
+        # COLLATE "C": bytewise, the order Python's str comparison uses (the memory repo)
+        return self._fetch('v.version = f.current_version AND f.deleted_at IS NULL '
+                           'AND v.file_id COLLATE "C" > %s ORDER BY v.file_id COLLATE "C" LIMIT %s',
+                           (after or "", limit), many=True)
+
     def list_stale(self, status: FileStatus, older_than: float, limit: int = 100) -> list[FileRecord]:
         return self._fetch("v.status = %s AND v.updated_at < %s AND f.deleted_at IS NULL "
                            "ORDER BY v.updated_at LIMIT %s", (status.value, older_than, limit), many=True)

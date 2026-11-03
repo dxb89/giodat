@@ -46,6 +46,8 @@ Always run the unit + integration suite, `make lint` and `make typecheck` after 
   `stage_runner(name)` / `retrier()` build workers with the configured retry policy
 - `searchsvc/worker.py` — `StageRunner` (quick retries → retry tier → DLQ), `RetryRelay` (the retrier;
   uses `Consumer.hold()` = pause + rewind a partition until due), `PeriodicRunner`
+- `searchsvc/reindex.py` — rebuild the search index from Postgres + artifacts (`repo.list_indexed`, `chunk_documents`,
+  `IndexAdmin` port: create / count / move the alias); `python -m searchsvc reindex --into chunks-v2 [--swap]`
 - `searchsvc/api.py` — FastAPI routes; `__main__.py` — CLI (api / worker <stage> / relay / ...)
 - `migrations/NNN_name.sql` + `searchsvc/migrate.py` — versioned migrations (`schema_migrations`,
   checksums, advisory lock, one transaction each; `-- migrate: no-transaction` opt-out, exactly one statement). Compose's
@@ -228,8 +230,12 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
 - Downloads in WebKit/Safari: skipped in the browser tests (see above); Safari on macOS is expected
   to honor `Content-Disposition: attachment`, untested.
 - Search pages (`cursor`/`next_cursor`, the web app's "More results" link) and `ES_ROUTE_BY_TENANT`:
-  unit-tested (memory index, fake ES session) only, not yet against the stack or real Elasticsearch,
-  and the README's reindex procedure for switching on routing has never been run.
+  unit-tested (memory index, fake ES session) only, not yet against the stack or real Elasticsearch.
+- `reindex`: unit-tested on both repos (a rebuild equals what the pipeline indexed; count check; fake ES
+  session for create/alias/count). Against the stack: a rebuild matched the live index (1202 chunks, same ids;
+  it repaired 2 ACLs left stale by the bug fixed in eb6c570), and `--swap` moved the alias in the container. Then
+  compose's `init-es` re-added chunks-v1 (fixed: it skips when the alias exists; `make e2e` 30/30 and `make web-e2e`
+  13/13 on chunks-v2 after that). `--route-by-tenant` not run.
 - The tenant/operator console split (`admin-web` on `api`, `operator-web` on `api-internal`, the `staff` issuer in
   the OIDC overlay, `SESSION_MAX_AGE_S`): unit-tested (`/v1/me` flag) and typechecked; the compose stack, the
   Playwright suite against both consoles and the overlay's staff sign-in haven't been run since.
@@ -249,7 +255,7 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
 - Design review 2026-11-02 (`docs/DESIGN_REVIEW_2026-11.md`), in its priority order: 1 extraction blast radius
   (**done**: OCR in the sandbox, per-service credentials (migration 008, `x-api-env`, `seaweedfs/s3.json`), parsing in
   the no-network `extractor` container; left for production: gVisor); 2 LLM concurrency cap: **done** (`ASK_MAX_CONCURRENT`);
-  3 a `reindex` command (rebuild ES from artifacts); 4 partition the audit log; 5 a real embedding service;
+  3 a `reindex` command: **done** (`reindex.py`, README "Rebuilding the search index"); 4 partition the audit log; 5 a real embedding service;
   6 PgBouncer / read replica; 7 shared identity invalidation, Redis refresh cache, purge as a job; 8 recovery runbook.
 
 - Next apps: in-browser PDF preview.

@@ -4,6 +4,7 @@
   python -m searchsvc worker {finalizer|scan|extract|index|deleter|acl}
   python -m searchsvc relay
   python -m searchsvc extractor --socket PATH   (the no-network extraction sandbox)
+  python -m searchsvc reindex --into chunks-v2 [--swap] [--shards N] [--route-by-tenant]
   python -m searchsvc reconciler [--interval 60]
   python -m searchsvc housekeeping [--interval 3600]
   python -m searchsvc token --user alice --tenant acme [--email a@acme.com --name Alice]
@@ -80,6 +81,13 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     ex.add_argument("--socket", required=True)
     ex.add_argument("--concurrency", type=int, default=1,
                     help="sandboxes at once (memory: N x EXTRACT_MEM_BYTES); extract workers sharing it")
+    ri = sub.add_parser("reindex", help="rebuild the search index from Postgres + artifacts into a new index")
+    ri.add_argument("--into", required=True, help="the new index (e.g. chunks-v2); created, or continued after a crash")
+    ri.add_argument("--swap", action="store_true", help="then point the search alias at it (after checking the count)")
+    ri.add_argument("--shards", type=int, help="number_of_shards (default: es/chunks-index.json's)")
+    ri.add_argument("--route-by-tenant", action=argparse.BooleanOptionalAction, default=None,
+                    help="route by tenant + require routing (default: ES_ROUTE_BY_TENANT)")
+    ri.add_argument("--mapping", default=None, help="index template (default: es/chunks-index.json)")
     sub.add_parser("relay")
     sub.add_parser("retrier", help="send messages in the retry tier topics back to their stage when due")
     rc = sub.add_parser("reconciler")
@@ -110,6 +118,32 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=server.shutdown).start())
         print(f"extractor listening on {args.socket}", flush=True)
         server.serve_forever()
+        return
+
+    if args.cmd == "reindex":
+        import json
+        import logging
+        from pathlib import Path
+
+        from .adapters.elastic import ElasticIndex
+        from .reindex import Reindexer, ReindexError, index_body, rebuild
+        logging.basicConfig(level=logging.INFO)
+        container = Container(Settings.from_env())
+        s = container.settings
+        routed = s.es_route_by_tenant if args.route_by_tenant is None else args.route_by_tenant
+        default = Path(__file__).resolve().parent.parent / "es/chunks-index.json"
+        template = Path(args.mapping) if args.mapping else default
+        body = index_body(json.loads(template.read_text()), s.embedding_dims, args.shards, routed)
+        target = ElasticIndex(s.es_url, args.into, timeout=s.es_timeout_s, route_by_tenant=routed)
+        reindexer = Reindexer(s, container.repo, container.store, container.embedder, target)
+        try:
+            report = rebuild(container.index, reindexer, args.into, body, args.swap,
+                             progress=lambda r: print(f"... {r.files} files, {r.chunks} chunks", flush=True))
+        except ReindexError as exc:
+            raise SystemExit(f"reindex: {exc}") from None
+        print(json.dumps(report, indent=2))
+        if args.swap and routed != s.es_route_by_tenant:
+            print(f"now set ES_ROUTE_BY_TENANT={'true' if routed else 'false'} on every app container")
         return
 
     if args.cmd == "admin":

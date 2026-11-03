@@ -132,6 +132,10 @@ class FileRepo(Protocol):
         """Insert outbox rows without a status change."""
         ...
 
+    def list_indexed(self, after: Optional[str] = None, limit: int = 500) -> list[FileRecord]:
+        """Every live file's current (searchable) version, by file_id (bytewise) after `after`:
+        what the search index should hold. For rebuilding it (`reindex`)."""
+        ...
     def list_stale(self, status: FileStatus, older_than: float, limit: int = 100) -> list[FileRecord]:
         """Versions of non-deleted files stuck in `status`."""
         ...
@@ -337,6 +341,20 @@ class FacetBucket:
     value: str
     files: int
     file_ids: tuple[str, ...]
+
+
+class IndexAdmin(Protocol):
+    """Index lifecycle for `reindex`: physical indexes behind the search alias."""
+    def create_index(self, name: str, body: dict) -> bool:
+        """False if it already exists (a re-run continues into it)."""
+        ...
+    def alias_indices(self) -> list[str]: ...
+    def move_alias(self, to_index: str) -> list[str]:
+        """Point the alias at `to_index` only (atomically); returns the indexes it left."""
+        ...
+    def count(self, index: str) -> int:
+        """Documents in `index`, after a refresh."""
+        ...
 
 
 class SearchIndex(Protocol):

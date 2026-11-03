@@ -479,6 +479,12 @@ class MemoryRepo:
             for m in outbox:
                 self._push(m)
 
+    def list_indexed(self, after: Optional[str] = None, limit: int = 500) -> list[FileRecord]:
+        with self.lock:
+            ids = sorted(fid for fid, h in self.heads.items()
+                         if not h["deleted"] and h["current_version"] and (after is None or fid > after))
+            return [self._view(self.versions[(fid, self.heads[fid]["current_version"])]) for fid in ids[:limit]]
+
     def list_stale(self, status: FileStatus, older_than: float, limit: int = 100) -> list[FileRecord]:
         with self.lock:
             rows = sorted((v for v in self.versions.values()

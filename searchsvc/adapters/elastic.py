@@ -57,6 +57,34 @@ class ElasticIndex:
         if resp.json().get("status") == "red":
             raise RuntimeError("index is red")
 
+    # ------------------------------------------------------------ index lifecycle (reindex)
+    def create_index(self, name: str, body: dict) -> bool:
+        resp = self.http.put(f"{self.url}/{name}", data=json.dumps(body),
+                             headers={"Content-Type": "application/json"}, timeout=self.timeout)
+        if resp.status_code == 400 and "resource_already_exists_exception" in resp.text:
+            return False
+        resp.raise_for_status()
+        return True
+
+    def alias_indices(self) -> list[str]:
+        resp = self.http.get(f"{self.url}/_alias/{self.alias}", timeout=self.timeout)
+        if resp.status_code == 404:
+            return []
+        resp.raise_for_status()
+        return sorted(resp.json())
+
+    def move_alias(self, to_index: str) -> list[str]:
+        old = [i for i in self.alias_indices() if i != to_index]
+        actions = [{"remove": {"index": i, "alias": self.alias}} for i in old]
+        self._post("_aliases", {"actions": [*actions, {"add": {"index": to_index, "alias": self.alias}}]})
+        return old
+
+    def count(self, index: str) -> int:
+        self.http.post(f"{self.url}/{index}/_refresh", timeout=self.timeout).raise_for_status()
+        resp = self.http.get(f"{self.url}/{index}/_count", timeout=self.timeout)
+        resp.raise_for_status()
+        return int(resp.json()["count"])
+
     def _post(self, path: str, body: dict | str, params: Optional[dict] = None, ndjson: bool = False,
               timeout: Optional[float] = None) -> dict:
         headers = {"Content-Type": "application/x-ndjson" if ndjson else "application/json"}

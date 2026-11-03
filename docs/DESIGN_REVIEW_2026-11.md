@@ -1,7 +1,7 @@
 # Design review (2026-11-02)
 
 > The full design-review answer as given, unedited. Status since then: item 2 is **done**
-> (`ASK_MAX_CONCURRENT`, see README "Ask your documents"); item 1 is **done** except gVisor (OCR in the sandbox, per-service credentials, the no-network `extractor`; DESIGN_LOG 15–17). Progress is tracked in CLAUDE.md "Open items".
+> (`ASK_MAX_CONCURRENT`, see README "Ask your documents"); item 3 is **done** (`reindex`, DESIGN_LOG 18); item 1 is **done** except gVisor (OCR in the sandbox, per-service credentials, the no-network `extractor`; DESIGN_LOG 15–17). Progress is tracked in CLAUDE.md "Open items".
 
 The design is good. It's better than most systems at this stage: it's built for failures, retries and messages arriving twice, not just the happy path. Where it falls short is less about structure and more about what happens at scale and how far one compromised part can reach.
 

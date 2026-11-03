@@ -11,6 +11,7 @@ RUN uv sync --frozen --no-dev --no-install-project --no-cache
 ENV PATH="/app/.venv/bin:$PATH"
 COPY searchsvc ./searchsvc
 COPY migrations ./migrations
+COPY es ./es
 # /run/extract: the extractor's socket (a volume shared with the extract worker takes these permissions)
 RUN useradd --create-home app && chown -R app /app && mkdir -p /run/extract && chown app /run/extract
 USER app

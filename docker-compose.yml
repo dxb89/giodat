@@ -250,9 +250,13 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
+        # first start only: once `chunks` exists it may point elsewhere (`reindex --swap`), and
+        # compose re-runs this on every `up` / `run`: re-adding chunks-v1 would put two indexes
+        # behind the alias, and every write to it would fail
+        if curl -sf http://elasticsearch:9200/_alias/chunks >/dev/null; then echo "alias chunks exists"; exit 0; fi
         curl -sf -X PUT http://elasticsearch:9200/chunks-v1 -H 'Content-Type: application/json' -d @/chunks-index.json || true
         curl -sf -X POST http://elasticsearch:9200/_aliases -H 'Content-Type: application/json' \
-          -d '{"actions":[{"add":{"index":"chunks-v1","alias":"chunks"}}]}' || true
+          -d '{"actions":[{"add":{"index":"chunks-v1","alias":"chunks"}}]}'
 
   # Applies pending migrations, then exits; everything else waits for it.
   # Volumes created by the old initdb setup: `docker compose run --rm migrate
