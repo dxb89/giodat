@@ -1,11 +1,15 @@
 # CLAUDE.md — searchsvc
 
-Multi-tenant document search: direct-to-storage uploads → ingestion pipeline
-(scan → extract → chunk → embed → index) → hybrid search, ask-your-documents,
-versioning, sharing, audit log. Python 3.14, FastAPI, Kafka, Postgres,
-Elasticsearch 8.15, SeaweedFS (S3 API), Redis, ClamAV. See `README.md` for the
-user-facing description, `docs/DESIGN_LOG.md` for why things are the way they are, and
-`docs/RUNBOOK.md` for recovering from outages (update it when a recovery path changes).
+Multi-tenant document search: direct-to-storage uploads → ingestion pipeline (scan → extract → chunk → embed →
+index) → hybrid search, ask-your-documents, versioning, sharing, audit log. Python 3.14 (FastAPI) and TypeScript
+(two Next.js 15 apps: the user app and the admin consoles); Kafka, Postgres, Elasticsearch 8.15, SeaweedFS (S3 API),
+Redis, ClamAV; the no-network `extractor` sandbox (OCR via tesseract), the `embeddings` service
+(text-embeddings-inference, multilingual e5), Claude for `ask`. Heading towards a content platform (DAM, generation,
+orchestration): a direction, not decided work (`docs/DESIGN_LOG.md` §21).
+
+Read before working: `docs/STATUS.md` (verified, open items, pending decisions). Also: `README.md` (user-facing),
+`docs/DESIGN_LOG.md` (why things are the way they are), `docs/RUNBOOK.md` (recovering from outages; update it when a
+recovery path changes). This file holds rules only; history and status live in `docs/`.
 
 ## Commands
 
