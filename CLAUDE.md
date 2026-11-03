@@ -317,13 +317,16 @@ service) and what they cost (another tenant's data, availability, money).
 - Business errors subclass `DomainError` (a `code`, no HTTP); the API maps types to statuses in
   `api.HTTP_STATUS` (add new types there). Auth/rate-limit/LLM errors are plain exceptions with a `code`,
   formatted by the same handler. Pipeline errors are
-  `PermanentError` (mark failed / DLQ, no retry) vs anything else (retried).
+  `PermanentError` (mark failed / DLQ, no retry) vs anything else (retried). A new `ReasonCode` needs a message in
+  `packages/shared/src/upload/errors.ts` (users read that, not `reason`; `test_ts_sync.py` checks).
 - Metrics: add to `searchsvc/metrics.py` (dependency-free Prometheus registry); label by route
-  *template*, never by ids.
+  *template*, never by ids. Every fallback or skipped step counts and logs at warning level (e.g.
+  `searchsvc_search_vector_skipped_total`, `searchsvc_index_chunks_unembedded_total`, the reconciler's `backlog`).
 - Logs: JSON via `obs.py`; pass structured fields with `extra=log_fields(...)`; trace ids propagate
   through outbox payloads automatically (`obs.stamp`).
 - Config: add to `Settings` + `Settings.from_env()` in `config.py`; document in README.
-- Keep services free of infrastructure imports; heavy client libs are imported lazily in adapters.
+- Heavy client libraries are imported lazily, inside the adapter functions that use them (the layer rules
+  themselves: "Layered architecture").
 - TypeScript: `npm run typecheck` (tsc, strict) covers app code, `packages/shared` tests (`tsconfig.test.json`) and
   both e2e folders; `npm run lint` is ESLint 10 (type-aware typescript-eslint, Next.js, classic React hook rules,
   jsx-a11y). Untyped input (FormData, JWT claims, postMessage data) goes through `text()` / a type guard, never `String()`.
@@ -332,9 +335,15 @@ service) and what they cost (another tenant's data, availability, money).
 - Types: ty checks `searchsvc`, `tests`, `adapter` with no ignores. In `searchsvc/` every parameter and return type
   is annotated (ruff `ANN`; an untyped parameter is unchecked by ty): except FastAPI route handlers (a return
   annotation becomes the response model) and `bootstrap.py`'s return types (whichever adapter is configured).
-  Optional collaborators (`audit`, `usage`, `directory`) are typed via `TYPE_CHECKING` imports. Services that need more than `FileRepo` take
-  `ports.Repo`; dynamic SQL in `postgres.py` goes through `_q()` (built from constants only); re-reading a record
+  Optional collaborators (`audit`, `usage`, `directory`) are typed via `TYPE_CHECKING` imports. Services take the narrowest port that covers them,
+  the combined `ports.Repo` only when no single port does; dynamic SQL in `postgres.py` goes through `_q()` (built from constants only); re-reading a record
   a request just wrote uses `UploadService._reload` (404 if deleted meanwhile), not a bare `repo.get(...).x`.
+- Where a change is documented: behaviour or config → `README.md`; a design decision and why →
+  `docs/DESIGN_LOG.md`; something verified or found open → `docs/STATUS.md`; a recovery path → `docs/RUNBOOK.md`.
+- Test names state the behaviour (`test_a_file_that_fails_every_time_ends_failed_even_during_a_backlog`), so a
+  failure explains itself.
+- Commit messages say what changed, why, and a "Verified:" line with what actually ran (suites, stack tests, a
+  reproduction). When images changed, commit only after the stack tests passed on the rebuilt stack.
 
 ## Tests
 
