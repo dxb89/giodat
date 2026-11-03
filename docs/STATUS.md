@@ -127,7 +127,7 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
   injection, SQL injection): 3 low findings, all fixed (`57d94cd`). Classes 8-12 (resource exhaustion, deletion,
   XSS, prompt injection, secrets/errors) were added afterwards; the repo audits that day found and fixed issues
   in 8 and 9 (quota bypass via dead versions, oversized chunks, quarantine without expiry); 10 and 11 were
-  checked clean; 12 hasn't been audited systematically yet.
+  checked clean; 12 was audited the same day: one low finding, fixed (secrets in `Settings`' `repr`).
 - Dependency scan (2026-11-03): `pip-audit` on `uv export` (runtime + dev) and `adapter/requirements.txt`: none.
   `npm audit`: `next-auth` beta.25 → beta.32 (`@auth/core` 0.41.3) for its email-provider / `getToken()` advisories
   (neither used here). Left open, not exploitable here: `postcss` (high) bundled by Next 15 (8.4.31): build-time,

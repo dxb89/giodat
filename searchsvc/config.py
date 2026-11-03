@@ -172,10 +172,11 @@ class Settings:
     s3_public_endpoint: str = "http://localhost:8333"
     s3_download_endpoint: str = ""  # separate origin for downloads; empty -> s3_public_endpoint
     s3_access_key: str = "devkey"
-    s3_secret_key: str = "devsecret"
+    s3_secret_key: str = field(default="devsecret", repr=False)  # a secret, or holds one: never printed
     s3_region: str = "us-east-1"
     kafka_bootstrap: str = "localhost:19092"
-    database_url: str = "postgresql://postgres:dev@localhost:5432/search"
+    # holds the password: never printed (repr=False, like every secret here)
+    database_url: str = field(default="postgresql://postgres:dev@localhost:5432/search", repr=False)
     es_url: str = "http://localhost:9200"
     es_index_alias: str = "chunks"
     clamd_host: str = "localhost"
@@ -222,7 +223,7 @@ class Settings:
     # stray AUTH_MODE can't turn a deployment into "anyone is anyone" (like the web apps' dev login)
     allow_insecure_dev_headers: bool = False
     jwt_jwks_url: str = ""
-    jwt_secret: str = ""
+    jwt_secret: str = field(default="", repr=False)  # a secret, or holds one: never printed
     jwt_algorithms: str = "RS256"
     jwt_issuer: str = ""
     jwt_audience: str = ""
@@ -236,7 +237,7 @@ class Settings:
     jwt_require_email_verified: bool = True
 
     # rate limiting
-    redis_url: str = "redis://localhost:6379/0"
+    redis_url: str = field(default="redis://localhost:6379/0", repr=False)  # a secret, or holds one: never printed
     rate_limit_backend: str = "redis"  # "redis" | "memory" | "off"
     rate_limit_fail_open: bool = True
     rate_limits: RateLimits = field(default_factory=RateLimits)
@@ -249,7 +250,7 @@ class Settings:
 
     # ask your documents
     llm_backend: str = "extractive"  # "anthropic" | "extractive" (no API key needed)
-    anthropic_api_key: str = ""
+    anthropic_api_key: str = field(default="", repr=False)  # a secret, or holds one: never printed
     anthropic_model: str = "claude-sonnet-5-5"
     llm_max_tokens: int = 800
     llm_timeout_s: float = 30.0

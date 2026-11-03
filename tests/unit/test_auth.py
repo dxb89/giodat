@@ -127,3 +127,14 @@ def test_config_validation():
 def test_email_is_trusted_only_when_verified(claims, require, email):
     s = replace(BASE, jwt_require_email_verified=require)
     assert auth(token({"email": "a@acme.test", **claims}), s).email == email
+
+
+def test_settings_never_print_their_secrets():
+    # an error tracker capturing local variables (self.s), a debug print or a pytest failure would
+    # otherwise ship every credential at once
+    secrets = {"jwt_secret": "jwt-SECRET-1", "anthropic_api_key": "sk-ant-SECRET-2", "s3_secret_key": "s3-SECRET-3",
+               "database_url": "postgresql://app:db-SECRET-4@db:5432/search",
+               "redis_url": "redis://:redis-SECRET-5@redis:6379/0"}
+    text = repr(replace(BASE, **secrets))
+    assert not [k for k, v in secrets.items() if v in text]
+    assert "jwt_issuer='https://idp.example'" in text  # the rest still shows, for debugging

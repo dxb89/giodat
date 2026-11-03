@@ -282,7 +282,8 @@ for a clean class so coverage is visible (past audits and their findings: `docs/
 11. **Prompt injection and LLM data exposure:** document text is fenced (`prompting.py`), citations validated
     (`ask.py`), only chunks the user can see reach the prompt (`retrieve()`), and the model gets no tools.
 12. **Secrets and error exposure:** tokens, keys and presigned URLs never appear in logs or error responses;
-    failures answer generic messages (`/readyz` has no error text, unhandled errors are 500 "internal").
+    failures answer generic messages (`/readyz` has no error text, unhandled errors are 500 "internal"). A setting
+    that is or holds a secret is `field(repr=False)` in `Settings`, so printing the settings never shows it.
 
 **Dependency scan** (with every audit, and whenever `uv.lock`, `package-lock.json` or
 `adapter/requirements.txt` changes; results go to `docs/STATUS.md`):
