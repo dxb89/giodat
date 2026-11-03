@@ -10,22 +10,35 @@ user-facing description, `docs/DESIGN_LOG.md` for why things are the way they ar
 ## Commands
 
 ```bash
-uv sync                                      # exactly what uv.lock pins (make lock regenerates locks)
-uv run pytest tests/unit tests/integration   # memory + Postgres backends (see "Tests" below)
-make lint && make typecheck                  # ruff + ty (config in pyproject.toml; CI runs both); make check = both + tests
-SEARCHSVC_TEST_BACKENDS=memory uv run pytest # fast: in-memory only
+# setup
+uv sync                                      # exactly what uv.lock pins; make lock regenerates the locks
+npm install                                  # JS workspaces: packages/shared, apps/web, apps/admin-web
+
+# before calling a change done (see "Tests prove the change" below)
 TEST_DATABASE_URL=postgresql://postgres:dev@localhost:5432/postgres uv run pytest tests/unit tests/integration
-                                             # Postgres variants via the compose DB (no Docker access needed; uses its own temp DB)
-make up                                      # locks, then docker compose up (migrate service runs first)
-python -m searchsvc migrate [--status|--check|--baseline N]   # schema migrations
-make e2e                                     # = E2E_API_URL=... uv run pytest tests/e2e -m e2e; needs the stack, no sudo
-python -m searchsvc token --user alice --tenant acme --email a@acme.test   # dev JWT
-python -m searchsvc admin --help             # tenant/user admin (run inside an app container)
-npm install && npm test && npm run typecheck && npm run lint   # JS workspaces: packages/shared, apps/web, apps/admin-web
-npm run dev -w apps/web                      # user app on :3001 (admin console: -w apps/admin-web, :3000; compose: tenant :3000, operator :3002)
-make web-e2e                                 # Playwright browser tests against the running stack
-make admin-e2e                               # admin console Playwright suite (apps/admin-web/e2e)
+                                             # memory + Postgres (the compose DB; its own temp database each run)
+make lint && make typecheck                  # ruff + ty; make check = both + tests
+make web-test                                # TypeScript: npm test + typecheck + lint, all workspaces
+SEARCHSVC_TEST_BACKENDS=memory uv run pytest tests/unit tests/integration   # fast, memory only: not enough for repo changes
+
+# the stack (Docker)
+make up                                      # build + start; the migrate service runs first. Rebuild after any code or
+                                             # compose change: the stack tests below run against the built images
+make e2e                                     # API end-to-end tests (needs the stack)
+make web-e2e / make admin-e2e                # Playwright: user app / admin consoles (needs the stack)
+make search-eval                             # search quality, keyword vs vector vs hybrid (needs the stack; not a test)
+make logs                                    # follow the logs of the API and the main pipeline workers
+make down                                    # DESTRUCTIVE: removes all volumes (data, embedding model cache)
 docker compose -f docker-compose.yml -f docker-compose.oidc.yml up -d   # SSO via a mock OIDC provider (dev login off)
+
+# tools
+python -m searchsvc migrate [--status|--check|--baseline N]   # schema migrations (make migrate)
+python -m searchsvc reindex --into chunks-vN [--swap]          # rebuild the search index (README)
+python -m searchsvc token --user alice --tenant acme --email a@acme.test   # dev JWT
+python -m searchsvc admin --help             # tenant/user admin (inside an app container)
+make alerts-test                             # unit tests for the Prometheus alert rules
+npm run dev -w apps/web                      # user app on :3001 (admin console: -w apps/admin-web, :3000;
+                                             # compose: tenant console :3000, operator :3002)
 ```
 
 **Tests prove the change:** a bug fix starts with a test that reproduces the bug and fails; new behaviour gets a
