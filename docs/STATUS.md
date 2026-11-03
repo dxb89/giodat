@@ -81,6 +81,17 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
 
 ## Open items / next steps
 
+- **Decisions before the platform work** (DESIGN_LOG 21; ask before the first step that depends on each):
+  1. The name (candidate "Giodat"): trademarks, domain, GitHub, PyPI, npm and social handles not yet checked by the
+     user; the rename is step 1 of the roadmap.
+  2. Invariant 9 for new areas: keep mirroring repos in memory, or test new areas' repositories against Postgres
+     only (recommended at DAM scale).
+  3. SQL style for new areas: raw SQL, or SQLAlchemy Core + Alembic (one migration tool, never two).
+  4. Tenants and identity shared across products (then identity is a platform capability, not part of search).
+  5. Asset ownership: which area owns an asset's bytes and metadata, which only read them.
+- Fact for planning: `tenants.keep_versions` defaults to 20 old versions per file; 0 keeps none (only the current
+  version); there is no "unlimited" value.
+
 - Design review 2026-11-02 (`docs/DESIGN_REVIEW_2026-11.md`), in its priority order: 1 extraction blast radius
   (**done**: OCR in the sandbox, per-service credentials (migration 008, `x-api-env`, `seaweedfs/s3.json`), parsing in
   the no-network `extractor` container; left for production: gVisor); 2 LLM concurrency cap: **done** (`ASK_MAX_CONCURRENT`);
