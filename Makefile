@@ -1,4 +1,4 @@
-.PHONY: up down test test-fast lint typecheck check e2e logs web-test web-e2e admin-e2e alerts-test lock migrate
+.PHONY: up down test test-fast lint typecheck check e2e search-eval logs web-test web-e2e admin-e2e alerts-test lock migrate
 up: lock
 	docker compose up -d --build
 down:
@@ -14,6 +14,8 @@ typecheck:     # ty (pre-1.0; version pinned by uv.lock)
 check: lint typecheck test
 e2e:
 	E2E_API_URL=http://localhost:8000 uv run pytest tests/e2e -m e2e   # needs the stack; no sudo
+search-eval:    # keyword vs vector vs hybrid on a fixed corpus (EN + DE); needs the stack, ~2 min
+	E2E_API_URL=http://localhost:8000 PYTHONPATH=tests/e2e:tests:. uv run python tests/e2e/search_quality.py
 logs:
 	docker compose logs -f api worker-finalizer worker-scan worker-extract worker-index
 web-test:

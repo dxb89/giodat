@@ -274,8 +274,10 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
   5 a real embedding service: **done** (`embeddings` service, `multilingual-e5-small`, README "Embeddings"; per-file
   `EMBED_BUDGET_S`); still open: 4 partition the audit log, 6 PgBouncer / read replica, 7 shared identity
   invalidation, Redis refresh cache, purge as a job (4, 6, 7: when load shows it); 8 recovery runbook (docs only).
-- Search quality with the e5 model (incl. non-English queries) is unmeasured: a small query set with expected
-  results would show whether the vector half helps.
+- Search quality: `make search-eval` (12 docs EN/DE, 22 queries). Baseline 2026-11-03, hit@1 keyword 55% / vector
+  86% / hybrid 82%; cross-lingual 0 / 50 / 50%. Open: hybrid trails vector alone (RRF gives a wrong keyword match
+  equal weight), and "Wie viele Urlaubstage habe ich?" misses the English leave policy in every mode. Grow the
+  corpus with real documents before tuning fusion weights.
 
 - Next apps: in-browser PDF preview.
 - Decided against for now: upload notifications over SSE. Polling is per tab, only while uploads process,

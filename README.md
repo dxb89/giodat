@@ -451,6 +451,17 @@ Search embeds the query (API) and every chunk (`worker-index`, `reindex`) with o
 - **The service down:** search answers from the keyword half alone (`searchsvc_search_vector_skipped_total{reason="embedder_error"}`); indexing is retried (retry tiers, then the reconciler).
 - **Switching models:** stop the index workers, set the new model on every app container (and the `embeddings` service), rebuild with `--swap`, start the workers.
 
+**Measuring search quality:** `make search-eval` uploads a fixed corpus (12 short documents, English and German) into a fresh tenant and runs 22 queries with known answers per mode. Run it before and after changing the model, chunking or fusion. Baseline (2026-11-03, `multilingual-e5-small`):
+
+| Queries | Keyword hit@1 | Vector hit@1 | Hybrid hit@1 | Hybrid hit@3 |
+|---|---|---|---|---|
+| all (22) | 55% | 86% | 82% | 91% |
+| exact keywords (3) | 100% | 100% | 100% | 100% |
+| paraphrases, EN + DE (13) | 69% | 100% | 92% | 100% |
+| cross-lingual, DE→EN and EN→DE (6) | 0% | 50% | 50% | 67% |
+
+The corpus is small (near the ceiling for paraphrases), so it catches regressions, not fine differences. Hybrid trails vector alone by one query: a keyword match on the wrong document can outrank the right one in the fusion.
+
 ## Rebuilding the search index
 
 Elasticsearch only holds what Postgres and the artifacts (`artifacts/<key>/chunks.json`) already say, so `python -m searchsvc reindex` rebuilds it from them: for a new embedding model (old and new vectors can't be mixed), tenant routing, a mapping fix, or a lost cluster. It writes every live file's current version into a new index, re-embedded with the configured embedder (`EMBEDDER`, `EMBEDDING_DIMS`), checks the new index's count, and with `--swap` moves the `chunks` alias to it in one atomic step.
