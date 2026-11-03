@@ -32,6 +32,8 @@ def test_discovers_in_numeric_order(tmp_path):
 @pytest.mark.parametrize("files,match", [
     ({"1_a.sql": "x"}, "NNN_name"), ({"001-a.sql": "x"}, "NNN_name"), ({"001_A.sql": "x"}, "NNN_name"),
     ({"001_a.sql": "x", "001_b.sql": "y"}, "two migrations"),
+    ({"001_a.sql": "-- migrate: no-transaction\nCREATE INDEX CONCURRENTLY i ON t (a);\n"
+                   "CREATE INDEX CONCURRENTLY j ON t (b);"}, "exactly one statement"),
 ])
 def test_rejects_bad_names_and_duplicates(tmp_path, files, match):
     with pytest.raises(MigrationError, match=match):

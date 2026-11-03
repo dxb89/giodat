@@ -6,7 +6,7 @@ transaction, and recorded in `schema_migrations` with a checksum:
 - an advisory lock serialises concurrent runs (several containers starting at once);
 - a migration that was edited after being applied is an error (write a new one);
 - `-- migrate: no-transaction` on the first line runs a file outside a
-  transaction (e.g. `CREATE INDEX CONCURRENTLY`);
+  transaction (e.g. `CREATE INDEX CONCURRENTLY`); such a file holds exactly one statement;
 - databases created before this tool existed (schema applied by Postgres
   initdb) are adopted with `--baseline N`: versions <= N are recorded as
   already applied, later ones run.
@@ -64,7 +64,14 @@ def discover(directory: Path = DEFAULT_DIR) -> list[Migration]:
             raise MigrationError(f"two migrations with version {version}: {found[version].name}, {m.group(2)}")
         sql = path.read_text()
         first = sql.lstrip().splitlines()[0].strip().lower() if sql.strip() else ""
-        found[version] = Migration(version, m.group(2), sql, checksum(sql), transactional=first != NO_TRANSACTION)
+        transactional = first != NO_TRANSACTION
+        # psycopg sends a multi-statement string as one implicit transaction, which
+        # CREATE INDEX CONCURRENTLY & co. refuse. shortcut: a ';' inside a string literal
+        # counts as a separator too; fine for the DDL these files hold.
+        code = re.sub(r"--[^\n]*", "", sql)
+        if not transactional and len([s for s in code.split(";") if s.strip()]) != 1:
+            raise MigrationError(f"{path.name}: a no-transaction migration must hold exactly one statement")
+        found[version] = Migration(version, m.group(2), sql, checksum(sql), transactional=transactional)
     return [found[v] for v in sorted(found)]
 
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { storageLimits } from "@/app/actions";
 import { SignInAgain } from "@/components/SignInAgain";
@@ -172,7 +172,8 @@ function progressOf(item: UploadItem): number {
   return 1;
 }
 
-function UploadRow({ item, queue }: { item: UploadItem; queue: UploadQueue }) {
+// memo: the queue reuses an unchanged item's snapshot, so only rows that changed re-render
+const UploadRow = memo(function UploadRow({ item, queue }: { item: UploadItem; queue: UploadQueue }) {
   const pct = Math.round(progressOf(item) * 100);
   const tone =
     item.state === "ready" ? "ok"
@@ -209,4 +210,4 @@ function UploadRow({ item, queue }: { item: UploadItem; queue: UploadQueue }) {
       </div>
     </li>
   );
-}
+});

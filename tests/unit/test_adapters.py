@@ -328,3 +328,38 @@ def test_es_by_query_ops_refresh_first_and_retry_on_conflicts():
         assert s.calls[1]["params"] == {"conflicts": "proceed", "refresh": "true"}
         with pytest.raises(RuntimeError, match="version conflicts"):  # skipped chunks: retry, don't drop
             op(ElasticIndex("http://es", "chunks", session=FakeSession({"version_conflicts": 2})))
+
+
+def test_s3_event_adapter_refuses_to_commit_an_undelivered_event(monkeypatch):
+    import importlib.util
+    import sys
+    import types
+    from pathlib import Path
+
+    # the image generates filer_pb2 and installs confluent_kafka; neither is needed for forward()
+    monkeypatch.setitem(sys.modules, "filer_pb2", types.ModuleType("filer_pb2"))
+    kafka = types.ModuleType("confluent_kafka")
+    kafka.__dict__.update(Consumer=object, Producer=object)
+    monkeypatch.setitem(sys.modules, "confluent_kafka", kafka)
+    spec = importlib.util.spec_from_file_location("s3_event_adapter", Path(__file__).parents[2] / "adapter/adapter.py")
+    assert spec and spec.loader
+    adapter = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(adapter)
+
+    class FakeProducer:
+        def __init__(self, left: int, err: str | None):
+            self.left, self.err, self.sent = left, err, []
+
+        def produce(self, topic, key, value, on_delivery):
+            self.sent.append((topic, key))
+            on_delivery(self.err, None)
+
+        def flush(self, timeout):
+            return self.left
+
+    ok = FakeProducer(0, None)
+    adapter.forward(ok, "/buckets/b/k", {"x": 1})
+    assert ok.sent == [(adapter.OUT_TOPIC, b"/buckets/b/k")]
+    for bad in (FakeProducer(1, None), FakeProducer(0, "broker down")):
+        with pytest.raises(RuntimeError, match="could not forward"):
+            adapter.forward(bad, "/buckets/b/k", {"x": 1})

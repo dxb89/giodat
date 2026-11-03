@@ -46,6 +46,17 @@ def to_s3_record(path: str, size: int, mtime: int):
     }
 
 
+def forward(producer, path: str, rec: dict) -> None:
+    """Publish one record and wait for the broker's ack. Raises if it wasn't
+    delivered: main() then exits without committing, and the restarted
+    container re-reads the event (compose: restart: unless-stopped)."""
+    errors = []
+    producer.produce(OUT_TOPIC, key=path.encode(), value=json.dumps({"Records": [rec]}).encode(),
+                     on_delivery=lambda err, _msg: errors.append(err) if err else None)
+    if producer.flush(5) > 0 or errors:
+        raise RuntimeError(f"could not forward {path}: {errors or 'delivery timed out'}")
+
+
 def main():
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
@@ -81,8 +92,7 @@ def main():
             path = key.decode() if key else ""
             rec = to_s3_record(path, ev.new_entry.attributes.file_size, ev.new_entry.attributes.mtime)
             if rec:
-                producer.produce(OUT_TOPIC, key=path.encode(), value=json.dumps({"Records": [rec]}).encode())
-                producer.flush(5)
+                forward(producer, path, rec)
                 print("forwarded", path)
 
         consumer.commit(message=msg)

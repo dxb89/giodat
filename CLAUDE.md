@@ -48,7 +48,7 @@ Always run the unit + integration suite, `make lint` and `make typecheck` after 
   uses `Consumer.hold()` = pause + rewind a partition until due), `PeriodicRunner`
 - `searchsvc/api.py` — FastAPI routes; `__main__.py` — CLI (api / worker <stage> / relay / ...)
 - `migrations/NNN_name.sql` + `searchsvc/migrate.py` — versioned migrations (`schema_migrations`,
-  checksums, advisory lock, one transaction each; `-- migrate: no-transaction` opt-out). Compose's
+  checksums, advisory lock, one transaction each; `-- migrate: no-transaction` opt-out, exactly one statement). Compose's
   `migrate` service runs them before anything else starts.
 - `tests/pgfixture.py` — temporary Postgres (TEST_DATABASE_URL → local binaries → testcontainers)
 - `pyproject.toml` + `uv.lock` (Python), `package-lock.json` (npm), `adapter/requirements.in` →
@@ -61,7 +61,8 @@ Always run the unit + integration suite, `make lint` and `make typecheck` after 
 - npm workspaces (root `package.json`): `packages/shared` (`@searchsvc/shared`: `./http`, `./format`,
   `./types`, `./upload`, `./oidc`, `./auth` (dev tokens, dev-login switch, session token check) — framework-free, strict-tsc'd and unit-tested with `tsx --test`)
 - `packages/shared/src/upload/` — `UploadQueue` state machine (hash → init → POST/multipart transfer →
-  complete → batched status polling), `transport.ts` (XHR), `store.ts` (IndexedDB resume), `errors.ts`
+  complete → batched status polling; progress-only changes emit at most every 100 ms, unchanged items keep
+  their snapshot object so `UploadRow` (`React.memo`) skips them), `transport.ts` (XHR), `store.ts` (IndexedDB resume), `errors.ts`
   (reason_code → message). `queue.test.ts` drives it against a fake server/transport.
 - `apps/web/` — end-user Next.js 15 app (:3001): upload widget, my files, shared, file detail
   (versions/sharing/activity), search with facets, ask. `app/actions.ts` = all server actions.
@@ -233,15 +234,6 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
 
 ## Open items / next steps
 
-- Upload queue (audit 2026-11-02, deferred): (1) a large folder drop freezes the page: `UploadQueue.set()` emits a
-  fresh snapshot of *every* item on every progress event and `Uploader` re-renders every row; fix by coalescing
-  progress-only emits (~100 ms, state changes still immediate), caching per-item snapshots until they change, and
-  `React.memo(UploadRow)`, with a queue test (many progress events → few emits). (2) `cancel()` during
-  `completing` marks the row "Canceled" even when the API answers 409 `not_pending` (the file still gets indexed):
-  on that 409 keep the item and let it go to `processing`, return false.
-- Also from audits, deferred: `adapter/adapter.py` ignores `producer.flush(5)`'s result (an event can be dropped
-  silently; complete + reconciler recover it); a `-- migrate: no-transaction` file must hold exactly one statement
-  (psycopg runs a multi-statement string in one implicit transaction); document or enforce.
 - Design review 2026-11-02 (`docs/DESIGN_REVIEW_2026-11.md`), in its priority order: 1 extraction blast radius
   (OCR in the sandbox, no network, per-service credentials); 2 LLM concurrency cap: **done** (`ASK_MAX_CONCURRENT`);
   3 a `reindex` command (rebuild ES from artifacts); 4 partition the audit log; 5 a real embedding service;

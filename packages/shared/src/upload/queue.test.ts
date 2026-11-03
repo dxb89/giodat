@@ -28,6 +28,8 @@ class FakeServer implements UploadApi {
   expireOn?: "init" | "status" | "batchStatus" | "complete";
   /** files named "stuck…" don't progress while this is set */
   holdStuck = true;
+  /** complete() waits for this before answering */
+  holdComplete?: Promise<void>;
   private n = 0;
 
   private gate(method: NonNullable<FakeServer["expireOn"]> | "newVersion" | "cancel") {
@@ -141,6 +143,7 @@ class FakeServer implements UploadApi {
   async complete(fileId: string): Promise<FileBody> {
     this.gate("complete");
     this.calls.push("complete");
+    await this.holdComplete;
     const f = this.files.get(fileId)!;
     if (f.status !== "pending") return this.body(f, false);
     if (f.multipart) {
@@ -164,6 +167,10 @@ class FakeServer implements UploadApi {
     this.gate("cancel");
     this.calls.push("cancel");
     const f = this.files.get(fileId)!;
+    // "verifying" is this fake's pending-after-complete
+    if (f.status !== "pending" && f.status !== "verifying") {
+      throw new ApiError(409, "not_pending", "only uploads that haven't completed can be canceled");
+    }
     f.status = "deleted";
     f.reason = "canceled";
     return { status: "canceled" };
@@ -371,6 +378,40 @@ test("cancel during transfer aborts and tells the server", async () => {
   assert.equal(only(queue).state, "canceled");
   assert.ok(server.calls.includes("cancel"));
   assert.equal(await queue.cancel(item.id), false, "already terminal");
+});
+
+test("cancel that loses the race with complete keeps tracking the file", async () => {
+  const { server, queue } = setup();
+  let release!: () => void;
+  server.holdComplete = new Promise<void>((r) => (release = r));
+  const [item] = queue.add([file("race.txt", 30)]);
+  while (only(queue).state !== "completing") await new Promise((r) => setTimeout(r, 1));
+  server.files.get(only(queue).fileId!)!.status = "uploaded"; // the server already finished verifying it
+  assert.equal(await queue.cancel(item.id), false);
+  release();
+  await queue.idle();
+  assert.equal(only(queue).state, "ready");
+});
+
+test("progress events are coalesced; unchanged items keep their snapshot", async () => {
+  const { transport, queue } = setup({ progressEmitMs: 50 });
+  transport.hang.add("mem://file2/post");
+  const [, big] = queue.add([file("a.txt", 10), file("b.txt", 30)]);
+  let emits = 0;
+  queue.subscribe(() => (emits += 1));
+  while (queue.list()[0].state !== "ready") await new Promise((r) => setTimeout(r, 1));
+  const before = queue.list()[0];
+  emits = 0;
+  // many progress events from the hung transfer → at most one emit inside the window
+  const internal = (queue as unknown as { items: Map<string, { uploadedBytes: number }> }).items.get(big.id)!;
+  const set = (queue as unknown as { set: (i: unknown, c: object) => void }).set.bind(queue);
+  for (let n = 1; n <= 100; n++) set(internal, { uploadedBytes: n });
+  assert.equal(emits, 0, "progress waits for the timer");
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(emits, 1);
+  assert.equal(queue.list()[1].uploadedBytes, 100);
+  assert.equal(queue.list()[0], before, "the finished item's snapshot is reused");
+  await queue.cancel(big.id);
 });
 
 test("client-side validation fails fast without calling the API", async () => {

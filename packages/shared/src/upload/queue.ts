@@ -71,11 +71,13 @@ export type QueueOptions = {
   hash?: (file: Blob, onProgress: (f: number) => void) => Promise<string>;
   sleep?: (ms: number) => Promise<void>;
   newId?: () => string;
+  /** Progress-only changes are batched into one emit per this many ms (state changes emit at once). */
+  progressEmitMs?: number;
 };
 
 type Item = {
   -readonly [K in keyof UploadItem]: UploadItem[K];
-} & { file: LocalFile; idempotencyKey: string; sha256?: string; abort?: AbortController; canceled: boolean };
+} & { file: LocalFile; idempotencyKey: string; sha256?: string; abort?: AbortController; canceled: boolean; snap?: UploadItem };
 
 class Canceled extends Error {}
 
@@ -89,6 +91,7 @@ export class UploadQueue {
   private polling = false;
   private sessionExpired = false;
   private pollWake?: () => void;
+  private emitTimer?: ReturnType<typeof setTimeout>;
 
   constructor(opts: QueueOptions) {
     this.o = {
@@ -102,6 +105,7 @@ export class UploadQueue {
       hash: sha256Hex,
       sleep: defaultSleep,
       newId: () => crypto.randomUUID(),
+      progressEmitMs: 100,
       ...opts,
     };
   }
@@ -161,8 +165,14 @@ export class UploadQueue {
     if (item.fileId && item.state !== "queued") {
       try {
         await this.o.api.cancel(item.fileId);
-      } catch {
-        // already completed/expired server-side: nothing else to do
+      } catch (err) {
+        if (err instanceof ApiError && err.code === "not_pending") {
+          // complete() won the race: the server is processing the file, so keep tracking it
+          item.canceled = false;
+          if (!TERMINAL_STATES.has(item.state)) this.toProcessing(item, item.serverStatus ?? "pending");
+          return false;
+        }
+        // otherwise already expired/gone server-side: nothing else to do
       }
     }
     if (item.sha256) await this.o.store.delete(this.resumeKey(item));
@@ -529,19 +539,25 @@ export class UploadQueue {
   private set(item: Item, changes: Partial<Item>): void {
     if (item.canceled && changes.state && changes.state !== "canceled") return;
     Object.assign(item, changes);
+    item.snap = undefined;
     if (changes.state && !ACTIVE_STATES.has(changes.state) && changes.state !== "queued") item.abort = undefined;
-    this.emit();
+    const progressOnly = Object.keys(changes).every((k) => k === "uploadedBytes" || k === "hashProgress");
+    if (!progressOnly) this.emit();
+    else this.emitTimer ??= setTimeout(() => this.emit(), this.o.progressEmitMs);
   }
 
+  /** Cached until the item changes, so unchanged rows keep the same object (React.memo skips them). */
   private snapshot(i: Item): UploadItem {
-    return Object.freeze({
+    return (i.snap ??= Object.freeze({
       id: i.id, name: i.name, size: i.size, mode: i.mode, state: i.state, uploadedBytes: i.uploadedBytes,
       hashProgress: i.hashProgress, fileId: i.fileId, version: i.version, serverStatus: i.serverStatus,
       reasonCode: i.reasonCode, message: i.message, retryable: i.retryable,
-    });
+    }));
   }
 
   private emit(): void {
+    clearTimeout(this.emitTimer);
+    this.emitTimer = undefined;
     if (this.listeners.size === 0) return;
     const snap = this.list();
     for (const fn of this.listeners) fn(snap);
