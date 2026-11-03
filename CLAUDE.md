@@ -252,6 +252,12 @@ the answer to "Rulings" below.
 - 2026-11-03: the upload queue (`packages/shared/src/upload/`) stays in `shared` though only `apps/web` uses it:
   it's framework-free and app-neutral (server and transport behind interfaces), tested, and a candidate for the
   admin console; moving it would be churn.
+- 2026-11-03: **folder structure.** The core stays flat by layer (the Layout section and `test_layers.py` carry the
+  structure). Features that extend an existing area (share links, groups, a reranker, retention, PII detection, API
+  keys, metering) become modules in it. A new area with its own models, external systems and jobs (connectors,
+  webhooks, SCIM) becomes its own subpackage (`searchsvc/<area>/` with service, ports, adapters inside), created as
+  its own commit before the feature. Areas depend on the core, never the reverse, and talk to each other only through
+  public service methods or events; extend `test_layers.py` to enforce it.
 
 ## Security audits
 
