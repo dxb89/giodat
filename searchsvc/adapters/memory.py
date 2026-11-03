@@ -863,7 +863,7 @@ class MemorySearchIndex:
             return sum(x * y for x, y in zip(a, b, strict=True)) / (na * nb)
 
         scored = [Hit(_id, cos(vector, d["embedding"]), {k2: v for k2, v in d.items() if k2 != "embedding"})
-                  for _id, d in self.docs.items() if _visible(d, filters)]
+                  for _id, d in self.docs.items() if "embedding" in d and _visible(d, filters)]  # as ES
         scored.sort(key=lambda h: (-h.score, h.id))
         return scored[:k]
 

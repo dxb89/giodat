@@ -274,6 +274,7 @@ class Settings:
     embedding_document_prefix: str = ""
     embedding_timeout_s: float = 60  # a batch of chunks (worker-index, reindex)
     embedding_query_timeout_s: float = 2  # a search query; then search answers keyword-only
+    embed_budget_s: int = 600  # per file; the rest of a huge file is indexed keyword-only
 
     topics: Topics = field(default_factory=Topics)
 
@@ -294,6 +295,11 @@ class Settings:
         if not 0 < self.ocr_budget_s + self.extract_timeout_s < limit:
             raise ValueError(f"OCR_BUDGET_S + EXTRACT_TIMEOUT_S ({self.ocr_budget_s + self.extract_timeout_s}s) "
                              f"must be positive and below STUCK_AFTER_S and Kafka's poll interval ({limit}s)")
+        # the budget is checked between batches: one more batch (EMBEDDING_TIMEOUT_S) can run past it
+        if not 0 < self.embed_budget_s + self.embedding_timeout_s < limit:
+            total = self.embed_budget_s + self.embedding_timeout_s
+            raise ValueError(f"EMBED_BUDGET_S + EMBEDDING_TIMEOUT_S ({total:.0f}s) must be positive "
+                             f"and below STUCK_AFTER_S and Kafka's poll interval ({limit}s)")
         if self.embedder not in ("hashing", "http"):
             raise ValueError(f"EMBEDDER: unknown {self.embedder!r}; use hashing or http")
         if self.embedder == "http" and not self.embedding_url:
@@ -416,4 +422,5 @@ class Settings:
             embedding_document_prefix=_env("EMBEDDING_DOCUMENT_PREFIX", d.embedding_document_prefix),
             embedding_timeout_s=float(_env("EMBEDDING_TIMEOUT_S", str(d.embedding_timeout_s))),
             embedding_query_timeout_s=float(_env("EMBEDDING_QUERY_TIMEOUT_S", str(d.embedding_query_timeout_s))),
+            embed_budget_s=_env_int("EMBED_BUDGET_S", d.embed_budget_s),
         )

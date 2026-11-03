@@ -95,7 +95,9 @@ Always run the unit + integration suite, `make lint` and `make typecheck` after 
 3. **Postgres is the source of truth for access.** Elasticsearch is eventually consistent;
    `SearchService.retrieve()` re-checks visibility and the current version for every result.
    Search and ask must always go through `retrieve()`. Queries and chunks are embedded by one model: the index
-   records it (`_meta`), `EmbeddingCheck` turns vector search off on a mismatch; a model change = `reindex --swap`. Facet counts are recounted against
+   records it (`_meta`), `EmbeddingCheck` turns vector search off on a mismatch; a model change = `reindex --swap`.
+   Every slow handler has a time budget that fits STUCK_AFTER_S and Kafka's poll interval (`OCR_BUDGET_S`,
+   `EMBED_BUDGET_S`, validated in `Settings`): past it, degrade (no OCR / no vector), never run on. Facet counts are recounted against
    `visible_file_ids` too (buckets carry file ids). Search fans out on `SearchService.pool`:
    tasks must never submit to the pool themselves (deadlock), and use `_spawn` (keeps trace ids).
 4. **Security filters are built server-side** from the authenticated user (`SearchFilters.to_index_filters`).

@@ -182,6 +182,8 @@ SEARCH_FILTERED = Counter("searchsvc_search_results_filtered_total",
 SEARCH_VECTOR_SKIPPED = Counter("searchsvc_search_vector_skipped_total",
                                 "Searches answered keyword-only (embedding failed, or the index's model differs)",
                                 ["reason"])
+INDEX_CHUNKS_UNEMBEDDED = Counter("searchsvc_index_chunks_unembedded_total",
+                                  "Chunks indexed without a vector: the file's embedding budget ran out", [])
 UPLOAD_REJECTED = Counter("searchsvc_upload_rejected_total", "Uploads rejected at completion", ["reason"])
 
 

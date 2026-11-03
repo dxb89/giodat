@@ -272,6 +272,8 @@ def test_retry_settings_parsing_and_validation():
         Settings(ocr_budget_s=900)
     with pytest.raises(ValueError, match="OCR_BUDGET_S"):
         Settings(stuck_after_s=300, retry_tiers=parse_retry_tiers("10s,1m"))  # default budget too long for it
+    with pytest.raises(ValueError, match="EMBED_BUDGET_S"):  # a huge file would be handed out again, forever
+        Settings(embed_budget_s=900)
     Settings()  # the defaults are consistent
 
 

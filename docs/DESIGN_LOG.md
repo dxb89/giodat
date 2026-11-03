@@ -247,6 +247,11 @@ Read this before changing architecture.
   meanwhile waited ~5.3 s (the server runs one batch at a time); 8 chunks take ~1.1 s, queries
   wait ~1 s. So document batches of 8, and two limits: 60 s per batch, 2 s per query (then
   keyword-only). One 10 s limit for both would have stalled searches and retried whole files.
+- A time budget per file (`EMBED_BUDGET_S`), like OCR's: nothing capped the chunks per file,
+  and at ~7 chunks/s a 25 MB text file (~16k chunks) needs ~40 min: past STUCK_AFTER_S and
+  Kafka's poll interval, it would be handed out again and start over, forever. Past the budget
+  the rest is indexed without a vector (keyword search still finds it; ES kNN skips documents
+  without one: checked against the stack). Reindex has no budget (offline: it embeds everything).
 - The in-process `SentenceTransformerEmbedder` (and its `embeddings` extra: torch, CUDA wheels,
   transformers; 809 lines of `uv.lock`) was removed: never run, and a second copy of the prefix logic.
 - The model is recorded in the index's `_meta`; `EmbeddingCheck` compares it with the configured

@@ -26,6 +26,7 @@ def settings():
         reconcile_after_s=60,
         stuck_after_s=300,
         ocr_budget_s=180,  # + extract_timeout_s must fit inside stuck_after_s
+        embed_budget_s=180,  # + embedding_timeout_s, likewise
         retry_tiers=parse_retry_tiers("10s,1m,3m"),  # must fit inside stuck_after_s
         max_stage_attempts=2,
         auth_mode="dev-headers",

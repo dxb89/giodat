@@ -15,6 +15,7 @@ x-app: &app
     EMBEDDING_DIMS: "384"
     EMBEDDING_QUERY_PREFIX: "query: "      # e5 models are trained with these prefixes
     EMBEDDING_DOCUMENT_PREFIX: "passage: "
+    EMBED_BUDGET_S: "180"   # per file (~1,200 chunks on CPU); + EMBEDDING_TIMEOUT_S (60) must be < STUCK_AFTER_S
     # storage: one key per service, scoped to the buckets it needs (seaweedfs/s3.json); none by default
     S3_ACCESS_KEY: ""
     S3_SECRET_KEY: ""

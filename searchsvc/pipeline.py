@@ -12,6 +12,7 @@ import time
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Callable, Iterator, Optional, Sequence
 
+from . import metrics
 from .config import Settings
 from .domain import (
     MIME_DOCX,
@@ -210,22 +211,30 @@ class ExtractStage(_Stage):
             self.store.delete(self.s.clean_bucket, rec.artifact_key)
 
 
-def chunk_documents(rec: FileRecord, chunks: Sequence[dict], embedder: Embedder, batch: int = 64) -> list[dict]:
+def chunk_documents(rec: FileRecord, chunks: Sequence[dict], embedder: Embedder, batch: int = 64,
+                    in_budget: Callable[[], bool] = lambda: True) -> list[dict]:
     """A version's search documents: its artifact's chunks, embedded. Deterministic `_id`s,
-    so indexing again (a retry, `reindex`) overwrites instead of duplicating."""
+    so indexing again (a retry, `reindex`) overwrites instead of duplicating.
+
+    Once `in_budget()` turns false, the remaining chunks get no vector: they're still found
+    by keyword search, and vector search skips them (Elasticsearch: no `embedding` field)."""
     created = datetime.fromtimestamp(rec.created_at, tz=timezone.utc).isoformat()
     docs = []
     for i in range(0, len(chunks), batch):
         part = chunks[i:i + batch]
-        vectors = embedder.embed([c["text"] for c in part], kind="document")
+        texts = [c["text"] for c in part]
+        vectors = embedder.embed(texts, kind="document") if in_budget() else [None] * len(part)
         for c, vec in zip(part, vectors, strict=True):  # one vector per chunk, or fail
-            docs.append({
+            doc = {
                 "_id": f"{rec.file_id}:{rec.version}:{c['chunk_no']}",
                 "file_id": rec.file_id, "version": rec.version, "chunk_no": c["chunk_no"],
                 "owner_id": rec.owner_id, "tenant_id": rec.tenant_id, "acl": list(rec.acl),
                 "filename": rec.filename, "mime": rec.mime, "page": c["page"], "text": c["text"],
-                "embedding": vec, "created_at": created,
-            })
+                "created_at": created,
+            }
+            if vec is not None:
+                doc["embedding"] = vec
+            docs.append(doc)
     return docs
 
 
@@ -253,7 +262,16 @@ class IndexStage(_Stage):
         if self.check is not None and (problem := self.check.mismatch()):
             raise EmbeddingMismatch(f"worker index: {problem}")
         artifact = json.loads(self.store.get_bytes(self.s.clean_bucket, rec.artifact_key))
-        self.index.bulk_index(chunk_documents(rec, artifact["chunks"], self.embedder, self.BATCH))
+        # a time budget, like OCR's: a huge file must finish well within STUCK_AFTER_S and Kafka's
+        # poll interval, or it's handed out again and starts over, forever (CPU: ~7 chunks/s)
+        deadline = self.clock() + self.s.embed_budget_s
+        docs = chunk_documents(rec, artifact["chunks"], self.embedder, self.BATCH,
+                               in_budget=lambda: self.clock() < deadline)
+        if missing := sum("embedding" not in d for d in docs):
+            log.warning("file %s v%s: embedding budget (%ss) used up, %d of %d chunks keyword-only",
+                        rec.file_id, rec.version, self.s.embed_budget_s, missing, len(docs))
+            metrics.INDEX_CHUNKS_UNEMBEDDED.inc(missing)
+        self.index.bulk_index(docs)
 
         # INDEXED advances files.current_version to max(current, this version)
         # in the same transaction: search switches to this version atomically

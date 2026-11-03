@@ -321,3 +321,41 @@ def test_index_stage_stops_the_worker_when_the_live_index_holds_another_models_v
     c.index.model = "hashing"
     c.index_stage.handle(payload(rec))
     assert c.repo.get(rec["file_id"]).status == FileStatus.INDEXED
+
+
+def test_index_embeds_a_huge_file_only_within_its_budget(c, alice):
+    # a 25 MB text file is ~16,000 chunks: ~40 min on a CPU embedding service. Past the budget
+    # the rest is indexed keyword-only, so the file finishes instead of being redelivered forever
+    from searchsvc import metrics
+
+    now = [1000.0]
+
+    class SlowEmbedder:
+        dims, model = c.embedder.dims, c.embedder.model
+
+        def embed(self, texts, kind="document"):
+            now[0] += 4  # seconds per batch
+            return c.embedder.embed(texts, kind)
+
+    words = " ".join(f"w{i}" for i in range(3000))  # 3000 words: 12 chunks of 300 words (overlap 50)
+    rec = scanned(c, alice, "huge.txt", words.encode())
+    c.extract_stage.handle(payload(rec))
+    c.index_stage.embedder = SlowEmbedder()
+    c.index_stage.clock = lambda: now[0]
+    c.index_stage.BATCH = 2
+    c.index_stage.s = replace(c.index_stage.s, embed_budget_s=10)
+    before = metrics.INDEX_CHUNKS_UNEMBEDDED.value()
+    c.index_stage.handle(payload(rec))
+
+    assert c.repo.get(rec["file_id"]).status == FileStatus.INDEXED
+    docs = [d for d in c.index.docs.values() if d["file_id"] == rec["file_id"]]
+    embedded = [d["chunk_no"] for d in docs if "embedding" in d]
+    assert sorted(embedded) == [0, 1, 2, 3, 4, 5]  # batches started at 0s, 4s, 8s; 12s is past the budget
+    assert len(docs) > len(embedded)  # every chunk is still indexed for keyword search
+    assert metrics.INDEX_CHUNKS_UNEMBEDDED.value() == before + len(docs) - len(embedded)
+    filters = {"tenant_id": c.repo.get(rec["file_id"]).tenant_id, "principal": alice.user_id}
+    tail = max(d["chunk_no"] for d in docs)
+    assert any(h.source["chunk_no"] == tail for h in c.index.lexical("w2990", filters, 5))  # keyword finds the tail
+    vector_hits = c.index.knn(c.embedder.embed(["w2990"], kind="query")[0], filters, 50)
+    assert {h.source["chunk_no"] for h in vector_hits} == set(embedded)  # vector search skips the rest, like ES
+
