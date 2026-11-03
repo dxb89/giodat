@@ -180,3 +180,24 @@ def test_cancel_that_loses_the_race_with_verification_keeps_the_version(c):
     rec = c.repo.get(ids["bobs"], v2["version"])
     assert rec.status == FileStatus.UPLOADED
     assert c.store.head(c.settings.untrusted_bucket, rec.object_key) is not None  # bytes kept for the scan
+
+
+def test_complete_after_the_storage_event_already_rejected_the_upload(c):
+    # complete reads "pending", then the storage event's finalizer rejects (checksum) and deletes
+    # the object: the answer is the rejection, not "not uploaded yet" (seen in make e2e)
+    setup(c)
+    data = b"actual bytes"
+    body = init_body("race.txt", data)
+    body["sha256"] = __import__("hashlib").sha256(b"actual byteZ").hexdigest()  # same size, other bytes
+    resp = c.uploads.init_upload(ALICE, body, None)
+    c.store.upload_post(resp["upload"], data)
+    real_require = c.uploads._require
+
+    def require_then_event(user, file_id, **kw):
+        out = real_require(user, file_id, **kw)  # still pending here...
+        c.finalizer.finalize(file_id, 1)  # ...then the event path rejects it and deletes the object
+        return out
+
+    c.uploads._require = require_then_event
+    out = c.uploads.complete(ALICE, resp["file_id"])
+    assert out["status"] == "rejected" and out["reason_code"] == "checksum_mismatch"

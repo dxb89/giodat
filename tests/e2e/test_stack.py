@@ -223,7 +223,8 @@ def test_checksum_mismatch_rejected():
     resp = c.init("a.txt", data, sha=hashlib.sha256(b"actual byteZ").hexdigest())  # same size
     c.put_bytes(resp, data)
     r = c.call("POST", f"/v1/uploads/{resp['file_id']}/complete")
-    assert r.status_code == 202 and r.json()["status"] == "pending"  # returns before hashing
+    # returns before hashing, unless the storage event's finalizer already rejected it (a race)
+    assert r.status_code == 202 and r.json()["status"] in ("pending", "rejected"), r.text
     body = c.wait(resp["file_id"])
     assert body["status"] == "rejected" and body["reason"] == "checksum mismatch"
 

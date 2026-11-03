@@ -466,6 +466,11 @@ class UploadService:
         # stream the whole object) happens in the finalizer worker, so a burst
         # of large uploads can't tie up API threads.
         if self.store.head(self.s.untrusted_bucket, rec.object_key) is None:
+            # The storage event may have beaten us here: the finalizer verified (or rejected and
+            # deleted) the object since we read the record. Then report that, not "not uploaded".
+            now = self._reload(file_id, rec.version)
+            if now.status != FileStatus.PENDING:
+                return now.public()
             raise ValidationError("object not found in storage yet", code="not_uploaded")
         self.repo.enqueue([finalize_request(self.s.topics.s3_events, rec.file_id, rec.version)])
         body = rec.public()
