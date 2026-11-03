@@ -201,6 +201,8 @@ here as a new ruling, so the question is asked once.
 - **Separation of concerns:** a route checks the shape of its input and the shape of its response; a service
   holds the business rules and authorisation; an adapter does the I/O; pure modules (`domain`, `messages`,
   `prompting`) hold logic with no I/O. The import side is in "Layered architecture" (`test_layers.py`).
+  *Ruling (2026-11-03):* reporting what this API instance offers is response shaping, not a business rule:
+  `/v1/me`'s `is_platform_admin and platform_api_enabled` stays in the route (invariant 11).
 - **Dependency inversion:** services depend on ports, which say what the service needs in its own terms
   (`FileRecord`, `ObjectInfo`, `Hit`), never an adapter's types (psycopg rows, boto3 or HTTP responses). Ports
   are split by what their users need (`FileRepo`, `DirectoryRepo`, `AdminRepo`, `AuditRepo`); a service takes the
@@ -214,6 +216,8 @@ here as a new ruling, so the question is asked once.
   has its own key shape); one-line store calls in each stage; `metrics.py` instead of `prometheus_client` (no dependency).
 - **YAGNI:** no option, setting, port or abstraction without a caller today. A port with one real implementation is
   fine when tests use a fake in its place (`IndexAdmin`). Remove dead code when found (grep code, tests and config first).
+  *Ruling (2026-11-03):* a port method used only by tests is fine when it is read-only and both repos implement
+  it (`FileRepo.fetch_outbox`): tests inspect through public methods, not repo internals.
 - **Deep modules over small ones:** judge a module by how much it hides compared with how wide its interface is,
   not by its line count (`UploadQueue`, `StageRunner`, `access.py`). Split when a group of methods has its own rules
   and state (in `UploadService`, versioning first), never only because a file is long. Avoid pass-through layers; the
@@ -221,8 +225,11 @@ here as a new ruling, so the question is asked once.
 - **Law of Demeter for behaviour, not data:** call the collaborators you were given, never theirs (no
   `c.uploads.repo…`, no `self.search.index…`; inject what you need). Reading fields of records and settings
   (`rec.object_key`, `ident.user.tenant_id`, `self.s.topics.deleted`) is fine.
-- **Each setting has one owner.** A value two services must agree on is defined once and shared (e.g. the
-  `x-extract-limits` anchor), with a test that they agree.
+- **Each setting has one owner.** A value two services must agree on is defined once and shared, with a test that
+  they agree (`test_deploy_config.py`): `x-extract-limits`, the `&max-file-bytes` anchor (the web build's
+  `NEXT_PUBLIC_MAX_UPLOAD_BYTES`, invariant 14), the `&dev-jwt-*` anchors (the web apps' dev login), each retry
+  tier's topic in `init-topics`. A rule both Python and TypeScript hold can't be one definition: keep both and
+  test that they agree (`test_ts_sync.py`: reason codes, allowed file types).
 
 ## Security audits
 

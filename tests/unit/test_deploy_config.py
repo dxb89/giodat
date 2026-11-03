@@ -82,3 +82,27 @@ def test_the_worker_and_the_extractor_agree_on_the_sandbox_limits():
     # (e.g. a longer EXTRACT_TIMEOUT_S for big PDFs) would silently be capped by the other
     for key in ("EXTRACT_TIMEOUT_S", "EXTRACT_MEM_BYTES"):
         assert COMPOSE["extractor"]["environment"][key] == APP["worker-extract"][key], key
+
+
+def test_the_browser_upload_limit_is_the_apis():
+    # invariant 14: the web app refuses big files before hashing them; with a higher limit than the
+    # API's, a 50 MB PDF is hashed in the browser and only then rejected by the API as too_large
+    web_limit = COMPOSE["web"]["build"]["args"]["NEXT_PUBLIC_MAX_UPLOAD_BYTES"]
+    assert web_limit == APP["api"]["MAX_FILE_BYTES"], (web_limit, APP["api"]["MAX_FILE_BYTES"])
+
+
+def test_the_web_apps_dev_login_signs_tokens_the_api_accepts():
+    # the dev login mints HS256 tokens the API verifies: secret, issuer and audience must match
+    for app in ("web", "admin-web"):
+        env = COMPOSE[app]["environment"]
+        for key in ("SECRET", "ISSUER", "AUDIENCE"):
+            assert env[f"DEV_JWT_{key}"] == APP["api"][f"JWT_{key}"], (app, key)
+
+
+def test_every_retry_tier_has_its_topic():
+    # a tier without its topic can't be published to: retries would fail instead of waiting
+    from searchsvc.config import parse_retry_tiers
+
+    created = COMPOSE["init-topics"]["command"][0].split()
+    for tier in parse_retry_tiers(APP["worker-scan"]["RETRY_TIERS"]):
+        assert tier.topic in created, tier.topic
