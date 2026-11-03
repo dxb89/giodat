@@ -75,6 +75,11 @@ def _value(v: Any) -> Any:
 
 
 
+def _like(q: str) -> str:
+    """A contains-pattern for ILIKE that matches `q` literally: its `\\`, `%` and `_` are escaped."""
+    return "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
 def _q(sql: str) -> LiteralString:
     """SQL assembled from code constants and allowlisted column names only, never from input.
     psycopg's types require literal SQL to make injection visible: this marks the dynamic spots."""
@@ -509,7 +514,7 @@ class PostgresRepo:
             params.append([st.value for st in statuses])
         if q:
             where.append("v.filename ILIKE %s")
-            params.append("%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")
+            params.append(_like(q))
         if sort == "name":
             if after:
                 where.append("(lower(v.filename), v.file_id) > (%s, %s)")
@@ -540,7 +545,7 @@ class PostgresRepo:
             params.append(after)
         if q:
             where.append("(email ILIKE %s OR display_name ILIKE %s OR user_id ILIKE %s)")
-            like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            like = _like(q)
             params += [like, like, like]
         with self.pool.connection() as conn:
             rows = conn.execute(_q(f"SELECT {', '.join(_ACCOUNT_COLS)} FROM users WHERE {' AND '.join(where)} "
@@ -558,7 +563,7 @@ class PostgresRepo:
             params.append(after)
         if q:
             where.append("(tenant_id ILIKE %s OR name ILIKE %s)")
-            like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            like = _like(q)
             params += [like, like]
         with self.pool.connection() as conn:
             rows = conn.execute(_q(f"SELECT {', '.join(_TENANT_COLS)} FROM tenants WHERE {' AND '.join(where)} "

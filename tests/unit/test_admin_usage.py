@@ -234,3 +234,19 @@ def test_purges_delete_a_backlog_in_batches(c):
     c.repo.enqueue([OutboxMessage(topic="t", key=str(i), payload={"i": i}) for i in range(5)])
     assert c.relay.run_once() == 5  # marked sent
     assert c.repo.purge_outbox(time.time() + 60) == 5
+
+
+def test_search_terms_are_literal_not_like_wildcards(c):
+    # "_" and "%" are LIKE wildcards: unescaped, "a_b" would also find "axb", and "%" everything
+    for uid, email in (("a_b", "a_b@acme.test"), ("axb", "axb@acme.test")):
+        c.identity.resolve(User(uid, "acme", email=email))
+    for tenant in ("t_1", "tx1"):
+        c.identity.resolve(User(f"u-{tenant}", tenant))
+    c.identity.resolve(User("w", "acme"))  # a user to own the files below
+    for name in ("a_b.txt", "axb.txt", "100%.txt", "1000.txt"):
+        upload(c, User("w", "acme"), name, f"text of {name}".encode())
+
+    assert [a.user_id for a in c.repo.list_accounts("acme", q="a_b")] == ["a_b"]
+    assert [t.tenant_id for t in c.repo.list_tenants(q="t_1")] == ["t_1"]
+    assert [r.filename for r in c.repo.list_files("acme", "w", q="a_b")] == ["a_b.txt"]
+    assert [r.filename for r in c.repo.list_files("acme", "w", q="0%")] == ["100%.txt"]
