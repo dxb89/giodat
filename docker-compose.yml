@@ -7,6 +7,14 @@ x-app: &app
     S3_ENDPOINT: http://seaweedfs:8333
     S3_PUBLIC_ENDPOINT: http://localhost:8333   # host the browser/e2e tests use for uploads
     S3_DOWNLOAD_ENDPOINT: http://localhost:8334 # separate origin for downloads (files-proxy)
+    # embeddings (search queries in the API, chunks in worker-index / reindex): the `embeddings`
+    # service. Changing the model needs a rebuild of the index: README "Rebuilding the search index"
+    EMBEDDER: http
+    EMBEDDING_URL: http://embeddings:80
+    EMBEDDING_MODEL: intfloat/multilingual-e5-small
+    EMBEDDING_DIMS: "384"
+    EMBEDDING_QUERY_PREFIX: "query: "      # e5 models are trained with these prefixes
+    EMBEDDING_DOCUMENT_PREFIX: "passage: "
     # storage: one key per service, scoped to the buckets it needs (seaweedfs/s3.json); none by default
     S3_ACCESS_KEY: ""
     S3_SECRET_KEY: ""
@@ -438,6 +446,17 @@ services:
       extractor:
         condition: service_healthy
 
+  # Embedding model server (Hugging Face text-embeddings-inference, CPU). Multilingual,
+  # 384 dims (es/chunks-index.json), 512 tokens per chunk. Downloads the pinned model
+  # revision on first start (the only service that needs the internet), cached in a volume.
+  embeddings:
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.4
+    restart: unless-stopped
+    command: ["--model-id", "intfloat/multilingual-e5-small",
+              "--revision", "614241f622f53c4eeff9890bdc4f31cfecc418b3"]
+    volumes:
+      - embeddings-models:/data
+
   # Opens the hostile files (PDF/DOCX parsing, poppler, tesseract) for worker-extract, which
   # reaches it over a Unix socket. No network, no credentials, read-only, no capabilities;
   # each request runs in an rlimit'd child. Production: also gVisor (`runtime: runsc`), and
@@ -477,6 +496,7 @@ services:
       S3_SECRET_KEY: deleter-dev-secret
 
 volumes:
+  embeddings-models:
   extract-sock:
   kafka-data:
   seaweed-data:

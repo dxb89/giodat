@@ -4,6 +4,10 @@
     "number_of_replicas": 0
   },
   "mappings": {
+    "_meta": {
+      "embedding_model": "intfloat/multilingual-e5-small",
+      "embedding_dims": 384
+    },
     "properties": {
       "file_id": {
         "type": "keyword"

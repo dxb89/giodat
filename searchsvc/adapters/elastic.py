@@ -57,6 +57,13 @@ class ElasticIndex:
         if resp.json().get("status") == "red":
             raise RuntimeError("index is red")
 
+    def embedding_model(self) -> str:
+        resp = self.http.get(f"{self.url}/{self.alias}/_mapping", timeout=self.search_timeout)
+        resp.raise_for_status()
+        models = {(m.get("mappings", {}).get("_meta") or {}).get("embedding_model", "hashing")
+                  for m in resp.json().values()}
+        return models.pop() if len(models) == 1 else f"mixed: {', '.join(sorted(models))}"
+
     # ------------------------------------------------------------ index lifecycle (reindex)
     def create_index(self, name: str, body: dict) -> bool:
         resp = self.http.put(f"{self.url}/{name}", data=json.dumps(body),

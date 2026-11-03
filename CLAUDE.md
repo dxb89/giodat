@@ -42,6 +42,7 @@ Always run the unit + integration suite, `make lint` and `make typecheck` after 
 - `searchsvc/adapters/` — `memory.py` (reference implementation used by tests),
   `postgres.py`, `s3.py`, `kafka.py`, `elastic.py`, `clamav.py`, `llm.py` (Claude, extractive), `redis.py` (rate limiter), `extractors.py` (+ `extract_child.py`,
   the rlimit'd extraction subprocess; `extractor_server` = the no-network `extractor` service, `EXTRACT_SOCKET`), `embedder.py`
+  (`HttpEmbedder` → the `embeddings` service, text-embeddings-inference; `HashingEmbedder` for tests)
 - `searchsvc/bootstrap.py` — `Container` wires everything; `Container(settings, memory=True)` for tests;
   `stage_runner(name)` / `retrier()` build workers with the configured retry policy
 - `searchsvc/worker.py` — `StageRunner` (quick retries → retry tier → DLQ), `RetryRelay` (the retrier;
@@ -93,7 +94,8 @@ Always run the unit + integration suite, `make lint` and `make typecheck` after 
    The tiers must sum to < `STUCK_AFTER_S` (validated in `Settings.__post_init__`).
 3. **Postgres is the source of truth for access.** Elasticsearch is eventually consistent;
    `SearchService.retrieve()` re-checks visibility and the current version for every result.
-   Search and ask must always go through `retrieve()`. Facet counts are recounted against
+   Search and ask must always go through `retrieve()`. Queries and chunks are embedded by one model: the index
+   records it (`_meta`), `EmbeddingCheck` turns vector search off on a mismatch; a model change = `reindex --swap`. Facet counts are recounted against
    `visible_file_ids` too (buckets carry file ids). Search fans out on `SearchService.pool`:
    tasks must never submit to the pool themselves (deadlock), and use `_spawn` (keeps trace ids).
 4. **Security filters are built server-side** from the authenticated user (`SearchFilters.to_index_filters`).
@@ -236,6 +238,9 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
   it repaired 2 ACLs left stale by the bug fixed in eb6c570), and `--swap` moved the alias in the container. Then
   compose's `init-es` re-added chunks-v1 (fixed: it skips when the alias exists; `make e2e` 30/30 and `make web-e2e`
   13/13 on chunks-v2 after that). `--route-by-tenant` not run.
+- The `embeddings` service (text-embeddings-inference `cpu-1.9.4`, `multilingual-e5-small`): runs in the stack;
+  `reindex --swap` to `chunks-v3`, `/readyz` embedder ok, `make e2e` 30/30, `make web-e2e` 13/13; `/info` and batch
+  timings measured against it. Search quality on real documents, and multilingual queries, not evaluated.
 - The tenant/operator console split (`admin-web` on `api`, `operator-web` on `api-internal`, the `staff` issuer in
   the OIDC overlay, `SESSION_MAX_AGE_S`): unit-tested (`/v1/me` flag) and typechecked; the compose stack, the
   Playwright suite against both consoles and the overlay's staff sign-in haven't been run since.
@@ -255,7 +260,8 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
 - Design review 2026-11-02 (`docs/DESIGN_REVIEW_2026-11.md`), in its priority order: 1 extraction blast radius
   (**done**: OCR in the sandbox, per-service credentials (migration 008, `x-api-env`, `seaweedfs/s3.json`), parsing in
   the no-network `extractor` container; left for production: gVisor); 2 LLM concurrency cap: **done** (`ASK_MAX_CONCURRENT`);
-  3 a `reindex` command: **done** (`reindex.py`, README "Rebuilding the search index"); 4 partition the audit log; 5 a real embedding service;
+  3 a `reindex` command: **done** (`reindex.py`, README "Rebuilding the search index");
+  5 a real embedding service: **done** (`embeddings` service, `multilingual-e5-small`, README "Embeddings"); 4 partition the audit log; 5 a real embedding service;
   6 PgBouncer / read replica; 7 shared identity invalidation, Redis refresh cache, purge as a job; 8 recovery runbook.
 
 - Next apps: in-browser PDF preview.

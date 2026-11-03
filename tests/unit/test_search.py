@@ -104,3 +104,57 @@ def test_cursor_only_fits_its_own_search(svc):
     for bad in ("garbage!", "e30", "W10", cursor[:-3]):  # junk, {}, [], truncated
         with pytest.raises(ValidationError):
             svc.search(ALICE, "kafka", k=1, mode="lexical", cursor=bad)
+
+
+# ------------------------------------------------------------------ embedder: fallback + model check
+class BrokenEmbedder(HashingEmbedder):
+    def embed(self, texts, kind="document"):
+        raise ConnectionError("embedding service down")
+
+
+def test_a_failing_embedder_falls_back_to_keyword_search(svc):
+    from searchsvc import metrics
+
+    svc.embedder = BrokenEmbedder(64)
+    before = metrics.SEARCH_VECTOR_SKIPPED.value(reason="embedder_error")
+    ids = [r["file_id"] for r in svc.search(ALICE, "kafka")["results"]]
+    assert set(ids) == {"f1", "f4"}  # the keyword half still answers, security filter intact
+    assert metrics.SEARCH_VECTOR_SKIPPED.value(reason="embedder_error") == before + 1
+    assert svc.search(ALICE, "kafka", mode="vector")["results"] == []
+
+
+def test_the_query_is_embedded_as_a_query(svc):
+    seen = []
+
+    class Recording(HashingEmbedder):
+        def embed(self, texts, kind="document"):
+            seen.append(kind)
+            return super().embed(texts, kind)
+
+    svc.embedder = Recording(64)
+    svc.search(ALICE, "kafka")
+    assert seen == ["query"]  # asymmetric models (e5) prefix queries and passages differently
+
+
+def test_vector_search_is_off_while_the_index_holds_another_models_vectors(svc):
+    from searchsvc.search import EmbeddingCheck
+
+    now = [0.0]
+    svc.check = EmbeddingCheck(svc.index, svc.embedder, ttl_s=60, clock=lambda: now[0])
+    assert svc.check.mismatch() is None  # both "hashing"
+    svc.index.model = "intfloat/multilingual-e5-small"
+    assert svc.check.mismatch() is None  # cached for ttl_s
+    now[0] = 61
+    assert "reindex" in (svc.check.mismatch() or "")
+    assert svc.search(ALICE, "kafka", mode="vector")["results"] == []
+    assert {r["file_id"] for r in svc.search(ALICE, "kafka")["results"]} == {"f1", "f4"}  # keyword-only
+
+    def down():
+        raise ConnectionError("es down")
+    svc.index.embedding_model = down
+    now[0] = 200
+    assert svc.check.mismatch() is not None  # an outage keeps the last answer
+    del svc.index.embedding_model
+    svc.index.model = "hashing"  # swapped to a matching index
+    now[0] = 400
+    assert svc.check.mismatch() is None and svc.search(ALICE, "kafka", mode="vector")["results"]

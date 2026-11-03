@@ -24,11 +24,13 @@ from .ports import Embedder, FileRepo, IndexAdmin, ObjectStore, SearchIndex
 log = logging.getLogger(__name__)
 
 
-def index_body(template: dict, dims: int, shards: Optional[int] = None, routed: bool = False) -> dict:
-    """`es/chunks-index.json` adjusted for this rebuild: the embedder's dimensions, the
+def index_body(template: dict, model: str, dims: int, shards: Optional[int] = None, routed: bool = False) -> dict:
+    """`es/chunks-index.json` adjusted for this rebuild: the embedder (model, recorded in `_meta`
+    so the API and index worker can tell when it no longer matches, and its dimensions), the
     shard count, and required routing (a routed write can't land on the wrong shard)."""
     body = copy.deepcopy(template)
     body["mappings"]["properties"]["embedding"]["dims"] = dims
+    body["mappings"]["_meta"] = {**body["mappings"].get("_meta", {}), "embedding_model": model, "embedding_dims": dims}
     if shards:
         body.setdefault("settings", {})["number_of_shards"] = shards
     if routed:

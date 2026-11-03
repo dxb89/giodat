@@ -10,7 +10,7 @@ import json
 import logging
 import time
 from datetime import datetime, timezone
-from typing import Any, Callable, Iterator, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Iterator, Optional, Sequence
 
 from .config import Settings
 from .domain import (
@@ -27,6 +27,9 @@ from .domain import (
 )
 from .messages import stage_message
 from .ports import Embedder, Extractor, FileRepo, ObjectStore, OcrEngine, Scanner, SearchIndex
+
+if TYPE_CHECKING:  # for annotations only
+    from .search import EmbeddingCheck
 
 log = logging.getLogger(__name__)
 
@@ -214,7 +217,7 @@ def chunk_documents(rec: FileRecord, chunks: Sequence[dict], embedder: Embedder,
     docs = []
     for i in range(0, len(chunks), batch):
         part = chunks[i:i + batch]
-        vectors = embedder.embed([c["text"] for c in part])
+        vectors = embedder.embed([c["text"] for c in part], kind="document")
         for c, vec in zip(part, vectors, strict=True):  # one vector per chunk, or fail
             docs.append({
                 "_id": f"{rec.file_id}:{rec.version}:{c['chunk_no']}",
@@ -226,19 +229,29 @@ def chunk_documents(rec: FileRecord, chunks: Sequence[dict], embedder: Embedder,
     return docs
 
 
+class EmbeddingMismatch(SystemExit):
+    """Stops the index worker: not an Exception, so StageRunner neither retries nor commits
+    the message; it's redelivered once the embedder and the index agree again."""
+
+
 class IndexStage(_Stage):
     BATCH = 64
 
     def __init__(self, settings: Settings, repo: FileRepo, store: ObjectStore, embedder: Embedder, index: SearchIndex,
-                 clock: Callable[[], float] = time.time):
+                 clock: Callable[[], float] = time.time, check: Optional[EmbeddingCheck] = None):
         super().__init__(settings, repo, store, clock)
         self.embedder = embedder
         self.index = index
+        self.check = check
 
     def handle(self, payload: dict) -> None:
         rec = self._load(payload, FileStatus.EXTRACTED)
         if rec is None:
             return
+        # every message, not just at startup (re-read each minute): this worker's vectors
+        # must match the ones in the live index, which `reindex --swap` can change
+        if self.check is not None and (problem := self.check.mismatch()):
+            raise EmbeddingMismatch(f"worker index: {problem}")
         artifact = json.loads(self.store.get_bytes(self.s.clean_bucket, rec.artifact_key))
         self.index.bulk_index(chunk_documents(rec, artifact["chunks"], self.embedder, self.BATCH))
 

@@ -21,10 +21,6 @@ dependencies = [
     "pdf2image>=1.17",
 ]
 
-[project.optional-dependencies]
-# real semantic embeddings (EMBEDDER=sentence-transformers); large, so opt-in
-embeddings = ["sentence-transformers>=3.0"]
-
 [dependency-groups]
 dev = [
     "pytest>=8.0",
@@ -72,6 +68,5 @@ python-version = "3.14"
 include = ["searchsvc", "tests", "adapter"]
 
 [tool.ty.analysis]
-# sentence_transformers: the `embeddings` extra (EMBEDDER=sentence-transformers), not installed by default;
 # filer_pb2: adapter/, generated from filer.proto when its image is built
-allowed-unresolved-imports = ["sentence_transformers", "filer_pb2"]
+allowed-unresolved-imports = ["filer_pb2"]

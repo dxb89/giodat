@@ -303,3 +303,21 @@ def test_extract_skips_pages_whose_ocr_fails(c, alice):
     c.extract_stage.handle(payload(rec))
     assert c.repo.get(rec["file_id"]).status == FileStatus.EXTRACTED
     assert "scanned page text" in " ".join(ch["text"] for ch in artifact(c, rec)["chunks"])
+
+
+def test_index_stage_stops_the_worker_when_the_live_index_holds_another_models_vectors(c, alice):
+    from searchsvc.pipeline import EmbeddingMismatch
+    from searchsvc.search import EmbeddingCheck
+
+    c.index_stage.check = EmbeddingCheck(c.index, c.embedder, ttl_s=0)  # re-read every message (a minute, live)
+    rec = scanned(c, alice, "doc.txt", b"walrus migration notes")
+    c.extract_stage.handle(payload(rec))
+    c.index.model = "intfloat/multilingual-e5-small"  # e.g. `reindex --swap` ran with another embedder
+    with pytest.raises(EmbeddingMismatch, match="reindex"):
+        c.index_stage.handle(payload(rec))
+    # not an Exception: StageRunner can't retry or commit it, the message is redelivered after the fix
+    assert not issubclass(EmbeddingMismatch, Exception)
+    assert c.repo.get(rec["file_id"]).status == FileStatus.EXTRACTED and not c.index.docs  # nothing mixed in
+    c.index.model = "hashing"
+    c.index_stage.handle(payload(rec))
+    assert c.repo.get(rec["file_id"]).status == FileStatus.INDEXED

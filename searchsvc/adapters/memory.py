@@ -799,8 +799,12 @@ def _visible(src: dict, filters: dict) -> bool:
 
 
 class MemorySearchIndex:
-    def __init__(self) -> None:
+    def __init__(self, model: str = "hashing") -> None:
         self.docs: dict[str, dict] = {}
+        self.model = model  # what its vectors came from (Elasticsearch: the index's _meta)
+
+    def embedding_model(self) -> str:
+        return self.model
 
     def ping(self, timeout: float) -> None:
         if getattr(self, "down", False):  # tests flip this to simulate an outage

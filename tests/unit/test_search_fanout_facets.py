@@ -91,11 +91,11 @@ class SlowIndex(MemorySearchIndex):
 
 class SlowEmbedder:
     def __init__(self, inner, delay):
-        self.inner, self.delay, self.dims = inner, delay, inner.dims
+        self.inner, self.delay, self.dims, self.model = inner, delay, inner.dims, inner.model
 
-    def embed(self, texts):
+    def embed(self, texts, kind="document"):
         time.sleep(self.delay)
-        return self.inner.embed(texts)
+        return self.inner.embed(texts, kind)
 
 
 def test_search_runs_its_slow_steps_in_parallel(c):

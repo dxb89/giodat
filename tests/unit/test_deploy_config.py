@@ -53,3 +53,16 @@ def test_init_es_never_touches_an_existing_alias():
     # chunks-v1 put two indexes behind `chunks`, and every write to it failed (2026-11-03)
     script = COMPOSE["init-es"]["command"][0]
     assert script.index("_alias/chunks") < script.index("-X PUT") and "exit 0" in script
+
+
+def test_queries_and_chunks_are_embedded_with_the_same_model():
+    # the API embeds queries, worker-index (and reindex) the chunks: one model, or vector search is noise
+    keys = ("EMBEDDER", "EMBEDDING_URL", "EMBEDDING_MODEL", "EMBEDDING_DIMS",
+            "EMBEDDING_QUERY_PREFIX", "EMBEDDING_DOCUMENT_PREFIX")
+    seen = {tuple(APP[name].get(k) for k in keys) for name in ("api", "api-internal", "worker-index")}
+    assert len(seen) == 1
+    model = APP["api"]["EMBEDDING_MODEL"]
+    assert model in COMPOSE["embeddings"]["command"]
+    template = json.loads((ROOT / "es/chunks-index.json").read_text())["mappings"]
+    assert template["_meta"]["embedding_model"] == model  # a fresh stack's index matches its embedder
+    assert template["properties"]["embedding"]["dims"] == int(APP["api"]["EMBEDDING_DIMS"])

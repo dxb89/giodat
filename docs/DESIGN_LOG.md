@@ -12,7 +12,7 @@ Read this before changing architecture.
 - **Hybrid search**: BM25 + vectors fused with **reciprocal rank fusion in the app** (works on
   any ES license, testable in memory). Vectors: 384-dim, **int8_hnsw pinned in the mapping**
   (newer ES defaults ≥384 dims to bbq_hnsw). Default embedder is a hashing embedder (no
-  model download; lexical-ish); `EMBEDDER=sentence-transformers` for real semantics.
+  model download; lexical-ish); `EMBEDDER=sentence-transformers` for real semantics (since replaced by the `embeddings` service, see 19).
 - **Index chunks, not files** (~300 words, 50 overlap, page metadata); collapse to best chunk per file.
 
 ## 2. Upload path
@@ -232,5 +232,28 @@ Read this before changing architecture.
   into an index with files deleted since. Either way the alias stays where it was.
 - `chunk_documents` (pipeline.py) builds the documents for both the index stage and `reindex`,
   so a rebuilt index is identical to the one the pipeline wrote (a test compares them).
+
+## 19. A real embedding model, as a service
+
+- `EMBEDDER=hashing` hashed words: the "vector" half of hybrid search was a second keyword
+  search. Options were in-process (torch in every API/index image, model memory per process,
+  query embedding on API threads), a hosted embedding API (every document's text to a third
+  party, per-token cost on every reindex), or our own service. Chosen: our own service, Hugging
+  Face text-embeddings-inference on CPU, `intfloat/multilingual-e5-small` (multilingual: tenants'
+  documents aren't all English; 384 dims, so the mapping didn't change; 512 tokens, room for a
+  300-word chunk in most languages; MIT). Pinned image tag and model revision.
+- e5 is asymmetric (`query: ` / `passage: `): the `Embedder` port got `kind`.
+- Measured on the dev machine (6 cores): 32 chunks per request took 5.5 s, and a query arriving
+  meanwhile waited ~5.3 s (the server runs one batch at a time); 8 chunks take ~1.1 s, queries
+  wait ~1 s. So document batches of 8, and two limits: 60 s per batch, 2 s per query (then
+  keyword-only). One 10 s limit for both would have stalled searches and retried whole files.
+- The in-process `SentenceTransformerEmbedder` (and its `embeddings` extra: torch, CUDA wheels,
+  transformers; 809 lines of `uv.lock`) was removed: never run, and a second copy of the prefix logic.
+- The model is recorded in the index's `_meta`; `EmbeddingCheck` compares it with the configured
+  one (re-read every minute, so a `reindex --swap` needs no restart). Mismatch: keyword-only
+  search, `/readyz` embedder not ok, the index worker stops (startup, and per message via
+  `EmbeddingMismatch`, a SystemExit: StageRunner neither retries nor commits it). Readiness also
+  compares the service's own `model_id` (`/info`) with `EMBEDDING_MODEL`. An outage of the service: the
+  keyword half answers alone. Both are counted (`searchsvc_search_vector_skipped_total`).
 
 ## Known gaps (see CLAUDE.md "Unverified" and "Open items")

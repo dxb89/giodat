@@ -322,8 +322,11 @@ class OcrEngine(Protocol):
 
 class Embedder(Protocol):
     dims: int
+    model: str  # recorded with the index: vectors of different models can't be mixed
 
-    def embed(self, texts: Sequence[str]) -> list[list[float]]: ...
+    def embed(self, texts: Sequence[str], kind: str = "document") -> list[list[float]]:
+        """kind: "document" (chunks) or "query" (asymmetric models embed them differently)."""
+        ...
 
 
 @dataclass
@@ -358,6 +361,9 @@ class IndexAdmin(Protocol):
 
 
 class SearchIndex(Protocol):
+    def embedding_model(self) -> str:
+        """The model the live index's vectors came from (its `_meta`); "hashing" if unrecorded."""
+        ...
     def bulk_index(self, docs: Sequence[dict]) -> None: ...
     def delete_file(self, file_id: str, below_version: Optional[int] = None,
                     version: Optional[int] = None) -> None:

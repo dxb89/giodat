@@ -105,10 +105,11 @@ def test_rebuild_refuses_the_live_index(c):
 
 
 def test_index_body_follows_the_embedder_shards_and_routing():
-    body = index_body(TEMPLATE, dims=768, shards=6, routed=True)
+    body = index_body(TEMPLATE, "some/model", dims=768, shards=6, routed=True)
     assert body["mappings"]["properties"]["embedding"]["dims"] == 768
+    assert body["mappings"]["_meta"] == {"embedding_model": "some/model", "embedding_dims": 768}
     assert body["settings"]["number_of_shards"] == 6 and body["mappings"]["_routing"] == {"required": True}
-    plain = index_body(TEMPLATE, dims=384)
+    plain = index_body(TEMPLATE, "hashing", dims=384)
     assert "_routing" not in plain["mappings"] and plain["settings"] == TEMPLATE["settings"]
     assert TEMPLATE["mappings"]["properties"]["embedding"]["dims"] == 384  # the template isn't modified
 

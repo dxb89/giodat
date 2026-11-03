@@ -82,9 +82,12 @@ class Container:
 
     @cached_property
     def embedder(self):
-        if self.settings.embedder == "sentence-transformers" and not self.memory:
-            from .adapters.embedder import SentenceTransformerEmbedder
-            return SentenceTransformerEmbedder(dims=self.settings.embedding_dims)
+        s = self.settings
+        if s.embedder == "http" and not self.memory:
+            from .adapters.embedder import HttpEmbedder
+            return HttpEmbedder(s.embedding_url, s.embedding_model, s.embedding_dims, s.embedding_query_prefix,
+                                s.embedding_document_prefix, timeout=s.embedding_timeout_s,
+                                query_timeout=s.embedding_query_timeout_s)
         from .adapters.embedder import HashingEmbedder
         return HashingEmbedder(self.settings.embedding_dims)
 
@@ -131,6 +134,11 @@ class Container:
         return IpGuard(self.rate_limiter, s.rate_limits.ip, s.rate_limits.ip_auth_fail,
                        trusted_proxies=s.trusted_proxies, exempt=s.ip_limit_exempt)
 
+    def _embedder_ready(self, timeout: float) -> None:
+        self.embedder.ping(timeout)
+        if self.embedding_check.mismatch():  # the reason is logged; /readyz only says "not ok"
+            raise RuntimeError("search index built with another embedding model")
+
     @cached_property
     def readiness(self):
         """/readyz checks (see health.py for which dependencies are required)."""
@@ -144,6 +152,8 @@ class Container:
         }
         if s.rate_limit_backend == "redis":
             checks["redis"] = self.rate_limiter.ping
+        if hasattr(self.embedder, "ping"):
+            checks["embedder"] = self._embedder_ready
         return Readiness(checks, s.ready_required, timeout_s=s.ready_timeout_s, cache_s=s.ready_cache_s)
 
     def stage_runner(self, name: str, consumer: Optional[Consumer] = None, **overrides: Any):
@@ -195,14 +205,21 @@ class Container:
 
     @cached_property
     def index_stage(self) -> IndexStage:
-        return IndexStage(self.settings, self.repo, self.store, self.embedder, self.index)
+        return IndexStage(self.settings, self.repo, self.store, self.embedder, self.index,
+                          check=self.embedding_check)
 
     @cached_property
     def search(self) -> SearchService:
         from concurrent.futures import ThreadPoolExecutor
         pool = ThreadPoolExecutor(max_workers=self.settings.search_parallelism, thread_name_prefix="search")
         return SearchService(self.index, self.embedder, directory=self.repo, audit=self.audit, pool=pool,
-                             facet_files_per_bucket=self.settings.facet_files_per_bucket)
+                             facet_files_per_bucket=self.settings.facet_files_per_bucket,
+                             check=self.embedding_check)
+
+    @cached_property
+    def embedding_check(self):
+        from .search import EmbeddingCheck
+        return EmbeddingCheck(self.index, self.embedder)
 
     @cached_property
     def llm(self):

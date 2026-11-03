@@ -32,7 +32,7 @@ jobs:
           npm ci
           npx --prefix apps/web playwright install --with-deps chromium
 
-      - name: Wait for API, web app and ClamAV
+      - name: Wait for API, web app, ClamAV and the embedding model
         run: |
           wait_for() {  # name, command; up to 10 minutes (ClamAV loads signatures on first start)
             for i in $(seq 1 120); do eval "$2" >/dev/null 2>&1 && { echo "$1 is up"; return 0; }; sleep 5; done
@@ -41,6 +41,8 @@ jobs:
           wait_for api    "curl -fsS http://localhost:8000/readyz"   # 200 once Postgres is reachable
           wait_for web    "curl -fsS -o /dev/null http://localhost:3001/login"
           wait_for clamav "printf 'PING\n' | nc -w 2 localhost 3310 | grep -q PONG"
+          # first start downloads the model (~470 MB); until it's loaded, indexing waits in the retry tiers
+          wait_for embedder "curl -fsS http://localhost:8000/readyz | grep -q '\"embedder\":{\"ok\":true'"
 
       - name: API e2e (pytest)
         run: E2E_API_URL=http://localhost:8000 uv run pytest tests/e2e -m e2e

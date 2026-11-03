@@ -133,7 +133,8 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         routed = s.es_route_by_tenant if args.route_by_tenant is None else args.route_by_tenant
         default = Path(__file__).resolve().parent.parent / "es/chunks-index.json"
         template = Path(args.mapping) if args.mapping else default
-        body = index_body(json.loads(template.read_text()), s.embedding_dims, args.shards, routed)
+        body = index_body(json.loads(template.read_text()), container.embedder.model, s.embedding_dims,
+                          args.shards, routed)
         target = ElasticIndex(s.es_url, args.into, timeout=s.es_timeout_s, route_by_tenant=routed)
         reindexer = Reindexer(s, container.repo, container.store, container.embedder, target)
         try:
@@ -197,6 +198,8 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
 
     consumer = None
     if args.cmd == "worker":
+        if args.stage == "index" and (problem := container.embedding_check.mismatch()):
+            raise SystemExit(f"worker index: {problem}")  # fail at deploy, not at the first message
         runner = container.stage_runner(args.stage)
         consumer = runner.consumer
     elif args.cmd == "retrier":

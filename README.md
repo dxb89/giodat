@@ -405,7 +405,7 @@ With none of them available, the Postgres variants are skipped. CI sets `SEARCHS
 |---|---|
 | HS256 dev secret | `JWT_JWKS_URL` from your IdP, RS256 |
 | SeaweedFS + `adapter/` | S3 with bucket notifications → SQS/Kafka (finalizer code unchanged) |
-| `HashingEmbedder` (lexical-only vectors) | `EMBEDDER=sentence-transformers` or a GPU embedding service |
+| `embeddings` service on CPU (`multilingual-e5-small`) | The same server on a GPU image, or a larger model (then rebuild the index) |
 | `extractor` container (no network, read-only, rlimit'd child per request) | The same, as a sidecar per extract worker, under gVisor (`runsc`) or Firecracker |
 | Dev passwords and keys in `docker-compose.yml` / `seaweedfs/s3.json` | Per-service credentials from a secret store; IAM policies per service |
 | Single Redis | Managed Redis with a replica (the limiter fails open meanwhile) |
@@ -429,6 +429,26 @@ With `ES_ROUTE_BY_TENANT=true`, chunks are written with `routing=<tenant_id>` an
 Turn it on only for an index built for it. An existing multi-shard index has its chunks placed by `_id`: routed writes would put a second copy on another shard, and routed searches would miss the old one. (With the single shard of `es/chunks-index.json`, everything is on shard 0 either way.) To switch, rebuild into a new index (next section) with `--route-by-tenant --shards N`: it requires routing on the new index (`"_routing": {"required": true}`), so a write without routing fails instead of landing on the wrong shard. Then set `ES_ROUTE_BY_TENANT=true` on every app container before starting the workers again. For very large tenants, add `"index.routing_partition_size"` (more than 1, fewer than the shards) to the template (`--mapping`) to spread each tenant over several shards.
 
 Turning it back off is the same rebuild with `--no-route-by-tenant`, because a `required` routing index refuses unrouted writes.
+
+## Embeddings
+
+Search embeds the query (API) and every chunk (`worker-index`, `reindex`) with one model, served by the `embeddings` service: Hugging Face's text-embeddings-inference on CPU with `intfloat/multilingual-e5-small` (multilingual, 384 dimensions, reads 512 tokens per chunk; the model revision is pinned in compose).
+
+| Setting | Default | Notes |
+|---|---|---|
+| `EMBEDDER` | `hashing` | `http` (the embedding service; compose) or `hashing` (word hashing, no model: tests and dev without the service; not semantic) |
+| `EMBEDDING_URL` | (empty) | the service, required with `EMBEDDER=http` |
+| `EMBEDDING_MODEL` | `intfloat/multilingual-e5-small` | what the service runs; recorded in the index (`_meta`) |
+| `EMBEDDING_DIMS` | 384 | must match the model and the index mapping |
+| `EMBEDDING_QUERY_PREFIX` / `EMBEDDING_DOCUMENT_PREFIX` | (empty) | e5 models: `"query: "` / `"passage: "` |
+| `EMBEDDING_TIMEOUT_S` | 60 | per batch of 8 chunks (`worker-index`, `reindex`) |
+| `EMBEDDING_QUERY_TIMEOUT_S` | 2 | per search query; past it, search answers keyword-only |
+
+- **One model per index.** Each index records the model its vectors came from (indexes from before this have none and count as `hashing`). While the live index's model differs from `EMBEDDING_MODEL`, search answers keyword-only and logs why, `/readyz` reports `embedder` not ok, and the index worker stops (at startup, and at the next message if the index changes under it: the message is left in Kafka, not retried or failed). Rebuild the index with the new model (next section); the API notices the swap within a minute, no restart needed.
+- **Load:** the service runs one batch at a time on CPU, so a query waits for the batch in progress. Measured on 6 cores: a batch of 8 chunks takes ~1.1 s (32 took 5.5 s, which made queries wait ~5.3 s while indexing), a query alone ~30 ms. Hence small document batches and the short query limit. Busier indexing: more CPU or a GPU image for the service.
+- **The model it serves:** `/readyz` reports `embedder` not ok if the service's own `model_id` (`GET /info`) isn't `EMBEDDING_MODEL`.
+- **The service down:** search answers from the keyword half alone (`searchsvc_search_vector_skipped_total{reason="embedder_error"}`); indexing is retried (retry tiers, then the reconciler).
+- **Switching models:** stop the index workers, set the new model on every app container (and the `embeddings` service), rebuild with `--swap`, start the workers.
 
 ## Rebuilding the search index
 
@@ -497,4 +517,5 @@ Scale the API with more processes or replicas. Keep `DB_POOL_MAX × processes` u
 - OCR (poppler + tesseract) runs in the same rlimit'd sandbox process as text extraction, one page per call, each capped to what's left of `OCR_BUDGET_S` (and `EXTRACT_TIMEOUT_S`). A page whose OCR crashes or times out keeps its embedded text; the file is still indexed.
 - The `extractor` runs up to `--concurrency` sandboxes at once (default 1; memory: N × `EXTRACT_MEM_BYTES`). Production: one per extract worker (a sidecar). Extract workers sharing one (`--scale worker-extract=N`) need `--concurrency N`: a request that gets no slot within `EXTRACT_TIMEOUT_S` is answered "busy" and retried later. If it's down, extract messages are retried (then dead-lettered), not failed.
 - OCR runs on PDF pages with under 50 characters of embedded text, and only ever adds text: it's kept when it's more than twice as long as the embedded text (a scanned page, or an image full of text). A re-read of short real text, which tesseract sometimes misreads (`z`→`2`, an extra character), is dropped, so exact search still finds the real words.
+- Chunks are 300 words (`CHUNK_WORDS`), split on whitespace; the embedding model reads 512 tokens and truncates the rest. Most European languages fit; for text without spaces between words (Chinese, Japanese, Thai) a "word" can be a whole sentence or page, so most of such a chunk isn't embedded (keyword search still finds it). Changing the chunking needs extraction to run again, not just a reindex.
 - Keep `MAX_FILE_BYTES` under ClamAV's `StreamMaxLength` (25 MB default), or raise both.

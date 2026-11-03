@@ -492,3 +492,86 @@ def test_s3_event_adapter_refuses_to_commit_an_undelivered_event(monkeypatch):
     for bad in (FakeProducer(1, None), FakeProducer(0, "broker down")):
         with pytest.raises(RuntimeError, match="could not forward"):
             adapter.forward(bad, "/buckets/b/k", {"x": 1})
+
+
+# ------------------------------------------------------------------ embedding service
+class TeiSession:
+    """text-embeddings-inference's /embed and /info (shapes as served by cpu-1.9.4)."""
+
+    def __init__(self, dims=4, model="intfloat/multilingual-e5-small"):
+        self.dims, self.model, self.calls = dims, model, []
+
+    def post(self, url, json, timeout=None):
+        self.calls.append((url, json, timeout))
+        return FakeResponse([[0.5] * self.dims for _ in json["inputs"]])
+
+    def get(self, url, timeout=None):
+        self.calls.append((url, None, timeout))
+        return FakeResponse({"model_id": self.model, "max_client_batch_size": 32})
+
+
+def test_http_embedder_prefixes_batches_and_checks_dims():
+    from searchsvc.adapters.embedder import HttpEmbedder
+
+    s = TeiSession()
+    e = HttpEmbedder("http://tei:80/", "intfloat/multilingual-e5-small", 4, "query: ", "passage: ",
+                     timeout=60, query_timeout=2, session=s)
+    assert len(e.embed([f"t{i}" for i in range(20)])) == 20
+    assert [len(body["inputs"]) for _, body, _ in s.calls] == [8, 8, 4]  # small batches: queries don't wait long
+    url, body, timeout = s.calls[0]
+    assert url == "http://tei:80/embed" and body["inputs"][0] == "passage: t0" and timeout == 60
+    assert body["truncate"] is True and body["normalize"] is True
+    e.embed(["kafka"], kind="query")
+    assert s.calls[-1][1:] == ({"inputs": ["query: kafka"], "normalize": True, "truncate": True}, 2)
+    with pytest.raises(RuntimeError, match="expected 1 of 8"):
+        HttpEmbedder("http://tei", "m", 8, session=TeiSession(dims=4)).embed(["x"])
+
+
+def test_http_embedder_readiness_checks_the_served_model():
+    from searchsvc.adapters.embedder import HttpEmbedder
+
+    s = TeiSession()
+    HttpEmbedder("http://tei", "intfloat/multilingual-e5-small", 4, session=s).ping(1)
+    assert s.calls[-1][0] == "http://tei/info"
+    with pytest.raises(RuntimeError, match="runs other/model, EMBEDDING_MODEL says"):
+        HttpEmbedder("http://tei", "intfloat/multilingual-e5-small", 4, session=TeiSession(model="other/model")).ping(1)
+
+
+def test_es_reports_the_model_its_vectors_came_from():
+    class S:
+        def __init__(self, body):
+            self.body = body
+
+        def get(self, url, timeout=None):
+            assert url == "http://es/chunks/_mapping"
+            return FakeResponse(self.body)
+
+    meta = {"mappings": {"_meta": {"embedding_model": "intfloat/multilingual-e5-small"}}}
+    assert ElasticIndex("http://es", "chunks", session=S({"chunks-v3": meta})).embedding_model() \
+        == "intfloat/multilingual-e5-small"
+    assert ElasticIndex("http://es", "chunks", session=S({"chunks-v1": {"mappings": {}}})).embedding_model() \
+        == "hashing"  # built before models were recorded
+    assert ElasticIndex("http://es", "chunks", session=S({"a": meta, "b": {"mappings": {}}})).embedding_model() \
+        .startswith("mixed")
+
+
+def test_embedder_settings_are_validated():
+    from dataclasses import replace
+
+    from searchsvc.config import Settings
+
+    with pytest.raises(ValueError, match="EMBEDDING_URL"):
+        replace(Settings(), embedder="http")
+    with pytest.raises(ValueError, match="unknown"):
+        replace(Settings(), embedder="sentence-transformers")  # removed: the model runs as a service
+
+
+def test_embedder_settings_come_from_the_environment(monkeypatch):
+    from searchsvc.config import Settings
+
+    for k, v in {"EMBEDDER": "http", "EMBEDDING_URL": "http://tei", "EMBEDDING_DIMS": "768", "EMBEDDING_MODEL": "m",
+                 "EMBEDDING_QUERY_PREFIX": "query: ", "EMBEDDING_QUERY_TIMEOUT_S": "1.5"}.items():
+        monkeypatch.setenv(k, v)
+    s = Settings.from_env()
+    assert (s.embedder, s.embedding_url, s.embedding_dims, s.embedding_model, s.embedding_query_prefix,
+            s.embedding_query_timeout_s, s.embedding_timeout_s) == ("http", "http://tei", 768, "m", "query: ", 1.5, 60)

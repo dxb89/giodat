@@ -179,6 +179,9 @@ RATELIMIT_REJECTED = Counter("searchsvc_ratelimit_rejected_total", "Requests rej
 RATELIMIT_ERRORS = Counter("searchsvc_ratelimit_backend_errors_total", "Rate limiter backend failures", [])
 SEARCH_FILTERED = Counter("searchsvc_search_results_filtered_total",
                           "Search hits dropped by the Postgres access check (index lag)", [])
+SEARCH_VECTOR_SKIPPED = Counter("searchsvc_search_vector_skipped_total",
+                                "Searches answered keyword-only (embedding failed, or the index's model differs)",
+                                ["reason"])
 UPLOAD_REJECTED = Counter("searchsvc_upload_rejected_total", "Uploads rejected at completion", ["reason"])
 
 

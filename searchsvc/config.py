@@ -47,7 +47,7 @@ def parse_duration(value: str) -> float:
 
 
 # what /readyz can check
-DEPENDENCIES = frozenset({"postgres", "elasticsearch", "redis", "kafka", "storage"})
+DEPENDENCIES = frozenset({"postgres", "elasticsearch", "redis", "kafka", "storage", "embedder"})
 
 # Kafka drops a consumer that doesn't poll for this long and redelivers its
 # message elsewhere, so one message's handling must always finish well within it.
@@ -266,8 +266,14 @@ class Settings:
     # identity cache: suspensions/deactivations take effect within this window
     identity_cache_ttl_s: float = 30.0
     last_seen_resolution_s: float = 300.0
-    embedder: str = "hashing"  # "hashing" | "sentence-transformers"
+    embedder: str = "hashing"  # "hashing" | "http" (an embedding service)
     embedding_dims: int = 384
+    embedding_url: str = ""  # EMBEDDER=http: text-embeddings-inference
+    embedding_model: str = "intfloat/multilingual-e5-small"  # what the service runs; recorded with the index
+    embedding_query_prefix: str = ""  # asymmetric models, e.g. e5: "query: " / "passage: "
+    embedding_document_prefix: str = ""
+    embedding_timeout_s: float = 60  # a batch of chunks (worker-index, reindex)
+    embedding_query_timeout_s: float = 2  # a search query; then search answers keyword-only
 
     topics: Topics = field(default_factory=Topics)
 
@@ -288,6 +294,10 @@ class Settings:
         if not 0 < self.ocr_budget_s + self.extract_timeout_s < limit:
             raise ValueError(f"OCR_BUDGET_S + EXTRACT_TIMEOUT_S ({self.ocr_budget_s + self.extract_timeout_s}s) "
                              f"must be positive and below STUCK_AFTER_S and Kafka's poll interval ({limit}s)")
+        if self.embedder not in ("hashing", "http"):
+            raise ValueError(f"EMBEDDER: unknown {self.embedder!r}; use hashing or http")
+        if self.embedder == "http" and not self.embedding_url:
+            raise ValueError("EMBEDDER=http needs EMBEDDING_URL")
         if len({t.topic for t in self.retry_tiers}) != len(self.retry_tiers):
             raise ValueError("retry tiers must be distinct")
         if self.multipart_max_age_s <= self.pending_ttl_s:
@@ -399,4 +409,11 @@ class Settings:
             platform_api_enabled=_env("PLATFORM_API_ENABLED", "false").lower() in ("1", "true", "yes"),
             max_stage_attempts=_env_int("MAX_STAGE_ATTEMPTS", d.max_stage_attempts),
             embedder=_env("EMBEDDER", d.embedder),
+            embedding_dims=_env_int("EMBEDDING_DIMS", d.embedding_dims),
+            embedding_url=_env("EMBEDDING_URL", d.embedding_url),
+            embedding_model=_env("EMBEDDING_MODEL", d.embedding_model),
+            embedding_query_prefix=_env("EMBEDDING_QUERY_PREFIX", d.embedding_query_prefix),
+            embedding_document_prefix=_env("EMBEDDING_DOCUMENT_PREFIX", d.embedding_document_prefix),
+            embedding_timeout_s=float(_env("EMBEDDING_TIMEOUT_S", str(d.embedding_timeout_s))),
+            embedding_query_timeout_s=float(_env("EMBEDDING_QUERY_TIMEOUT_S", str(d.embedding_query_timeout_s))),
         )
