@@ -34,7 +34,7 @@ def make_token(user, tenant, ttl=600, email=None, name=None, roles=None):
     claims = {"sub": user, "tenant_id": tenant, "iss": "searchsvc-dev", "aud": "searchsvc",
               "iat": now, "exp": now + ttl}
     if email:
-        claims["email"] = email
+        claims["email"], claims["email_verified"] = email, True
     if name:
         claims["name"] = name
     if roles:

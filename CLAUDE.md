@@ -159,6 +159,34 @@ Always run the unit + integration suite, `make lint` and `make typecheck` after 
     `middleware.ts` run on the Node.js runtime so middleware and pages share that cache (`refresherFromEnv`
     keeps it on `globalThis`); on the edge runtime both would present the token and the IdP rejects one.
 
+## Security audits
+
+Every security review or audit covers these seven server-side classes explicitly, one by one, and reports
+"checked, nothing found" for a clean class so coverage is visible (audit 2026-11-03: 3 low findings, fixed;
+SQL injection checked the same day, nothing found):
+
+1. **Path traversal:** storage keys (built from validated ids only), filenames (display-only), API paths the
+   web apps build from browser input (`buildUrl` refuses dot segments; still `encodeURIComponent` every id),
+   the download proxy (`files-proxy` serves only the clean bucket).
+2. **Access control:** tenant check first on every file route, roles (404 vs 403, invariant 8), shares and
+   email lookups within the tenant, admin / platform scoping (invariant 11), search filters (invariants 3, 4).
+3. **Authentication:** pinned JWT algorithms and required claims (`auth.py`), `email_verified`
+   (`JWT_REQUIRE_EMAIL_VERIFIED`), dev switches that need two settings (`ALLOW_DEV_LOGIN` +
+   `DEV_LOGIN_IN_PRODUCTION_BUILD`; `AUTH_MODE=dev-headers` + `ALLOW_INSECURE_DEV_HEADERS`), sessions (invariants 12, 15).
+4. **SSRF:** every server-side request goes to a configured URL; no user value may reach a host or path prefix
+   (no Next image optimizer, DOCX parsing doesn't resolve entities, parsing has no network).
+5. **File upload:** pinned size/type/key in the presigned upload, re-hash + content sniffing + zip limits before
+   scanning, ClamAV fails closed, parsing in the `extractor` sandbox (invariant 7), downloads as attachments.
+6. **OS command injection:** no shell anywhere; subprocesses get fixed argument lists and no user strings.
+7. **SQL injection:** every value is a bound parameter (`%s`). psycopg only accepts literal SQL and ty checks it
+   (`make typecheck`): a query with user input in its text fails the build. The escape hatches are `_q()` in
+   `postgres.py` (dynamic SQL from code constants and allowlisted column names: `_UPDATABLE`, `_TENANT_UPDATABLE`,
+   `_ACCOUNT_UPDATABLE`) and `_file_sql()` in `migrate.py` (the repo's migration files): review every call of
+   both. ILIKE patterns escape `\`, `%`, `_`. Relatives: Elasticsearch gets JSON built with `json.dumps`
+   (`multi_match`, never `query_string`), Redis gets keys and numbers as script arguments, not script text.
+
+Not covered by the 2026-11-03 audit: dependency CVE scans (`pip-audit`, `npm audit`), live exploit attempts.
+
 ## Conventions
 
 - Business errors subclass `DomainError` (a `code`, no HTTP); the API maps types to statuses in

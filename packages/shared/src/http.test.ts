@@ -19,6 +19,18 @@ test("buildUrl joins and drops empty params", () => {
   assert.throws(() => buildUrl("http://api", "v1/x"));
 });
 
+test("buildUrl refuses paths that climb to another route", () => {
+  // e.g. a server action called with version "../../victim": DELETE /v1/files/victim
+  for (const v of ["../../victim", "%2e%2e/%2E%2E/victim", ".%2e/x", "./x", ".."]) {
+    assert.throws(() => buildUrl("http://api", `/v1/files/abc/versions/${v}`), /dot segments/, v);
+  }
+  assert.throws(() => buildUrl("http://api", "/v1/files/../admin?x=1"), /dot segments/);
+  // dots inside a segment, an encoded slash or dots in the query are not traversal
+  assert.equal(buildUrl("http://api", "/v1/files/a..b/x.y"), "http://api/v1/files/a..b/x.y");
+  assert.equal(buildUrl("http://api", `/v1/files/${encodeURIComponent("../x")}`), "http://api/v1/files/..%2Fx");
+  assert.equal(buildUrl("http://api", "/v1/search", { q: "../.." }), "http://api/v1/search?q=..%2F..");
+});
+
 test("request sends bearer token, JSON body and request id", async () => {
   const calls: Call[] = [];
   const out = await request<{ ok: boolean }>("http://api", "tok", "/v1/x",

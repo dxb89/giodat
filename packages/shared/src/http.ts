@@ -24,6 +24,11 @@ export type Query = Record<string, string | number | boolean | null | undefined>
 
 export function buildUrl(base: string, path: string, query?: Query): string {
   if (!path.startsWith("/")) throw new Error(`path must start with '/': ${path}`);
+  // An id from the browser (server-action argument, route param) must never climb to another
+  // route: the URL parser resolves "..", "%2e%2e" and mixes of both, so refuse such segments.
+  if (path.split(/[?#]/, 1)[0].split("/").some((s) => /^(\.|%2e){1,2}$/i.test(s))) {
+    throw new Error(`path must not contain dot segments: ${path}`);
+  }
   const url = new URL(base.replace(/\/+$/, "") + path);
   for (const [k, v] of Object.entries(query ?? {})) {
     if (v !== undefined && v !== null && v !== "") url.searchParams.set(k, String(v));

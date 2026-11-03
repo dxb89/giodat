@@ -53,7 +53,7 @@ def mint_dev_token(settings: Settings, user: str, tenant: str, ttl: int = 3600,
     now = int(time.time())
     claims = {"sub": user, settings.jwt_tenant_claim: tenant, "iat": now, "exp": now + ttl}
     if email:
-        claims["email"] = email
+        claims["email"], claims["email_verified"] = email, True  # dev: whatever was typed
     if name:
         claims["name"] = name
     if settings.jwt_issuer:

@@ -142,7 +142,9 @@ Interactive docs: http://localhost:8000/docs (compose sets `API_DOCS_ENABLED=tru
 TOKEN=$(docker compose exec -T api python -m searchsvc token --user alice --tenant acme)
 ```
 
-`AUTH_MODE=dev-headers` trusts `X-User-Id` / `X-Tenant-Id` and exists only for local experiments.
+- **Email:** a token's `email` is used only with `email_verified: true` (sharing finds people by email, so an unverified address could receive files meant for someone else). If your IdP doesn't send the claim at all (e.g. Microsoft Entra ID), set `JWT_REQUIRE_EMAIL_VERIFIED=false`; an explicit `email_verified: false` is never trusted.
+
+`AUTH_MODE=dev-headers` trusts `X-User-Id` / `X-Tenant-Id` from anyone and exists only for local experiments: it also needs `ALLOW_INSECURE_DEV_HEADERS=true`, or the service refuses to start.
 
 **Trying SSO locally:** an opt-in overlay adds a mock OIDC provider ([mock-oauth2-server](https://github.com/navikt/mock-oauth2-server)) and switches the API and both web apps to it:
 

@@ -30,6 +30,7 @@ def settings():
         retry_tiers=parse_retry_tiers("10s,1m,3m"),  # must fit inside stuck_after_s
         max_stage_attempts=2,
         auth_mode="dev-headers",
+        allow_insecure_dev_headers=True,
         rate_limit_backend="memory",
     )
 

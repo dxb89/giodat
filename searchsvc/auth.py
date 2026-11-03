@@ -83,7 +83,10 @@ class JwtAuthenticator:
         tenant_id = str(claims.get(self.s.jwt_tenant_claim, ""))
         if not (_ID.match(user_id) and _ID.match(tenant_id)):
             raise Unauthorized("token lacks a valid subject or tenant")
-        email = claims.get("email") if claims.get("email_verified", True) else None
+        verified = claims.get("email_verified")
+        verified = verified is True or verified == "true"  # some IdPs (Cognito) send a string
+        trusted = verified or (not self.s.jwt_require_email_verified and claims.get("email_verified") is None)
+        email = claims.get("email") if trusted else None
         raw_roles = claims.get("roles", [])
         roles = tuple(str(r) for r in (raw_roles if isinstance(raw_roles, list) else str(raw_roles).split()))
         return User(user_id=user_id, tenant_id=tenant_id, email=str(email) if email else None,

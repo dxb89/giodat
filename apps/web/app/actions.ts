@@ -96,12 +96,12 @@ export async function deleteFile(fileId: string): Promise<void> {
 }
 
 export async function restoreVersion(fileId: string, version: number): Promise<void> {
-  await api(`/v1/files/${enc(fileId)}/versions/${version}/restore`, { method: "POST" });
+  await api(`/v1/files/${enc(fileId)}/versions/${enc(String(version))}/restore`, { method: "POST" });
   revalidatePath(`/files/${fileId}`);
 }
 
 export async function deleteVersion(fileId: string, version: number): Promise<void> {
-  await api(`/v1/files/${enc(fileId)}/versions/${version}`, { method: "DELETE" });
+  await api(`/v1/files/${enc(fileId)}/versions/${enc(String(version))}`, { method: "DELETE" });
   revalidatePath(`/files/${fileId}`);
 }
 

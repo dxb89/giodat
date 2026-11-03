@@ -58,7 +58,8 @@ export async function mintDevToken(
   const email = text(input.email).trim() || undefined;
   const name = text(input.name).trim().slice(0, 100) || userId;
   const now = Math.floor(nowMs / 1000);
-  const token = await new SignJWT({ tenant_id: tenantId, roles, email, name })
+  // email_verified: dev login trusts what was typed (the API ignores unverified emails)
+  const token = await new SignJWT({ tenant_id: tenantId, roles, email, email_verified: email !== undefined, name })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(userId)
     .setIssuer(env.DEV_JWT_ISSUER ?? "searchsvc-dev")

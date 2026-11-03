@@ -218,6 +218,9 @@ class Settings:
 
     # auth
     auth_mode: str = "jwt"  # "jwt" | "dev-headers" (local only)
+    # dev-headers trusts X-User-Id / X-Tenant-Id from anyone: a second, explicit switch, so one
+    # stray AUTH_MODE can't turn a deployment into "anyone is anyone" (like the web apps' dev login)
+    allow_insecure_dev_headers: bool = False
     jwt_jwks_url: str = ""
     jwt_secret: str = ""
     jwt_algorithms: str = "RS256"
@@ -228,6 +231,9 @@ class Settings:
     # collide with customers' ones, which would lock one of them out (a user id is bound to one tenant)
     jwt_subject_prefix: str = ""
     jwt_leeway_s: int = 30
+    # a token's `email` is trusted only with `email_verified: true` (sharing finds people by email).
+    # false: also when the IdP doesn't send the claim (e.g. Microsoft Entra ID); never when it's false
+    jwt_require_email_verified: bool = True
 
     # rate limiting
     redis_url: str = "redis://localhost:6379/0"
@@ -300,6 +306,9 @@ class Settings:
             total = self.embed_budget_s + self.embedding_timeout_s
             raise ValueError(f"EMBED_BUDGET_S + EMBEDDING_TIMEOUT_S ({total:.0f}s) must be positive "
                              f"and below STUCK_AFTER_S and Kafka's poll interval ({limit}s)")
+        if self.auth_mode == "dev-headers" and not self.allow_insecure_dev_headers:
+            raise ValueError("AUTH_MODE=dev-headers trusts identity headers from anyone; "
+                             "set ALLOW_INSECURE_DEV_HEADERS=true too (local development only)")
         if self.embedder not in ("hashing", "http"):
             raise ValueError(f"EMBEDDER: unknown {self.embedder!r}; use hashing or http")
         if self.embedder == "http" and not self.embedding_url:
@@ -387,6 +396,7 @@ class Settings:
             trusted_proxies=_env_list("TRUSTED_PROXIES", d.trusted_proxies),
             ip_limit_exempt=_env_list("IP_LIMIT_EXEMPT", d.ip_limit_exempt),
             auth_mode=_env("AUTH_MODE", d.auth_mode),
+            allow_insecure_dev_headers=_env_bool("ALLOW_INSECURE_DEV_HEADERS", d.allow_insecure_dev_headers),
             jwt_jwks_url=_env("JWT_JWKS_URL", d.jwt_jwks_url),
             jwt_secret=_env("JWT_SECRET", d.jwt_secret),
             jwt_algorithms=_env("JWT_ALGORITHMS", d.jwt_algorithms),
@@ -395,6 +405,7 @@ class Settings:
             jwt_tenant_claim=_env("JWT_TENANT_CLAIM", d.jwt_tenant_claim),
             jwt_subject_prefix=_env("JWT_SUBJECT_PREFIX", d.jwt_subject_prefix),
             jwt_leeway_s=_env_int("JWT_LEEWAY_S", d.jwt_leeway_s),
+            jwt_require_email_verified=_env_bool("JWT_REQUIRE_EMAIL_VERIFIED", d.jwt_require_email_verified),
             redis_url=_env("REDIS_URL", d.redis_url),
             rate_limit_backend=_env("RATE_LIMIT_BACKEND", d.rate_limit_backend),
             rate_limit_fail_open=_env("RATE_LIMIT_FAIL_OPEN", "true").lower() in ("1", "true", "yes"),

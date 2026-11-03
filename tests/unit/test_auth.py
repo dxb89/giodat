@@ -110,4 +110,20 @@ def test_config_validation():
         JwtAuthenticator(replace(BASE, jwt_algorithms="none"))
     with pytest.raises(ValueError):
         build_authenticator(replace(BASE, auth_mode="trust-me"))
-    assert isinstance(build_authenticator(replace(BASE, auth_mode="dev-headers")), DevHeaderAuthenticator)
+    assert isinstance(build_authenticator(replace(BASE, auth_mode="dev-headers", allow_insecure_dev_headers=True)),
+                      DevHeaderAuthenticator)
+    with pytest.raises(ValueError, match="ALLOW_INSECURE_DEV_HEADERS"):  # one stray AUTH_MODE isn't enough
+        replace(BASE, auth_mode="dev-headers")
+
+
+@pytest.mark.parametrize("claims,require,email", [
+    ({"email_verified": True}, True, "a@acme.test"),
+    ({"email_verified": "true"}, True, "a@acme.test"),  # a string, as some IdPs send it
+    ({}, True, None),  # unknown: not trusted by default (sharing finds people by email)
+    ({}, False, "a@acme.test"),  # IdPs without the claim (JWT_REQUIRE_EMAIL_VERIFIED=false)
+    ({"email_verified": False}, False, None),  # never when the IdP says it's unverified
+    ({"email_verified": "false"}, True, None),
+])
+def test_email_is_trusted_only_when_verified(claims, require, email):
+    s = replace(BASE, jwt_require_email_verified=require)
+    assert auth(token({"email": "a@acme.test", **claims}), s).email == email
