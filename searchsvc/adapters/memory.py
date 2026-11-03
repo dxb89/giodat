@@ -765,7 +765,7 @@ class FakeScanner:
 
 
 class NullOcr:
-    def ocr(self, data: bytes, mime: str, pages: Sequence[int]) -> dict[int, str]:
+    def ocr(self, data: bytes, mime: str, pages: Sequence[int], timeout_s: Optional[float] = None) -> dict[int, str]:
         return {}
 
 

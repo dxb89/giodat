@@ -173,7 +173,13 @@ class ExtractStage(_Stage):
                     log.warning("file %s v%s: OCR budget (%ss) used up, %d of %d pages left without OCR",
                                 rec.file_id, rec.version, self.s.ocr_budget_s, len(ocr_pages) - n, len(ocr_pages))
                     break
-                for i, text in self.ocr.ocr(data, rec.mime, [page]).items():
+                try:
+                    # capped to what's left, so OCR never outlives its budget (checked against STUCK_AFTER_S)
+                    found = self.ocr.ocr(data, rec.mime, [page], timeout_s=deadline - self.clock())
+                except PermanentError as exc:  # this page crashed or timed out the sandbox: keep its text as is
+                    log.warning("file %s v%s: OCR of page %d failed: %s", rec.file_id, rec.version, page + 1, exc)
+                    continue
+                for i, text in found.items():
                     # OCR only adds, never replaces: on a page with real but short text it mostly
                     # reads that text back, sometimes wrongly (z -> 2, an extra character), and a
                     # replaced token can't be found by exact search. A scanned page (no text) or

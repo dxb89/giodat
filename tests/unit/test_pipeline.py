@@ -147,7 +147,7 @@ def test_extract_ocr_fills_empty_pdf_pages(c, alice):
         def __init__(self):
             self.asked = None
 
-        def ocr(self, data, mime, pages):
+        def ocr(self, data, mime, pages, timeout_s=None):
             self.asked = list(pages)
             return {i: "scanned invoice total due" for i in pages}
 
@@ -168,7 +168,7 @@ def test_extract_ocr_never_replaces_short_real_text(c, alice, misread):
     # a page with a little embedded text is OCR'd too; a misread of the same text
     # must not replace it, or exact searches for it fail
     class MisreadingOcr:
-        def ocr(self, data, mime, pages):
+        def ocr(self, data, mime, pages, timeout_s=None):
             return {i: misread for i in pages}
 
     c.extract_stage.ocr = MisreadingOcr()
@@ -181,7 +181,7 @@ def test_extract_ocr_never_replaces_short_real_text(c, alice, misread):
 
 def test_extract_ocr_adds_text_from_an_image_next_to_a_caption(c, alice):
     class ImageOcr:
-        def ocr(self, data, mime, pages):
+        def ocr(self, data, mime, pages, timeout_s=None):
             return {i: "Figure 3 quarterly revenue by region north south east west" for i in pages}
 
     c.extract_stage.ocr = ImageOcr()
@@ -200,9 +200,11 @@ def test_extract_ocr_stops_at_its_time_budget(c, alice):
     class SlowOcr:
         def __init__(self):
             self.asked = []
+            self.timeouts = []
 
-        def ocr(self, data, mime, pages):
+        def ocr(self, data, mime, pages, timeout_s=None):
             self.asked += list(pages)
+            self.timeouts.append(timeout_s)
             now[0] += 4  # seconds per page
             return {i: f"scanned page {i} text" for i in pages}
 
@@ -212,6 +214,7 @@ def test_extract_ocr_stops_at_its_time_budget(c, alice):
     rec = scanned(c, alice, "scan.pdf", make_pdf(["", "", "", "", ""]))
     c.extract_stage.handle(payload(rec))
     assert c.extract_stage.ocr.asked == [0, 1, 2]  # started at 0s, 4s, 8s; 12s is past the budget
+    assert c.extract_stage.ocr.timeouts == [10, 6, 2]  # each page may only use what's left of the budget
     assert c.repo.get(rec["file_id"]).status == FileStatus.EXTRACTED
     assert "scanned page 2 text" in " ".join(ch["text"] for ch in artifact(c, rec)["chunks"])
 
@@ -285,3 +288,18 @@ def test_delete_handler_purges_everything(c, alice):
     assert c.index.docs == {}
     assert c.store.head(c.settings.clean_bucket, r.object_key) is None
     assert c.store.head(c.settings.clean_bucket, r.artifact_key) is None
+
+
+def test_extract_skips_pages_whose_ocr_fails(c, alice):
+    # a page that crashes or times out the OCR sandbox keeps its (empty) text; the rest is indexed
+    class FlakyOcr:
+        def ocr(self, data, mime, pages, timeout_s=None):
+            if pages == [0]:
+                raise PermanentError("ocr crashed (exit -9); likely resource limit")
+            return {i: "scanned page text" for i in pages}
+
+    c.extract_stage.ocr = FlakyOcr()
+    rec = scanned(c, alice, "scan.pdf", make_pdf(["", ""]))
+    c.extract_stage.handle(payload(rec))
+    assert c.repo.get(rec["file_id"]).status == FileStatus.EXTRACTED
+    assert "scanned page text" in " ".join(ch["text"] for ch in artifact(c, rec)["chunks"])

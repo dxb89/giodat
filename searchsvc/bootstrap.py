@@ -73,8 +73,8 @@ class Container:
     @cached_property
     def ocr(self):
         if os.environ.get("OCR", "none") == "tesseract" and not self.memory:
-            from .adapters.extractors import TesseractOcr
-            return TesseractOcr()
+            from .adapters.extractors import SandboxedOcr
+            return SandboxedOcr(self.settings.extract_timeout_s, self.settings.extract_mem_bytes)
         from .adapters.memory import NullOcr
         return NullOcr()
 

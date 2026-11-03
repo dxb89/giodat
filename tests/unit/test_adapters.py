@@ -1,6 +1,8 @@
 """Adapters that can be tested without external services."""
+import io
 import json
 import math
+import shutil
 import socket
 import struct
 import threading
@@ -11,7 +13,7 @@ from helpers import make_docx, make_pdf
 from searchsvc.adapters.clamav import ClamdScanner, parse_reply
 from searchsvc.adapters.elastic import ElasticIndex, security_filter
 from searchsvc.adapters.embedder import HashingEmbedder
-from searchsvc.adapters.extractors import LocalExtractor, SandboxedExtractor
+from searchsvc.adapters.extractors import LocalExtractor, SandboxedExtractor, SandboxedOcr
 from searchsvc.domain import MIME_DOCX, MIME_PDF, MIME_TEXT, PermanentError
 
 
@@ -112,6 +114,23 @@ def test_sandboxed_extractor_memory_limit():
     # the child must die and surface as a clean PermanentError, not hang or OOM the worker
     with pytest.raises(PermanentError, match="resource limit|memory"):
         SandboxedExtractor(timeout_s=30, mem_bytes=48 * 1024 * 1024).extract(b"word " * 8_000_000, MIME_TEXT)
+
+
+def test_sandboxed_ocr_runs_poppler_in_the_sandbox():
+    # pdf2image/poppler rejecting a hostile PDF comes back as a PermanentError from the child
+    with pytest.raises(PermanentError, match="ocr failed"):
+        SandboxedOcr(timeout_s=30).ocr(b"%PDF-1.4 garbage", MIME_PDF, [0])
+
+
+@pytest.mark.skipif(not shutil.which("tesseract") or not shutil.which("pdftoppm"), reason="needs tesseract + poppler")
+def test_sandboxed_ocr_reads_a_scanned_page():
+    from PIL import Image, ImageDraw, ImageFont
+
+    img = Image.new("RGB", (1200, 300), "white")
+    ImageDraw.Draw(img).text((40, 100), "INVOICE TOTAL", fill="black", font=ImageFont.load_default(size=80))
+    buf = io.BytesIO()
+    img.save(buf, "PDF")
+    assert "INVOICE" in SandboxedOcr(timeout_s=60).ocr(buf.getvalue(), MIME_PDF, [0])[0].upper()
 
 
 # ------------------------------------------------------------------ embedder

@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import io
 import json
+import math
 import os
 import subprocess
 import sys
-from typing import Callable, Sequence
+from typing import Callable, Optional, Sequence
 
 from ..domain import MIME_DOCX, MIME_MARKDOWN, MIME_PDF, MIME_TEXT, PermanentError
 from ..ports import ExtractResult
@@ -70,43 +71,66 @@ def _limit_resources(mem_bytes: int, cpu_s: int) -> Callable[[], None]:
     return apply
 
 
-class SandboxedExtractor:
-    """Runs LocalExtractor in a separate, resource-limited Python process.
+def _run_sandboxed(request: dict, data: bytes, timeout_s: int, mem_bytes: int) -> dict:
+    """Run `extract_child` on `data` in a separate, resource-limited Python process.
 
-    Gives crash isolation, memory/CPU/wall-clock limits and a clean environment.
-    It does NOT remove network access; in production run the extract worker in a
-    container with no network (and ideally gVisor/Firecracker) as well.
+    Gives crash isolation, memory/CPU/wall-clock limits (inherited by the tools it
+    starts: pdftoppm, tesseract) and a clean environment, so a parser exploit lands
+    in a process without the worker's credentials. It does NOT remove network
+    access; in production run the extract worker with no network (gVisor/Firecracker).
     """
+    code = ("import sys; sys.path.insert(0, %r); "
+            "from searchsvc.adapters.extract_child import main; main()" % PACKAGE_ROOT)
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-I", "-c", code],
+            input=json.dumps(request).encode() + b"\n" + data,
+            capture_output=True, timeout=timeout_s, env={"PATH": "/usr/bin:/bin"},
+            preexec_fn=_limit_resources(mem_bytes, timeout_s),
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise PermanentError(f"{request['op']} timed out") from exc
+    try:
+        out = json.loads(proc.stdout or b"{}")
+    except ValueError:
+        out = {}
+    if "error" in out:
+        raise PermanentError(out["error"])
+    if proc.returncode != 0 or "result" not in out:
+        raise PermanentError(f"{request['op']} crashed (exit {proc.returncode}); likely resource limit")
+    return out["result"]
+
+
+class SandboxedExtractor:
+    """LocalExtractor in the sandbox process (`_run_sandboxed`)."""
 
     def __init__(self, timeout_s: int = 60, mem_bytes: int = 1 << 30):
         self.timeout_s = timeout_s
         self.mem_bytes = mem_bytes
 
     def extract(self, data: bytes, mime: str) -> ExtractResult:
-        code = ("import sys; sys.path.insert(0, %r); "
-                "from searchsvc.adapters.extract_child import main; main()" % PACKAGE_ROOT)
-        try:
-            proc = subprocess.run(
-                [sys.executable, "-I", "-c", code],
-                input=mime.encode() + b"\n" + data,
-                capture_output=True, timeout=self.timeout_s, env={"PATH": "/usr/bin:/bin"},
-                preexec_fn=_limit_resources(self.mem_bytes, self.timeout_s),
-            )
-        except subprocess.TimeoutExpired as exc:
-            raise PermanentError("extraction timed out") from exc
-        try:
-            out = json.loads(proc.stdout or b"{}")
-        except ValueError:
-            out = {}
-        if "error" in out:
-            raise PermanentError(out["error"])
-        if proc.returncode != 0 or "pages" not in out:
-            raise PermanentError(f"extractor crashed (exit {proc.returncode}); likely resource limit")
+        out = _run_sandboxed({"op": "extract", "mime": mime}, data, self.timeout_s, self.mem_bytes)
         return ExtractResult(pages=out["pages"], metadata=out.get("metadata", {}))
 
 
+class SandboxedOcr:
+    """TesseractOcr in the sandbox process: poppler and tesseract parse hostile
+    PDFs, so they never run in the worker. Raises PermanentError if OCR crashes or
+    times out (the extract stage then skips those pages)."""
+
+    def __init__(self, timeout_s: int = 60, mem_bytes: int = 1 << 30):
+        self.timeout_s = timeout_s
+        self.mem_bytes = mem_bytes
+
+    def ocr(self, data: bytes, mime: str, pages: Sequence[int], timeout_s: Optional[float] = None) -> dict[int, str]:
+        limit = self.timeout_s if timeout_s is None else max(1, min(self.timeout_s, math.ceil(timeout_s)))
+        out = _run_sandboxed({"op": "ocr", "mime": mime, "pages": list(pages)}, data, limit, self.mem_bytes)
+        return {int(i): text for i, text in out.items()}
+
+
 class TesseractOcr:
-    """OCR for scanned PDF pages: pdf2image (poppler) + pytesseract."""
+    """OCR for scanned PDF pages: pdf2image (poppler) + pytesseract. In-process:
+    only call this inside the sandbox (`SandboxedOcr`)."""
 
     def __init__(self, dpi: int = 200, lang: str = "eng"):
         self.dpi = dpi

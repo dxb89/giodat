@@ -466,13 +466,13 @@ Don't expose port 9100 publicly.
 | `S3_CONNECT_TIMEOUT_S` / `S3_READ_TIMEOUT_S` | 5 / 30 | boto3 timeouts |
 | `ES_SEARCH_TIMEOUT_S` | 5 | client timeout for searches; ES is also told to stop at ~4.5 s |
 | `ES_ROUTE_BY_TENANT` | false | route chunks and searches to the tenant's shards; needs an index built for it (see "Elasticsearch routing by tenant") |
-| `EXTRACT_TIMEOUT_S` | 60 | text extraction subprocess is killed after this |
+| `EXTRACT_TIMEOUT_S` | 60 | text extraction subprocess is killed after this (also the limit for OCR of one page) |
 | `OCR_BUDGET_S` | 600 | OCR for a file stops after this; the pages done so far are indexed, the rest keep their (empty) text. With `EXTRACT_TIMEOUT_S` it must stay below `STUCK_AFTER_S` and Kafka's 900 s poll interval (checked at startup), or a long scan would be redelivered and start over |
 
 Scale the API with more processes or replicas. Keep `DB_POOL_MAX × processes` under Postgres `max_connections`.
 
 ## Known limitations
 
-- OCR (tesseract) runs in the worker process, not inside the extraction sandbox.
+- OCR (poppler + tesseract) runs in the same rlimit'd sandbox process as text extraction, one page per call, each capped to what's left of `OCR_BUDGET_S` (and `EXTRACT_TIMEOUT_S`). A page whose OCR crashes or times out keeps its embedded text; the file is still indexed. The sandbox still has network access (see the production swaps above).
 - OCR runs on PDF pages with under 50 characters of embedded text, and only ever adds text: it's kept when it's more than twice as long as the embedded text (a scanned page, or an image full of text). A re-read of short real text, which tesseract sometimes misreads (`z`→`2`, an extra character), is dropped, so exact search still finds the real words.
 - Keep `MAX_FILE_BYTES` under ClamAV's `StreamMaxLength` (25 MB default), or raise both.

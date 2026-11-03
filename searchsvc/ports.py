@@ -311,7 +311,9 @@ class Extractor(Protocol):
 
 
 class OcrEngine(Protocol):
-    def ocr(self, data: bytes, mime: str, pages: Sequence[int]) -> dict[int, str]: ...
+    def ocr(self, data: bytes, mime: str, pages: Sequence[int], timeout_s: Optional[float] = None) -> dict[int, str]:
+        """Raises PermanentError if this file can't be OCR'd (crash, timeout)."""
+        ...
 
 
 class Embedder(Protocol):

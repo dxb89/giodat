@@ -232,10 +232,14 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
 - The CI workflows (`ci.yml`, `e2e.yml`) have never run: the repo has no remote. `ci.yml` triggers
   pushes on `main`, but the working branch is `master`. Not linted with `actionlint`.
 
+- OCR in the sandbox (`SandboxedOcr`): unit-tested (poppler rejecting a bad PDF in the child, per-page timeouts,
+  skipped pages); the real-tesseract test skips without tesseract, and it hasn't run against the rebuilt stack yet.
+
 ## Open items / next steps
 
 - Design review 2026-11-02 (`docs/DESIGN_REVIEW_2026-11.md`), in its priority order: 1 extraction blast radius
-  (OCR in the sandbox, no network, per-service credentials); 2 LLM concurrency cap: **done** (`ASK_MAX_CONCURRENT`);
+  (OCR in the sandbox: **done** (`SandboxedOcr`); per-service credentials: in progress; no network: extraction in
+  its own `network_mode: none` container, which also ends pdftoppm/tesseract left running after a timeout); 2 LLM concurrency cap: **done** (`ASK_MAX_CONCURRENT`);
   3 a `reindex` command (rebuild ES from artifacts); 4 partition the audit log; 5 a real embedding service;
   6 PgBouncer / read replica; 7 shared identity invalidation, Redis refresh cache, purge as a job; 8 recovery runbook.
 
@@ -251,7 +255,13 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
   largest tenants, everyone else on the shared routed index (`ES_ROUTE_BY_TENANT`). Trigger: one tenant
   holds over ~10–20% of the chunks, or one shard is much larger/busier than the rest (`_cat/shards`,
   per-shard search latency). Not per-tenant aliases for everyone (cluster metadata grows with tenants).
+- **Production deployment config (task, not started; target platform undecided: Kubernetes/Helm, ECS, …):** the repo
+  has only the dev compose file and the untested `deploy/edge-nginx.conf`. Needed: manifests per service carrying the
+  per-service credentials and env split from compose; the extract sandbox with no network and gVisor (`runsc`) or
+  Firecracker; secrets from a secret store (not env files); the README "Production swaps" (JWKS/RS256 auth, S3 with
+  bucket notifications instead of SeaweedFS + `adapter/`, CDN download domain, managed Kafka/Postgres/ES/Redis);
+  `migrate` as a pre-deploy job; `api-internal` + `operator-web` on an internal network only (invariant 11).
 - Production swaps listed in README (JWKS auth, S3 + bucket notifications, CDN download domain,
-  managed Kafka/Postgres/ES/Redis, gVisor sandbox for extraction, OCR inside the sandbox).
+  managed Kafka/Postgres/ES/Redis, gVisor sandbox for extraction).
 - Product ideas not built yet: connectors (Drive/SharePoint/Slack), share links, groups/teams,
   SCIM, retention/legal hold, PII detection, webhooks/API keys, usage metering, reranker.
