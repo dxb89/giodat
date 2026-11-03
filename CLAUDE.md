@@ -72,7 +72,7 @@ behaviour. Then run the unit + integration suite, `make lint` and `make typechec
 - `migrations/NNN_name.sql` + `migrate.py`: versioned migrations (checksums, advisory lock, one transaction each;
   `-- migrate: no-transaction` opt-out, exactly one statement); compose's `migrate` service runs them first.
 
-**Tests:** `tests/unit` (incl. the static `test_deploy_config.py`, `test_layers.py`, `test_ts_sync.py`),
+**Tests:** `tests/unit` (incl. the static `test_deploy_config.py`, `test_layers.py`, `test_ts_sync.py`, `test_docs.py`),
 `tests/integration`, `tests/e2e` (`test_stack.py`; `search_quality.py` = `make search-eval`); `tests/helpers.py`
 (`upload()`, `drain()` runs the pipeline in memory, `AsgiClient`); `tests/pgfixture.py` (temporary Postgres:
 `TEST_DATABASE_URL` → local binaries → testcontainers).
@@ -334,7 +334,8 @@ service) and what they cost (another tenant's data, availability, money).
   `searchsvc_search_vector_skipped_total`, `searchsvc_index_chunks_unembedded_total`, the reconciler's `backlog`).
 - Logs: JSON via `obs.py`; pass structured fields with `extra=log_fields(...)`; trace ids propagate
   through outbox payloads automatically (`obs.stamp`).
-- Config: add to `Settings` + `Settings.from_env()` in `config.py`; document in README.
+- Config: add to `Settings` + `Settings.from_env()` in `config.py`; document in README (its "Configuration
+  reference" or the topic's section; `test_docs.py` fails otherwise).
 - Heavy client libraries are imported lazily, inside the adapter functions that use them (the layer rules
   themselves: "Layered architecture").
 - TypeScript: `npm run typecheck` (tsc, strict) covers app code, `packages/shared` tests (`tsconfig.test.json`) and
@@ -366,7 +367,7 @@ How to prove a change: "Tests prove the change" under Commands. Where a test goe
   skip (CI sets `SEARCHSVC_REQUIRE_POSTGRES=1`). Tests that inspect `MemoryRepo` internals are
   `@pytest.mark.memory_only`; avoid adding more.
 - **Config and structure** → static tests: `test_deploy_config.py` (compose, `s3.json`), `test_layers.py` (imports),
-  `test_ts_sync.py` (Python and TypeScript agree). **Stack** → `tests/e2e` (`make e2e`), browser → `make web-e2e` /
+  `test_ts_sync.py` (Python and TypeScript agree), `test_docs.py` (the README documents every setting). **Stack** → `tests/e2e` (`make e2e`), browser → `make web-e2e` /
   `make admin-e2e`; alerts → `make alerts-test`. `make search-eval` measures quality; it isn't a test.
 - **TypeScript:** `packages/shared` holds code that is framework-free (no React/Next) and knows nothing app-specific
   (no app routes, components or server actions), whether one app uses it today or more; it's tested there with

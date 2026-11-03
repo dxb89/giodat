@@ -47,24 +47,26 @@ Every stage is idempotent: it checks the record's status, does its work, and adv
 
 ## Layout
 
+The full map, with the rules for each part, is in `CLAUDE.md` ("Layout", "Layered architecture").
+
 | Path | What |
 |---|---|
-| `searchsvc/domain.py` | model, statuses, validation, key layout, magic-byte sniffing, zip-bomb guard |
-| `searchsvc/ports.py` | interfaces between services and infrastructure |
-| `searchsvc/uploads.py` | init (idempotency, dedupe, quota, single/multipart presign), status/resume, complete, download, delete |
-| `searchsvc/finalizer.py` | S3-event handling + verification, reconciler, outbox relay |
-| `searchsvc/pipeline.py` | scan / extract / index / delete stages, chunker |
-| `searchsvc/search.py` | hybrid search with RRF fusion and per-file collapsing |
-| `searchsvc/worker.py` | consume → handle → commit loop with retries + DLQ |
-| `searchsvc/adapters/` | S3 (boto3), Postgres (psycopg), Kafka, Elasticsearch (REST), ClamAV (INSTREAM), extractors + sandbox, embedders, LLMs (Claude, extractive), in-memory fakes |
-| `searchsvc/api.py` | FastAPI HTTP API (OpenAPI docs at `/docs`) |
-| `adapter/` | SeaweedFS filer events → S3-style events |
-| `migrations/` | Postgres schema (applied on first Postgres start) |
-| `tests/unit`, `tests/integration` | run anywhere, no infrastructure |
-| `tests/e2e` | run against the compose stack |
+| `searchsvc/api.py`, `searchsvc/__main__.py` | the HTTP API (OpenAPI at `/docs` when enabled) and the CLI (api, workers, reindex, migrate, admin, ...) |
+| `searchsvc/bootstrap.py` | wires services to adapters (`Container`; memory adapters for tests) |
+| `searchsvc/uploads.py`, `access.py`, `sharing.py` | files and versions (upload, complete, cancel, download, restore, delete), the access policy, sharing |
+| `searchsvc/finalizer.py`, `pipeline.py`, `worker.py` | verification, reconciler, outbox relay, housekeeping; the scan / extract / index / delete stages; the worker loop with retries and the dead-letter queue |
+| `searchsvc/search.py`, `ask.py`, `reindex.py` | hybrid search (RRF, facets, access re-check), answers with citations, rebuilding the index |
+| `searchsvc/identity.py`, `auth.py`, `ratelimit.py`, `audit.py`, `admin.py`, `usage.py` | tenants and users, tokens, rate limits, the audit log, admin actions, daily usage |
+| `searchsvc/ports.py`, `searchsvc/adapters/` | the interfaces, and their implementations: Postgres, S3, Kafka, Elasticsearch, ClamAV, Redis, the extraction sandbox, embeddings, LLMs, in-memory fakes |
+| `searchsvc/domain.py`, `messages.py`, `prompting.py`, `config.py` | models and validation, event shapes, LLM prompts, settings |
+| `migrations/` | versioned schema migrations, applied by `python -m searchsvc migrate` (compose's `migrate` service runs it first) |
+| `tests/unit`, `tests/integration` | service tests on the in-memory and the Postgres repository (the Postgres side needs a database, see "Tests"), plus static checks of compose, layering and Python/TypeScript agreement |
+| `tests/e2e` | against the compose stack; `search_quality.py` is `make search-eval` |
 | `packages/shared` | TypeScript shared by the web apps: API client, formatting, types, the upload engine, sign-in helpers (dev tokens, OIDC refresh) |
 | `apps/web` | end-user Next.js app (http://localhost:3001) |
 | `apps/admin-web` | admin console, deployed twice: tenant console (http://localhost:3000) and operator console (http://localhost:3002) |
+| `adapter/`, `files-proxy/`, `seaweedfs/`, `es/`, `observability/`, `deploy/` | storage events → S3-style events, the download origin, storage identities and lifecycle rules, the index mapping, Prometheus config and alerts, an example edge proxy |
+| `docs/` | `DESIGN_LOG.md` (why), `RUNBOOK.md` (outages), `STATUS.md` (verified, open), the design review |
 
 ## Run
 
@@ -372,12 +374,11 @@ Files larger than `MULTIPART_THRESHOLD` get `upload.type = "multipart"` with one
 
 ```bash
 uv sync
-uv run pytest tests/unit tests/integration # memory + Postgres backends
+TEST_DATABASE_URL=postgresql://postgres:dev@localhost:5432/postgres uv run pytest tests/unit tests/integration
+                                           # memory + Postgres (the compose DB; its own temp database each run)
 make lint                                  # ruff: pyflakes, pycodestyle, bugbear, import order (pyproject.toml)
 make typecheck                             # ty over searchsvc, tests, adapter (CI runs both)
-SEARCHSVC_TEST_BACKENDS=memory uv run pytest   # in-memory only (fast, nothing else needed)
-# Postgres variants against the compose database (no Docker access needed; uses its own temp DB):
-TEST_DATABASE_URL=postgresql://postgres:dev@localhost:5432/postgres uv run pytest tests/unit tests/integration
+SEARCHSVC_TEST_BACKENDS=memory uv run pytest tests/unit tests/integration   # memory only: fast, not enough for repository changes
 docker compose up -d --build
 make e2e                                   # = E2E_API_URL=http://localhost:8000 uv run pytest tests/e2e -m e2e
 make web-e2e                               # Playwright: the web app in a real browser
@@ -402,6 +403,49 @@ cd apps/web && sudo env "PATH=$PATH" npx playwright install-deps chromium
 With none of them available, the Postgres variants are skipped. CI sets `SEARCHSVC_REQUIRE_POSTGRES=1` so they can't be.
 
 **Browser tests** (`apps/web/e2e`, see its README) drive the web app through the whole stack. They cover upload → ready → search → download → ask → delete, rejections, malware, duplicates, retry and cancel, versions and conflicts, and sharing between two users. CI (`.github/workflows/e2e.yml`) runs both e2e suites on every PR and keeps Playwright traces and videos of failures.
+
+## Configuration reference
+
+Every setting is an environment variable read by `Settings.from_env()` (`searchsvc/config.py`); `tests/unit/test_docs.py`
+fails if one isn't documented here. Settings with their own section (embeddings, rate limits, timeouts and capacity,
+self-healing) are described there; this table lists the rest. Defaults are for running outside compose; compose sets
+its own values in `docker-compose.yml`.
+
+| Setting | Default | What |
+|---|---|---|
+| `DATABASE_URL` | `postgresql://postgres:dev@localhost:5432/search` | Postgres (services connect as the `searchsvc_app` role; `migrate` as the owner) |
+| `KAFKA_BOOTSTRAP` | `localhost:19092` | Kafka brokers |
+| `ES_URL` | `http://localhost:9200` | Elasticsearch |
+| `ES_INDEX_ALIAS` | `chunks` | the alias searches and writes go through (`reindex --swap` moves it) |
+| `ES_TIMEOUT_S` | 30 | timeout for index writes and deletes (workers); searches use `ES_SEARCH_TIMEOUT_S` |
+| `REDIS_URL` | `redis://localhost:6379/0` | Redis, for rate limits |
+| `RATE_LIMIT_BACKEND` | `redis` | `redis`, `memory` (per process) or `off` |
+| `CLAMD_HOST` / `CLAMD_PORT` | `localhost` / 3310 | ClamAV daemon |
+| `S3_ENDPOINT` | `http://localhost:8333` | object storage, as the services reach it |
+| `S3_PUBLIC_ENDPOINT` | `http://localhost:8333` | object storage, as browsers reach it (presigned upload URLs are signed for this host) |
+| `S3_REGION` | `us-east-1` | storage region |
+| `S3_ACCESS_KEY` / `S3_SECRET_KEY` | `devkey` / `devsecret` | storage credentials, one key per service ("Credentials per service") |
+| `UNTRUSTED_BUCKET` / `CLEAN_BUCKET` / `QUARANTINE_BUCKET` | `uploads-untrusted` / `uploads-clean` / `uploads-quarantine` | uploads before scanning / after scanning (plus extracted text) / rejected uploads (expire after 30 days) |
+| `UPLOAD_METHOD` | `post` | `post` (presigned POST whose policy pins the size) or `put` (for stores without POST policies) |
+| `S3_SIGN_CHECKSUM` | `false` | sign the SHA-256 into upload URLs so storage verifies it (`true` on AWS S3) |
+| `PART_SIZE` | 16 MiB | multipart part size (compose: 5 MiB, S3's minimum) |
+| `PRESIGN_TTL_S` | 900 | lifetime of presigned upload and download URLs |
+| `RECONCILE_AFTER_S` | 600 | a pending upload this old is finalized by the reconciler (its storage event was lost) |
+| `TENANT_QUOTA_BYTES` | 10 GiB | storage quota for a tenant created on its first sign-in |
+| `CHUNK_OVERLAP` | 50 | words shared by consecutive chunks (`CHUNK_WORDS` per chunk) |
+| `QUICK_BACKOFF_S` | 0.2 | delay before the first in-process retry (doubles each time; see `QUICK_RETRIES`) |
+| `AUTH_MODE` | `jwt` | `jwt`, or `dev-headers` for local experiments only (needs `ALLOW_INSECURE_DEV_HEADERS`, see "Auth") |
+| `ALLOW_INSECURE_DEV_HEADERS` | `false` | second switch for `AUTH_MODE=dev-headers`; without it the service refuses to start |
+| `JWT_ALGORITHMS` | `RS256` | accepted token algorithms (compose: `HS256` with a dev secret) |
+| `JWT_LEEWAY_S` | 30 | clock skew allowed when checking token expiry |
+| `JWT_REQUIRE_EMAIL_VERIFIED` | `true` | use a token's email only with `email_verified: true` (see "Auth") |
+| `JWT_PLATFORM_ADMIN_ROLE` | `platform_admin` | the `roles` claim value for platform operators (only where `PLATFORM_API_ENABLED`) |
+| `PLATFORM_API_ENABLED` | `false` | serve the cross-tenant `/v1/platform/*` routes (the internal instance only) |
+| `API_DOCS_ENABLED` | `false` | serve `/docs`, `/redoc` and `/openapi.json` |
+| `METRICS_ON_API_PORT` | `false` | also serve `/metrics` on the API port (normally only on `METRICS_PORT`) |
+| `AUDIT_RECORD_SEARCHES` | `true` | record searches and asks in the audit log (usage counts searches from it) |
+| `LLM_BACKEND` | `extractive`, or `anthropic` when `ANTHROPIC_API_KEY` is set | what answers `ask`: Claude, or quoting the sources without an LLM |
+| `LLM_MAX_TOKENS` | 800 | maximum answer length from the LLM |
 
 ## Production swaps
 
