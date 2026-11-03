@@ -247,9 +247,8 @@ the answer to "Rulings" below.
 
 ## Security audits
 
-Every security review or audit covers these seven server-side classes explicitly, one by one, and reports
-"checked, nothing found" for a clean class so coverage is visible (audit 2026-11-03: 3 low findings, fixed;
-SQL injection checked the same day, nothing found):
+Every security review or audit covers these classes explicitly, one by one, and reports "checked, nothing found"
+for a clean class so coverage is visible (past audits and their findings: `docs/STATUS.md`):
 
 1. **Path traversal:** storage keys (built from validated ids only), filenames (display-only), API paths the
    web apps build from browser input (`buildUrl` refuses dot segments; still `encodeURIComponent` every id),
@@ -259,6 +258,8 @@ SQL injection checked the same day, nothing found):
 3. **Authentication:** pinned JWT algorithms and required claims (`auth.py`), `email_verified`
    (`JWT_REQUIRE_EMAIL_VERIFIED`), dev switches that need two settings (`ALLOW_DEV_LOGIN` +
    `DEV_LOGIN_IN_PRODUCTION_BUILD`; `AUTH_MODE=dev-headers` + `ALLOW_INSECURE_DEV_HEADERS`), sessions (invariants 12, 15).
+   CSRF: the API takes bearer tokens only (no cookies); the web apps change data only through server actions,
+   whose `Origin` Next.js checks.
 4. **SSRF:** every server-side request goes to a configured URL; no user value may reach a host or path prefix
    (no Next image optimizer, DOCX parsing doesn't resolve entities, parsing has no network).
 5. **File upload:** pinned size/type/key in the presigned upload, re-hash + content sniffing + zip limits before
@@ -270,14 +271,27 @@ SQL injection checked the same day, nothing found):
    `_ACCOUNT_UPDATABLE`) and `_file_sql()` in `migrate.py` (the repo's migration files): review every call of
    both. ILIKE patterns escape `\`, `%`, `_`. Relatives: Elasticsearch gets JSON built with `json.dumps`
    (`multi_match`, never `query_string`), Redis gets keys and numbers as script arguments, not script text.
+8. **Resource exhaustion and quota bypass:** size, page and chunk limits (`MAX_PAGES`, highlight
+   `max_analyzed_offset`), zip limits, sandbox rlimits, rate limits, time budgets (invariant 3); nothing dead or
+   rejected escapes the quota while still holding storage.
+9. **Data deletion and retention:** deleting a file or a version removes its bytes in every bucket, its index
+   chunks and its artifact; failed versions are purged; the quarantine expires (`quarantine-lifecycle.json`);
+   retention jobs (audit, outbox, versions) actually run.
+10. **Rendering untrusted content (XSS):** filenames, search highlights and LLM answers are rendered as text, never
+    HTML (React text nodes, `Highlight`); downloads come from the separate origin as attachments.
+11. **Prompt injection and LLM data exposure:** document text is fenced (`prompting.py`), citations validated
+    (`ask.py`), only chunks the user can see reach the prompt (`retrieve()`), and the model gets no tools.
+12. **Secrets and error exposure:** tokens, keys and presigned URLs never appear in logs or error responses;
+    failures answer generic messages (`/readyz` has no error text, unhandled errors are 500 "internal").
 
-Dependency scan (2026-11-03): `pip-audit` on `uv export` (runtime + dev) and `adapter/requirements.txt`: none.
-`npm audit`: `next-auth` beta.25 → beta.32 (`@auth/core` 0.41.3) for its email-provider / `getToken()` advisories
-(neither used here). Left open, not exploitable here: `postcss` (high) bundled by Next 15 (8.4.31): build-time,
-only our own CSS; the fix is Next 16 (major). Dev-only moderates (`minimatch` ReDoS via eslint, typescript-eslint,
-openapi-typescript): tooling over our own files. Re-run: `uvx pip-audit -r <(uv export --frozen --no-dev
---no-emit-project --format requirements-txt) --no-deps --disable-pip` and `npm audit --omit=dev`.
-Not covered: live exploit attempts.
+**Dependency scan** (with every audit, and whenever `uv.lock`, `package-lock.json` or
+`adapter/requirements.txt` changes; results go to `docs/STATUS.md`):
+`uvx pip-audit -r <(uv export --frozen --no-dev --no-emit-project --format requirements-txt) --no-deps --disable-pip`,
+the same for `adapter/requirements.txt`, and `npm audit --omit=dev`.
+
+**How to run an audit:** reproduce a finding where it's cheap (a scratch index, a crafted request) and verify the
+fix the same way; rank findings by who can trigger them (anyone, any signed-in user, an admin, only a compromised
+service) and what they cost (another tenant's data, availability, money).
 
 ## Conventions
 

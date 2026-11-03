@@ -120,3 +120,17 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
   managed Kafka/Postgres/ES/Redis, gVisor sandbox for extraction).
 - Product ideas not built yet: connectors (Drive/SharePoint/Slack), share links, groups/teams,
   SCIM, retention/legal hold, PII detection, webhooks/API keys, usage metering, reranker.
+
+## Security audits
+
+- 2026-11-03: seven classes (path traversal, access control, authentication, SSRF, file upload, OS command
+  injection, SQL injection): 3 low findings, all fixed (`57d94cd`). Classes 8-12 (resource exhaustion, deletion,
+  XSS, prompt injection, secrets/errors) were added afterwards; the repo audits that day found and fixed issues
+  in 8 and 9 (quota bypass via dead versions, oversized chunks, quarantine without expiry); 10 and 11 were
+  checked clean; 12 hasn't been audited systematically yet.
+- Dependency scan (2026-11-03): `pip-audit` on `uv export` (runtime + dev) and `adapter/requirements.txt`: none.
+  `npm audit`: `next-auth` beta.25 → beta.32 (`@auth/core` 0.41.3) for its email-provider / `getToken()` advisories
+  (neither used here). Left open, not exploitable here: `postcss` (high) bundled by Next 15 (8.4.31): build-time,
+  only our own CSS; the fix is Next 16 (major). Dev-only moderates (`minimatch` ReDoS via eslint, typescript-eslint,
+  openapi-typescript): tooling over our own files. Re-run: `uvx pip-audit -r <(uv export --frozen --no-dev
+  --no-emit-project --format requirements-txt) --no-deps --disable-pip` and `npm audit --omit=dev`.
