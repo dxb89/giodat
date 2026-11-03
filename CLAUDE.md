@@ -109,19 +109,25 @@ origin); `observability/` (Prometheus config + alert rules); `deploy/edge-nginx.
    delayed retry topics (`RETRY_TIERS`, `worker-retrier`), so one bad message can't stall a
    partition. Retry bookkeeping rides in the value under `_retry` (stripped before the handler).
    The tiers must sum to < `STUCK_AFTER_S` (validated in `Settings.__post_init__`).
+   Every slow handler has a time budget that fits STUCK_AFTER_S and Kafka's poll interval (`OCR_BUDGET_S`,
+   `EMBED_BUDGET_S`, validated in `Settings`): past it, degrade (no OCR / no vector), never run on.
+   A pipeline stage's dead letter (scan, extract, index) counts as a failed attempt (`StageRunner.on_dead_letter`
+   → `Reconciler.count_dead_letter`), so a file that fails every time ends `failed`, even while other files flow.
+   A stage that loses its conditional transition removes what it just wrote if the version is dead meanwhile
+   (`_is_dead`).
 3. **Postgres is the source of truth for access.** Elasticsearch is eventually consistent;
    `SearchService.retrieve()` re-checks visibility and the current version for every result.
-   Search and ask must always go through `retrieve()`. Queries and chunks are embedded by one model: the index
-   records it (`_meta`), `EmbeddingCheck` turns vector search off on a mismatch; a model change = `reindex --swap`.
-   Every slow handler has a time budget that fits STUCK_AFTER_S and Kafka's poll interval (`OCR_BUDGET_S`,
-   `EMBED_BUDGET_S`, validated in `Settings`): past it, degrade (no OCR / no vector), never run on. Facet counts are recounted against
+   Search and ask must always go through `retrieve()`. Facet counts are recounted against
    `visible_file_ids` too (buckets carry file ids). Search fans out on `SearchService.pool`:
    tasks must never submit to the pool themselves (deadlock), and use `_spawn` (keeps trace ids).
 4. **Security filters are built server-side** from the authenticated user (`SearchFilters.to_index_filters`).
    Never accept tenant/owner/ACL filters from the client as-is.
 5. **`current_version` only moves forward and only on INDEXED.** A failed new version never replaces a good one.
 6. **Quota**: bytes reserved on create/create_version, released on live→dead transitions,
-   all inside the same transaction (`tenants.used_bytes`).
+   all inside the same transaction (`tenants.used_bytes`). A dead version's bytes don't outlive it: a failed version
+   is purged by the version-scope deletion message its transition carries; a rejected upload stays in the quarantine
+   for inspection and expires after 30 days (`quarantine-lifecycle.json`). Otherwise failing uploads would be
+   storage outside the quota.
 7. **Untrusted content**: uploaded files are hostile (scan before extract; extractor runs in a
    rlimit'd subprocess in the no-network `extractor` container: never parse in a service with credentials; downloads only from the separate origin with `Content-Disposition: attachment`).
    Document text sent to the LLM is fenced (`prompting.py`) and citations are validated (`ask.py`).
@@ -129,12 +135,10 @@ origin); `observability/` (Prometheus config + alert rules); `deploy/edge-nginx.
     `ANTHROPIC_API_KEY` (`x-api-env`); app services connect as the `searchsvc_app` role (no DDL; new tables get its
     grants by default privileges), only `migrate` as the owner; storage keys are per service and bucket-scoped
     (`seaweedfs/s3.json`). A new service or bucket access means an entry there; `test_deploy_config.py` checks it.
-8. **Users who can't see a file get 404; users who can see it but lack permission get 403.**
+8. **Users who can't see a file get 404; users who can see it but lack permission get 403.** One policy
+   implements it: `access.py` (`file_access` / `require_file`).
 9. The **memory adapters mirror Postgres semantics exactly**. When you change a repo method,
    change `adapters/memory.py` and `adapters/postgres.py` together; the shared suite checks both.
-   **Migrations**: never edit one that's been applied (checksums refuse it); add a new file.
-   Keep them backward compatible with the running release (expand now, contract in a later one):
-   `migrate` runs before new code rolls out.
 10. Audit: data-returning reads (download, search, ask) fail closed if the audit write fails.
 11. **Platform (cross-tenant) routes exist only when `PLATFORM_API_ENABLED=true`** (internal instance).
     Tenant-admin code must always scope by the caller's tenant (`TenantAdmin._target`).
@@ -174,6 +178,12 @@ origin); `observability/` (Prometheus config + alert rules); `deploy/edge-nginx.
     refresh token per process, reused for 60 s: rotating tokens must never be presented twice). Both apps'
     `middleware.ts` run on the Node.js runtime so middleware and pages share that cache (`refresherFromEnv`
     keeps it on `globalThis`); on the edge runtime both would present the token and the IdP rejects one.
+16. **Migrations**: never edit one that's been applied (checksums refuse it); add a new file.
+    Keep them backward compatible with the running release (expand now, contract in a later one):
+    `migrate` runs before new code rolls out.
+17. **Queries and chunks are embedded by one model**: the index records it (`_meta`), and on a mismatch
+    `EmbeddingCheck` turns vector search off, `/readyz` reports it and the index worker stops; a model change =
+    `reindex --swap`.
 
 ## Layered architecture
 
@@ -236,7 +246,7 @@ the answer to "Rulings" below.
   of records and settings is fine.
 - **Contracts change compatibly:** deploys aren't atomic, so any contract between deployables (outbox messages,
   the extractor protocol, the API, the web apps' server actions) expands first and contracts in a later release,
-  like migrations (invariant 9).
+  like migrations (invariant 16).
 - **Degrade, don't fail:** a new dependency or slow step comes with an answer for when it's down or over budget
   (serve what you can, report it, retry later); only data-returning reads and security fail closed (invariant 10).
 - **Validate at the boundary:** check input from users and other processes where it enters (`validate_init`,
@@ -290,7 +300,7 @@ for a clean class so coverage is visible (past audits and their findings: `docs/
    both. ILIKE patterns escape `\`, `%`, `_`. Relatives: Elasticsearch gets JSON built with `json.dumps`
    (`multi_match`, never `query_string`), Redis gets keys and numbers as script arguments, not script text.
 8. **Resource exhaustion and quota bypass:** size, page and chunk limits (`MAX_PAGES`, highlight
-   `max_analyzed_offset`), zip limits, sandbox rlimits, rate limits, time budgets (invariant 3); nothing dead or
+   `max_analyzed_offset`), zip limits, sandbox rlimits, rate limits, time budgets (invariant 2); nothing dead or
    rejected escapes the quota while still holding storage.
 9. **Data deletion and retention:** deleting a file or a version removes its bytes in every bucket, its index
    chunks and its artifact; failed versions are purged; the quarantine expires (`quarantine-lifecycle.json`);
