@@ -167,3 +167,24 @@ def test_fail_open_limiter_never_blocks():
         v = g.before("198.51.100.7", None, True)
         assert v.rejected is None
         g.after(v, 401)
+
+
+def test_the_ip_guard_has_its_own_threads(monkeypatch, c):
+    # on the default pool it waits behind busy request handlers, the moment it should shed load
+    import anyio
+    from helpers import AsgiClient
+
+    from searchsvc.api import create_app
+
+    limiters = []
+    real = anyio.to_thread.run_sync
+
+    async def recording(fn, *args, limiter=None, **kw):
+        limiters.append((getattr(fn, "__name__", ""), limiter))
+        return await real(fn, *args, limiter=limiter, **kw)
+
+    monkeypatch.setattr(anyio.to_thread, "run_sync", recording)
+    AsgiClient(create_app(c)).get("/v1/files")  # no credentials: a 401, so before() and after() both run
+    guard = [lim for name, lim in limiters if name in ("before", "after")]
+    assert len(guard) == 2 and guard[0] is guard[1] and guard[0] is not None
+    assert guard[0].total_tokens == 16

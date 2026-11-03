@@ -314,6 +314,8 @@ def test_es_lexical_applies_security_filter_and_parses_highlight():
     assert body["query"]["bool"]["filter"] == security_filter(FILTERS)
     assert body["_source"] == {"excludes": ["embedding"]}
     assert hits[0].source["highlight"] == "<em>kafka</em> rocks" and hits[0].score == 2.5
+    # one oversized chunk (no whitespace) must not fail every search that finds it (ES 400 on the stack)
+    assert body["highlight"]["max_analyzed_offset"] == 1_000_000
 
 
 def test_es_knn_prefilters():

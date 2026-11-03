@@ -1,11 +1,14 @@
 """LLM backends for ask (the LLM port): Claude over HTTPS, and an extractive fallback."""
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any, Sequence
 
 from ..ports import LLMResult, LLMUnavailable
 from ..prompting import NO_ANSWER, SYSTEM_PROMPT, build_prompt
+
+log = logging.getLogger(__name__)
 
 
 class AnthropicLLM:
@@ -36,7 +39,11 @@ class AnthropicLLM:
             raise LLMUnavailable("the answer service is unavailable, try again") from exc
         if resp.status_code in (429, 500, 502, 503, 504, 529):
             raise LLMUnavailable("the answer service is busy, try again")
-        resp.raise_for_status()
+        if resp.status_code >= 400:
+            # e.g. 401 (key revoked or mistyped), 400: retrying won't help; say so in the logs, and
+            # answer like any LLM outage (503, counted as llm_error) instead of a bare 500
+            log.error("LLM request refused: HTTP %s %s", resp.status_code, str(getattr(resp, "text", ""))[:500])
+            raise LLMUnavailable("the answer service is unavailable")
         body = resp.json()
         text = "".join(b.get("text", "") for b in body.get("content", []) if b.get("type") == "text")
         usage = body.get("usage", {})

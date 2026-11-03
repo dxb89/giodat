@@ -275,7 +275,9 @@ def test_anthropic_request_and_response_parsing():
 
 
 @pytest.mark.parametrize("session", [FakeSession(FakeResp(529, {})), FakeSession(FakeResp(429, {})),
-                                     FakeSession(exc=TimeoutError("slow"))])
+                                     FakeSession(exc=TimeoutError("slow")),
+                                     FakeSession(FakeResp(401, {})),  # a revoked key: 503 + llm_error, not 500
+                                     FakeSession(FakeResp(400, {}))])
 def test_anthropic_overload_maps_to_503(session):
     with pytest.raises(LLMUnavailable):
         AnthropicLLM("k", "m", session=session).answer("q", [])

@@ -281,5 +281,8 @@ Read this before changing architecture.
 - Second audit, same day: `delete_version` had cancel's race (fixed the same way: conditional
   change first, 409 when it lost). Housekeeping jobs run independently (a failing audit purge had
   stopped usage rollups), and purges delete in batches under the statement timeout.
+- Third audit: a 2 MB file without whitespace is one chunk; ES refused to highlight it (400, checked
+  on the stack), failing every search that found it: highlight `max_analyzed_offset`. Also: LLM
+  4xx answer 503 (counted, logged) instead of a bare 500; the IP guard got its own thread limiter.
 
 ## Known gaps (see CLAUDE.md "Unverified" and "Open items")

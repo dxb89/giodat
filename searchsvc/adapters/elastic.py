@@ -177,7 +177,10 @@ class ElasticIndex:
             # best chunk per file server-side, so one long file can't fill the page
             "collapse": {"field": "file_id"},
             "highlight": {"fields": {"text": {"fragment_size": 200, "number_of_fragments": 1}},
-                          "pre_tags": ["<em>"], "post_tags": ["</em>"]},
+                          "pre_tags": ["<em>"], "post_tags": ["</em>"],
+                          # a chunk can be one huge "word" (a 2 MB file without whitespace); past the
+                          # index limit ES fails the whole search (400) unless told to stop analysing here
+                          "max_analyzed_offset": 1_000_000},
         }
         return self._hits(self._search(body, filters))
 

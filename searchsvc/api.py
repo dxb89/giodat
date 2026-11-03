@@ -168,6 +168,9 @@ def create_app(container: Container) -> FastAPI:
     # Registered first = runs inside `observe` (so rejections still get metrics,
     # logs and a request id) but before routing and token verification.
     IP_EXEMPT = {"/healthz", "/readyz", "/metrics"}  # probes and scrapes
+    # The guard's own threads: on the default pool it would queue behind slow request handlers
+    # (all API_THREADS busy on a slow database) exactly when shedding a flood matters most.
+    guard_threads = anyio.CapacityLimiter(16)
 
     @app.middleware("http")
     async def ip_guard(request: Request, call_next: CallNext) -> Response:
@@ -178,13 +181,13 @@ def create_app(container: Container) -> FastAPI:
         peer = request.client.host if request.client else None
         # the limiter may talk to Redis: keep blocking I/O off the event loop
         verdict = await anyio.to_thread.run_sync(guard.before, peer, request.headers.get("x-forwarded-for"),
-                                                 has_credentials)
+                                                 has_credentials, limiter=guard_threads)
         if verdict.rejected is not None:
             return JSONResponse({"error": "rate_limited", "message": verdict.reason}, status_code=429,
                                 headers=headers_for(verdict.rejected))
         response = await call_next(request)
         if response.status_code == 401:
-            await anyio.to_thread.run_sync(guard.after, verdict, 401)
+            await anyio.to_thread.run_sync(guard.after, verdict, 401, limiter=guard_threads)
         return response
 
     @app.middleware("http")
