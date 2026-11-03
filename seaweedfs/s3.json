@@ -1,9 +1,41 @@
 {
   "identities": [
     {
-      "name": "dev",
+      "name": "setup",
       "credentials": [{ "accessKey": "devkey", "secretKey": "devsecret" }],
       "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    },
+    {
+      "name": "api",
+      "credentials": [{ "accessKey": "api-key", "secretKey": "api-dev-secret" }],
+      "actions": ["Read:uploads-untrusted", "Write:uploads-untrusted", "List:uploads-untrusted",
+                  "Read:uploads-clean", "Write:uploads-clean"]
+    },
+    {
+      "name": "finalizer",
+      "credentials": [{ "accessKey": "finalizer-key", "secretKey": "finalizer-dev-secret" }],
+      "actions": ["Read:uploads-untrusted", "Write:uploads-untrusted", "List:uploads-untrusted"]
+    },
+    {
+      "name": "scan",
+      "credentials": [{ "accessKey": "scan-key", "secretKey": "scan-dev-secret" }],
+      "actions": ["Read:uploads-untrusted", "Write:uploads-untrusted",
+                  "Write:uploads-clean", "Write:uploads-quarantine"]
+    },
+    {
+      "name": "extract",
+      "credentials": [{ "accessKey": "extract-key", "secretKey": "extract-dev-secret" }],
+      "actions": ["Read:uploads-clean", "Write:uploads-clean"]
+    },
+    {
+      "name": "index",
+      "credentials": [{ "accessKey": "index-key", "secretKey": "index-dev-secret" }],
+      "actions": ["Read:uploads-clean"]
+    },
+    {
+      "name": "deleter",
+      "credentials": [{ "accessKey": "deleter-key", "secretKey": "deleter-dev-secret" }],
+      "actions": ["Write:uploads-untrusted", "Write:uploads-clean", "Write:uploads-quarantine"]
     }
   ]
 }

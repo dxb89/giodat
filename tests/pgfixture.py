@@ -113,30 +113,52 @@ def pg_dsn(tmp_path_factory):
     gen.close()
 
 
+APP_USER, APP_PASSWORD = "searchsvc_test_app", "test-app"
+
+
 @pytest.fixture(scope="session")
-def pg_pool_repo(pg_dsn):
+def pg_app_dsn(pg_dsn):
+    """`pg_dsn` as a login in searchsvc_app (migration 008), the role the services use:
+    a query the role isn't granted fails the shared suite, not production."""
+    import psycopg
+    with psycopg.connect(pg_dsn, autocommit=True) as admin:
+        admin.execute(f"""DO $$ BEGIN
+            CREATE ROLE {APP_USER} LOGIN PASSWORD '{APP_PASSWORD}' IN ROLE searchsvc_app;
+            EXCEPTION WHEN duplicate_object THEN NULL; END $$""")  # roles outlive the temp database
+    u = urlparse(pg_dsn)
+    return urlunparse(u._replace(netloc=f"{APP_USER}:{APP_PASSWORD}@{u.hostname}:{u.port or 5432}"))
+
+
+@pytest.fixture(scope="session")
+def pg_pool_repo(pg_app_dsn):
     from searchsvc.adapters.postgres import PostgresRepo
-    repo = PostgresRepo(pg_dsn, max_size=8, pool_timeout_s=10, statement_timeout_ms=10_000)
+    repo = PostgresRepo(pg_app_dsn, max_size=8, pool_timeout_s=10, statement_timeout_ms=10_000)
     yield repo
     repo.close()
 
 
 @pytest.fixture(scope="session")
-def pg_truncate(pg_pool_repo):
+def pg_admin(pg_dsn):
+    """An owner connection for test setup the app role may not do (TRUNCATE)."""
+    import psycopg
+    with psycopg.connect(pg_dsn, autocommit=True) as conn:
+        yield conn
+
+
+@pytest.fixture(scope="session")
+def pg_truncate(pg_admin):
     """TRUNCATE of every table except the migration history (built once per session)."""
     from psycopg import sql
-    with pg_pool_repo.pool.connection() as conn:
-        tables = [r[0] for r in conn.execute(
-            "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'schema_migrations'"
-        ).fetchall()]
+    tables = [r[0] for r in pg_admin.execute(
+        "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'schema_migrations'"
+    ).fetchall()]
     return sql.SQL("TRUNCATE {} RESTART IDENTITY CASCADE").format(sql.SQL(", ").join(map(sql.Identifier, tables)))
 
 
 @pytest.fixture
-def pg_repo(pg_pool_repo, pg_truncate):
+def pg_repo(pg_pool_repo, pg_admin, pg_truncate):
     """A PostgresRepo on an empty database (schema kept, data truncated)."""
-    with pg_pool_repo.pool.connection() as conn:
-        conn.execute(pg_truncate)
+    pg_admin.execute(pg_truncate)
     # a fresh object per test (sharing the pool), so a test that patches a
     # method on its repo can't leak the patch into the next test
     repo = object.__new__(type(pg_pool_repo))

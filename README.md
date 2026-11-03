@@ -87,6 +87,16 @@ The schema lives in `migrations/NNN_name.sql`, and `python -m searchsvc migrate`
 - **Deploy order:** migrate, then roll out code. So migrations must work with the release that's already running (add columns now, drop old ones in a later release).
 - **Databases created by the old setup** (schema applied by Postgres initdb): adopt them once with `docker compose run --rm migrate python -m searchsvc migrate --baseline 7`, or recreate with `docker compose down -v`.
 
+### Credentials per service
+
+Each service gets only what it needs, so a compromised one (the extract worker opens hostile files) can't reach the rest:
+
+- **Postgres:** migrations run as the schema owner (compose: `postgres`); everything else connects as a login in the `searchsvc_app` role (migration 008): rows only, no DDL, no `TRUNCATE`, no edits to the migration history or the audit log. Compose's `init-db-roles` creates the dev login `searchsvc`. In production create it yourself, with a generated password (`CREATE ROLE ... LOGIN PASSWORD ... IN ROLE searchsvc_app`); where the migrate user can't `CREATE ROLE`, create `searchsvc_app` (NOLOGIN) before migration 008 runs.
+- **Storage:** one key per service, scoped to its buckets (`seaweedfs/s3.json`; on AWS, one IAM policy each). The extract worker can only read and write the clean bucket; relay, retrier and acl get no key. The `devkey` Admin identity is for `init-buckets` only.
+- **API only:** the token secret (`JWT_SECRET`), `ANTHROPIC_API_KEY` and the API's storage key (`x-api-env` in compose).
+
+`tests/unit/test_deploy_config.py` checks the compose file and `s3.json` against this.
+
 ### Reproducible builds
 
 Builds install exact, hashed versions from lock files:
@@ -396,6 +406,7 @@ With none of them available, the Postgres variants are skipped. CI sets `SEARCHS
 | SeaweedFS + `adapter/` | S3 with bucket notifications → SQS/Kafka (finalizer code unchanged) |
 | `HashingEmbedder` (lexical-only vectors) | `EMBEDDER=sentence-transformers` or a GPU embedding service |
 | Subprocess sandbox (rlimits) | No-network container + gVisor/Firecracker for the extract worker |
+| Dev passwords and keys in `docker-compose.yml` / `seaweedfs/s3.json` | Per-service credentials from a secret store; IAM policies per service |
 | Single Redis | Managed Redis with a replica (the limiter fails open meanwhile) |
 | `files-proxy` nginx on `:8334` | CDN on a separate registrable domain with a response-headers policy |
 | Admin CLI | An admin API behind an operator role claim, with an audit log |

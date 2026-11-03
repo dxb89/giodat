@@ -31,6 +31,7 @@ dev = [
     "testcontainers[postgres]>=4.8",  # temporary Postgres for the repository tests (Docker)
     "ruff>=0.17",  # lint: make lint
     "ty>=0.0.95",  # type check: make typecheck (pre-1.0: pinned exactly by uv.lock)
+    "pyyaml>=6.0",  # reads docker-compose.yml in test_deploy_config.py
 ]
 
 [tool.uv]

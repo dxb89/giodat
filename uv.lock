@@ -1430,6 +1430,7 @@ embeddings = [
 [package.dev-dependencies]
 dev = [
     { name = "pytest" },
+    { name = "pyyaml" },
     { name = "ruff" },
     { name = "testcontainers" },
     { name = "ty" },
@@ -1456,6 +1457,7 @@ provides-extras = ["embeddings"]
 [package.metadata.requires-dev]
 dev = [
     { name = "pytest", specifier = ">=8.0" },
+    { name = "pyyaml", specifier = ">=6.0" },
     { name = "ruff", specifier = ">=0.17" },
     { name = "testcontainers", extras = ["postgres"], specifier = ">=4.8" },
     { name = "ty", specifier = ">=0.0.95" },

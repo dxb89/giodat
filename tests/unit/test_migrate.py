@@ -220,3 +220,20 @@ def test_upgrade_moves_existing_files_into_versions(fresh_db, tmp_path):
         assert deleted.deleted
     finally:
         repo.close()
+
+
+def test_the_services_role_reads_and_writes_rows_but_cannot_change_the_schema(pg_pool_repo):
+    import psycopg
+    from pgfixture import APP_USER
+
+    def run(sql):
+        with pg_pool_repo.pool.connection() as conn:
+            return conn.execute(sql).fetchall() if sql.startswith("SELECT") else conn.execute(sql)
+
+    assert run("SELECT current_user") == [(APP_USER,)]  # the shared suite runs as this role
+    run("SELECT count(*) FROM files")
+    for forbidden in ("CREATE TABLE x (a int)", "DROP TABLE files", "TRUNCATE files",
+                      "ALTER TABLE audit_events DISABLE TRIGGER audit_events_no_update",
+                      "UPDATE audit_events SET action = 'x'", "DELETE FROM schema_migrations"):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            run(forbidden)

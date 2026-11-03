@@ -6,7 +6,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from pgfixture import pg_dsn, pg_pool_repo, pg_repo, pg_truncate  # noqa: E402,F401
+from pgfixture import pg_admin, pg_app_dsn, pg_dsn, pg_pool_repo, pg_repo, pg_truncate  # noqa: E402,F401
 
 from searchsvc.bootstrap import Container  # noqa: E402
 from searchsvc.config import Settings, parse_retry_tiers  # noqa: E402

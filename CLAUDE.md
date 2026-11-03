@@ -102,6 +102,10 @@ Always run the unit + integration suite, `make lint` and `make typecheck` after 
 7. **Untrusted content**: uploaded files are hostile (scan before extract; extractor runs in a
    rlimit'd subprocess; downloads only from the separate origin with `Content-Disposition: attachment`).
    Document text sent to the LLM is fenced (`prompting.py`) and citations are validated (`ask.py`).
+7b. **Credentials per service** (README "Credentials per service"): only `api`/`api-internal` get `JWT_SECRET`,
+    `ANTHROPIC_API_KEY` (`x-api-env`); app services connect as the `searchsvc_app` role (no DDL; new tables get its
+    grants by default privileges), only `migrate` as the owner; storage keys are per service and bucket-scoped
+    (`seaweedfs/s3.json`). A new service or bucket access means an entry there; `test_deploy_config.py` checks it.
 8. **Users who can't see a file get 404; users who can see it but lack permission get 403.**
 9. The **memory adapters mirror Postgres semantics exactly**. When you change a repo method,
    change `adapters/memory.py` and `adapters/postgres.py` together; the shared suite checks both.
@@ -232,13 +236,16 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
 - The CI workflows (`ci.yml`, `e2e.yml`) have never run: the repo has no remote. `ci.yml` triggers
   pushes on `main`, but the working branch is `master`. Not linted with `actionlint`.
 
-- OCR in the sandbox (`SandboxedOcr`): unit-tested (poppler rejecting a bad PDF in the child, per-page timeouts,
-  skipped pages); the real-tesseract test skips without tesseract, and it hasn't run against the rebuilt stack yet.
+- OCR in the sandbox (`SandboxedOcr`): `make e2e` passed against the rebuilt stack (its facet test goes through OCR);
+  the real-tesseract unit test skips where tesseract isn't installed (it isn't on the dev host).
+- Per-service credentials (2026-11-03): unit + integration pass as the `searchsvc_app` role; `make e2e` and
+  `make web-e2e` pass against the stack with the scoped SeaweedFS identities.
 
 ## Open items / next steps
 
 - Design review 2026-11-02 (`docs/DESIGN_REVIEW_2026-11.md`), in its priority order: 1 extraction blast radius
-  (OCR in the sandbox: **done** (`SandboxedOcr`); per-service credentials: in progress; no network: extraction in
+  (OCR in the sandbox: **done** (`SandboxedOcr`); per-service credentials: **done** (migration 008, `x-api-env`,
+  `seaweedfs/s3.json`); no network: extraction in
   its own `network_mode: none` container, which also ends pdftoppm/tesseract left running after a timeout); 2 LLM concurrency cap: **done** (`ASK_MAX_CONCURRENT`);
   3 a `reindex` command (rebuild ES from artifacts); 4 partition the audit log; 5 a real embedding service;
   6 PgBouncer / read replica; 7 shared identity invalidation, Redis refresh cache, purge as a job; 8 recovery runbook.
@@ -261,6 +268,10 @@ CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not C
   Firecracker; secrets from a secret store (not env files); the README "Production swaps" (JWKS/RS256 auth, S3 with
   bucket notifications instead of SeaweedFS + `adapter/`, CDN download domain, managed Kafka/Postgres/ES/Redis);
   `migrate` as a pre-deploy job; `api-internal` + `operator-web` on an internal network only (invariant 11).
+- Artifacts in their own bucket (parked behind the no-network sandbox): the extract worker's storage key can write
+  all of `uploads-clean`, so a worker compromise could replace a scanned file that others download. With an
+  `uploads-artifacts` bucket it would only read clean files. Touches the API's dedupe copy, index, deleter and existing
+  artifacts (move, or read both during a transition).
 - Production swaps listed in README (JWKS auth, S3 + bucket notifications, CDN download domain,
   managed Kafka/Postgres/ES/Redis, gVisor sandbox for extraction).
 - Product ideas not built yet: connectors (Drive/SharePoint/Slack), share links, groups/teams,
