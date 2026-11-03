@@ -26,7 +26,7 @@ from .domain import (
     mime_compatible,
     sniff_mime,
 )
-from .messages import stage_message
+from .messages import deletion_message, stage_message
 from .ports import Embedder, Extractor, FileRepo, ObjectStore, OcrEngine, Scanner, SearchIndex
 
 if TYPE_CHECKING:  # for annotations only
@@ -82,7 +82,10 @@ class _Stage:
 
     def _fail(self, rec: FileRecord, from_status: FileStatus, reason: str, code: str) -> None:
         log.warning("file %s v%s failed: %s", rec.file_id, rec.version, reason)
-        self.repo.transition(rec.file_id, [from_status], FileStatus.FAILED, version=rec.version,
+        # a dead version no longer counts against the quota, so its bytes must go too
+        # (else failing uploads would be free, unlimited storage); the deleter purges them
+        msg = deletion_message(self.s.topics.deleted, rec.file_id, [rec], scope="version")
+        self.repo.transition(rec.file_id, [from_status], FileStatus.FAILED, outbox=[msg], version=rec.version,
                              reason=reason, reason_code=code, updated_at=self.clock())
 
 
@@ -159,14 +162,15 @@ class ExtractStage(_Stage):
             return
         data = self.store.get_bytes(self.s.clean_bucket, rec.object_key)
         try:
-            result = self.extractor.extract(data, rec.mime)
+            result = self.extractor.extract(data, rec.mime, max_pages=self.s.max_pages)
         except PermanentError as exc:
             self._fail(rec, FileStatus.SCANNED, f"extraction failed: {exc}", ReasonCode.EXTRACTION_FAILED)
             return
 
         pages = list(result.pages)
-        if len(pages) > self.s.max_pages:
-            self._fail(rec, FileStatus.SCANNED, f"too many pages ({len(pages)})", ReasonCode.TOO_MANY_PAGES)
+        count = result.page_count if result.page_count is not None else len(pages)
+        if count > self.s.max_pages:
+            self._fail(rec, FileStatus.SCANNED, f"too many pages ({count})", ReasonCode.TOO_MANY_PAGES)
             return
 
         ocr_pages = [i for i, t in enumerate(pages) if len(t.strip()) < self.s.ocr_min_chars_per_page]

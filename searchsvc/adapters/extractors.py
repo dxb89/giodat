@@ -22,10 +22,10 @@ PACKAGE_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(_
 class LocalExtractor:
     """In-process extraction. Only call this inside the sandbox in production."""
 
-    def extract(self, data: bytes, mime: str) -> ExtractResult:
+    def extract(self, data: bytes, mime: str, max_pages: Optional[int] = None) -> ExtractResult:
         try:
             if mime == MIME_PDF:
-                return self._pdf(data)
+                return self._pdf(data, max_pages)
             if mime == MIME_DOCX:
                 return self._docx(data)
             if mime in (MIME_TEXT, MIME_MARKDOWN):
@@ -37,12 +37,14 @@ class LocalExtractor:
             raise PermanentError(f"corrupt or unsupported document ({type(exc).__name__})") from exc
         raise PermanentError(f"no extractor for {mime}")
 
-    def _pdf(self, data: bytes) -> ExtractResult:
+    def _pdf(self, data: bytes, max_pages: Optional[int] = None) -> ExtractResult:
         from pypdf import PdfReader
 
         reader = PdfReader(io.BytesIO(data))
         if reader.is_encrypted:
             raise PermanentError("password-protected PDF")
+        if max_pages is not None and len(reader.pages) > max_pages:  # counting is cheap; extracting isn't
+            return ExtractResult(pages=[], page_count=len(reader.pages))
         pages = [(p.extract_text() or "") for p in reader.pages]
         meta = reader.metadata or {}
         return ExtractResult(pages=pages, metadata={
@@ -188,9 +190,9 @@ class _Sandbox:
 class SandboxedExtractor(_Sandbox):
     """LocalExtractor in the sandbox."""
 
-    def extract(self, data: bytes, mime: str) -> ExtractResult:
-        out = self._run({"op": "extract", "mime": mime}, data, self.timeout_s)
-        return ExtractResult(pages=out["pages"], metadata=out.get("metadata", {}))
+    def extract(self, data: bytes, mime: str, max_pages: Optional[int] = None) -> ExtractResult:
+        out = self._run({"op": "extract", "mime": mime, "max_pages": max_pages}, data, self.timeout_s)
+        return ExtractResult(pages=out["pages"], metadata=out.get("metadata", {}), page_count=out.get("page_count"))
 
 
 class SandboxedOcr(_Sandbox):

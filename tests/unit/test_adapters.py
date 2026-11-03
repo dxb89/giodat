@@ -580,3 +580,14 @@ def test_embedder_settings_come_from_the_environment(monkeypatch):
     s = Settings.from_env()
     assert (s.embedder, s.embedding_url, s.embedding_dims, s.embedding_model, s.embedding_query_prefix,
             s.embedding_query_timeout_s, s.embedding_timeout_s) == ("http", "http://tei", 768, "m", "query: ", 1.5, 60)
+
+
+def test_a_pdf_over_max_pages_is_counted_not_extracted():
+    # extracting every page of a 5,000-page PDF runs out the timeout ("timed out" instead of
+    # "too many pages"); counting them is cheap
+    pdf = make_pdf(["one", "two", "three"])
+    res = LocalExtractor().extract(pdf, MIME_PDF, max_pages=2)
+    assert res.pages == [] and res.page_count == 3
+    assert LocalExtractor().extract(pdf, MIME_PDF, max_pages=3).pages[0].strip() == "one"
+    sandboxed = SandboxedExtractor(timeout_s=30).extract(pdf, MIME_PDF, max_pages=2)  # through the child
+    assert (sandboxed.pages, sandboxed.page_count) == ([], 3)

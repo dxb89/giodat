@@ -66,3 +66,11 @@ def test_queries_and_chunks_are_embedded_with_the_same_model():
     template = json.loads((ROOT / "es/chunks-index.json").read_text())["mappings"]
     assert template["_meta"]["embedding_model"] == model  # a fresh stack's index matches its embedder
     assert template["properties"]["embedding"]["dims"] == int(APP["api"]["EMBEDDING_DIMS"])
+
+
+def test_quarantined_uploads_expire():
+    # rejected uploads are kept outside the quota: without an expiry they'd be unlimited storage
+    rule = json.loads((ROOT / "seaweedfs/quarantine-lifecycle.json").read_text())["Rules"][0]
+    assert rule["Status"] == "Enabled" and 0 < rule["Expiration"]["Days"] <= 90
+    script = COMPOSE["init-buckets"]["command"][0]
+    assert "--bucket uploads-quarantine --lifecycle-configuration file:///quarantine-lifecycle.json" in script

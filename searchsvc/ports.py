@@ -313,10 +313,13 @@ class Scanner(Protocol):
 class ExtractResult:
     pages: list[str]
     metadata: dict = field(default_factory=dict)
+    page_count: Optional[int] = None  # set (with no pages) when over max_pages: nothing was extracted
 
 
 class Extractor(Protocol):
-    def extract(self, data: bytes, mime: str) -> ExtractResult: ...
+    def extract(self, data: bytes, mime: str, max_pages: Optional[int] = None) -> ExtractResult:
+        """Past `max_pages`, returns the count without extracting (a long PDF would run out the timeout)."""
+        ...
 
 
 class OcrEngine(Protocol):

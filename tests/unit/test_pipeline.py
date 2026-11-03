@@ -228,7 +228,7 @@ def test_extract_no_text_fails(c, alice):
 
 def test_extract_permanent_error_fails_file(c, alice):
     class Broken:
-        def extract(self, data, mime):
+        def extract(self, data, mime, max_pages=None):
             raise PermanentError("password-protected PDF")
 
     c.extract_stage.extractor = Broken()
@@ -240,7 +240,7 @@ def test_extract_permanent_error_fails_file(c, alice):
 
 def test_extract_too_many_pages(c, alice):
     class Many:
-        def extract(self, data, mime):
+        def extract(self, data, mime, max_pages=None):
             return ExtractResult(pages=["p"] * (c.settings.max_pages + 1))
 
     c.extract_stage.extractor = Many()
@@ -446,3 +446,39 @@ def test_a_file_the_scanner_refuses_as_too_large_is_rejected_at_once(c, alice):
     c.scan_stage.handle(payload(rec))
     after = c.repo.get(rec["file_id"])
     assert after.status == FileStatus.REJECTED and after.reason_code == "too_large"
+
+
+def test_a_failed_version_does_not_keep_its_bytes(c, alice):
+    # dead versions don't count against the quota: keeping their bytes would make failing
+    # uploads free, unlimited storage (e.g. broken PDFs that pass the scan, then fail extraction)
+    from helpers import drain
+
+    rec = upload(c, alice, "broken.pdf", b"%PDF-1.4 this is not really a pdf")
+    drain(c)
+    after = c.repo.get(rec["file_id"])
+    assert after.status == FileStatus.FAILED and after.reason_code == "extraction_failed"
+    assert c.store.head(c.settings.clean_bucket, after.object_key) is None  # purged by the deleter
+    assert c.repo.reserved_bytes(alice.tenant_id) == 0
+
+
+def test_a_file_failed_as_stuck_does_not_keep_its_bytes(c, alice):
+    rec = stuck_file(c, alice)  # in `uploaded`, its bytes in the untrusted bucket
+    t = rec.updated_at
+    for _ in range(c.settings.max_stage_attempts + 1):  # the stage never moves: a stall
+        t += c.settings.stuck_after_s + 1
+        c.reconciler.clock = lambda t=t: t
+        c.reconciler.run_once()
+    assert c.repo.get(rec.file_id).status == FileStatus.FAILED
+    c.bus.log.clear()  # only the reconciler's messages from here: the stuck scan stays lost
+    c.relay.run_once()
+    c.index_stage.handle_deleted(c.bus.messages(c.settings.topics.deleted)[-1])
+    assert c.store.head(c.settings.untrusted_bucket, rec.object_key) is None
+
+
+def test_extract_rejects_a_pdf_over_max_pages_without_extracting_it(c, alice):
+    c.extract_stage.s = replace(c.extract_stage.s, max_pages=2)
+    rec = scanned(c, alice, "long.pdf", make_pdf(["a b", "c d", "e f"]))
+    c.extract_stage.handle(payload(rec))
+    after = c.repo.get(rec["file_id"])
+    assert after.status == FileStatus.FAILED and after.reason_code == "too_many_pages"
+    assert after.reason == "too many pages (3)"

@@ -284,5 +284,9 @@ Read this before changing architecture.
 - Third audit: a 2 MB file without whitespace is one chunk; ES refused to highlight it (400, checked
   on the stack), failing every search that found it: highlight `max_analyzed_offset`. Also: LLM
   4xx answer 503 (counted, logged) instead of a bare 500; the IP guard got its own thread limiter.
+- Fourth audit: a dead version releases its quota but its bytes stayed until the file was deleted:
+  uploads that fail on purpose were free, unlimited storage. Failing a version now queues the
+  existing version-scope deletion (stage `_fail`, the reconciler's "stuck"); the quarantine keeps
+  rejected bytes 30 days (bucket lifecycle). PDFs over MAX_PAGES are counted before extraction.
 
 ## Known gaps (see CLAUDE.md "Unverified" and "Open items")

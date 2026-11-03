@@ -19,8 +19,9 @@ def main() -> None:
         req = json.loads(header)
         try:
             if req["op"] == "extract":
-                result = LocalExtractor().extract(data, req["mime"])
-                out: dict = {"result": {"pages": result.pages, "metadata": result.metadata}}
+                result = LocalExtractor().extract(data, req["mime"], req.get("max_pages"))
+                out: dict = {"result": {"pages": result.pages, "metadata": result.metadata,
+                                        "page_count": result.page_count}}
             elif req["op"] == "ocr":
                 out = {"result": TesseractOcr().ocr(data, req["mime"], req["pages"])}
             else:

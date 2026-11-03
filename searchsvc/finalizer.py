@@ -173,7 +173,10 @@ class Reconciler:
             for rec in stale:
                 counts["stuck"] += 1
                 if rec.attempts >= self.s.max_stage_attempts:
-                    if self.repo.transition(rec.file_id, [status], FileStatus.FAILED, version=rec.version,
+                    # its bytes go with it: dead versions don't count against the quota
+                    purge = deletion_message(self.s.topics.deleted, rec.file_id, [rec], scope="version")
+                    if self.repo.transition(rec.file_id, [status], FileStatus.FAILED, outbox=[purge],
+                                            version=rec.version,
                                             updated_at=now, reason_code=ReasonCode.STUCK,
                                             reason=f"stuck in {status.value} after {rec.attempts} retries"):
                         counts["failed"] += 1

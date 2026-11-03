@@ -149,6 +149,7 @@ services:
     volumes:
       - ./seaweedfs/cors.json:/cors.json:ro
       - ./seaweedfs/lifecycle.json:/lifecycle.json:ro
+      - ./seaweedfs/quarantine-lifecycle.json:/quarantine-lifecycle.json:ro
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
@@ -163,6 +164,12 @@ services:
         aws --endpoint-url http://seaweedfs:8333 s3api put-bucket-lifecycle-configuration \
           --bucket uploads-untrusted --lifecycle-configuration file:///lifecycle.json \
           || echo "lifecycle rules not supported here; relying on the housekeeping sweep"
+        # rejected uploads are kept for inspection, outside the quota: expire them, or failing
+        # uploads would be free, unlimited storage (no housekeeping fallback: storage without
+        # lifecycle rules needs its own expiry for this bucket)
+        aws --endpoint-url http://seaweedfs:8333 s3api put-bucket-lifecycle-configuration \
+          --bucket uploads-quarantine --lifecycle-configuration file:///quarantine-lifecycle.json \
+          || echo "lifecycle rules not supported here: expire uploads-quarantine another way"
 
   s3-event-adapter:
     build: ./adapter

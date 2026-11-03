@@ -1,0 +1,10 @@
+{
+  "Rules": [
+    {
+      "ID": "expire-quarantined-uploads",
+      "Status": "Enabled",
+      "Filter": {"Prefix": ""},
+      "Expiration": {"Days": 30}
+    }
+  ]
+}
