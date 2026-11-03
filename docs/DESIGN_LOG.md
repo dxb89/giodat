@@ -3,6 +3,9 @@
 Decisions made while designing and building searchsvc, in order, with the reasoning.
 Read this before changing architecture.
 
+Entries are history: append, don't edit. When a decision changes, add a new entry that names the old one
+and says what changed and why. The only edits to an old entry are corrections of facts it got wrong.
+
 ## 1. Core search architecture
 - **Document-sharded inverted index** (each shard holds full docs) over term sharding: simpler,
   even load, writes touch one shard; cost is scatter-gather on every query → mitigated by
