@@ -374,7 +374,8 @@ number of security findings.
 - **Reviews for code commits** (docs-only commits skip them): run `ponytail-review` on the uncommitted change and
   fix or answer its findings before committing; after committing, run `mattpocock-skills:code-review` against the
   commit before the change (CLAUDE.md is the standard; the spec is the request or its STATUS.md task) and fix its
-  findings in a follow-up commit. The "Verified:" line lists the reviews that ran.
+  findings in a follow-up commit. Follow-up commits that fix a code-review's findings get `ponytail-review` only;
+  `code-review` runs once per change. The "Verified:" line lists the reviews that ran.
 
 ## Tests
 
