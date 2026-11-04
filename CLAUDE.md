@@ -59,6 +59,7 @@ behaviour. Then run the unit + integration suite, `make lint` and `make typechec
   reindex, extractor, migrate, token, admin). Composition: `bootstrap.py` (`Container`; `Container(settings,
   memory=True)` for tests; `stage_runner(name)` / `retrier()` build workers).
 - Services: `uploads.py` (files, versions, cancel, listing, activity), `access.py` (the file-access policy),
+  `ending.py` (ending a version: the transition plus its cleanup),
   `finalizer.py` (verification, reconciler, outbox relay, housekeeping), `pipeline.py` (scan / extract / index / acl /
   delete stages), `search.py` (filters, facets, RRF, access re-check), `embedding_check.py`, `ask.py` (RAG, citations,
   LLM cap), `sharing.py`, `identity.py`, `audit.py`, `admin.py` (`AdminService`, `TenantAdmin`, `PlatformAdmin`),
@@ -125,10 +126,11 @@ origin); `observability/` (Prometheus config + alert rules); `deploy/edge-nginx.
    Never accept tenant/owner/ACL filters from the client as-is.
 5. **`current_version` only moves forward and only on INDEXED.** A failed new version never replaces a good one.
 6. **Quota**: bytes reserved on create/create_version, released on live→dead transitions,
-   all inside the same transaction (`tenants.used_bytes`). A dead version's bytes don't outlive it: a failed version
-   is purged by the version-scope deletion message its transition carries; a rejected upload stays in the quarantine
-   for inspection and expires after 30 days (`quarantine-lifecycle.json`). Otherwise failing uploads would be
-   storage outside the quota.
+   all inside the same transaction (`tenants.used_bytes`). A dead version's bytes don't outlive it: every ending
+   (rejected, failed, expired, deleted, pruned, a whole-file delete) goes through `ending.py`, which attaches the
+   cleanup in the same transaction. The one exception is content the scan rejected: it stays in the quarantine for
+   inspection and expires after 30 days (`quarantine-lifecycle.json`). Otherwise failing uploads would be storage
+   outside the quota.
 7. **Untrusted content**: uploaded files are hostile (scan before extract; extractor runs in a
    rlimit'd subprocess in the no-network `extractor` container: never parse in a service with credentials; downloads only from the separate origin with `Content-Disposition: attachment`).
    Document text sent to the LLM is fenced (`prompting.py`) and citations are validated (`ask.py`).

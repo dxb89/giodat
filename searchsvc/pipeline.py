@@ -27,7 +27,8 @@ from .domain import (
     mime_compatible,
     sniff_mime,
 )
-from .messages import deletion_message, stage_message
+from .ending import end_version
+from .messages import stage_message
 from .ports import Embedder, Extractor, FileRepo, ObjectStore, OcrEngine, Scanner, SearchIndex
 
 if TYPE_CHECKING:  # for annotations only
@@ -85,11 +86,8 @@ class _Stage:
 
     def _fail(self, rec: FileRecord, from_status: FileStatus, reason: str, code: str) -> None:
         log.warning("file %s v%s failed: %s", rec.file_id, rec.version, reason)
-        # a dead version no longer counts against the quota, so its bytes must go too
-        # (else failing uploads would be free, unlimited storage); the deleter purges them
-        msg = deletion_message(self.s.topics.deleted, rec.file_id, [rec], scope="version")
-        self.repo.transition(rec.file_id, [from_status], FileStatus.FAILED, outbox=[msg], version=rec.version,
-                             reason=reason, reason_code=code, updated_at=self.clock())
+        end_version(self.repo, self.s, rec, [from_status], FileStatus.FAILED,
+                    reason=reason, reason_code=code, now=self.clock())
 
 
 class ScanStage(_Stage):
@@ -145,11 +143,8 @@ class ScanStage(_Stage):
         return None
 
     def _quarantine(self, rec: FileRecord, code: str, reason: str) -> None:
-        key = rec.object_key
-        self.store.copy(self.s.untrusted_bucket, key, self.s.quarantine_bucket, key)
-        self.store.delete(self.s.untrusted_bucket, key)
-        self.repo.transition(rec.file_id, [FileStatus.UPLOADED], FileStatus.REJECTED,
-                             version=rec.version, reason=reason, reason_code=code, updated_at=self.clock())
+        end_version(self.repo, self.s, rec, [FileStatus.UPLOADED], FileStatus.REJECTED,
+                    reason=reason, reason_code=code, now=self.clock(), store=self.store)
 
 
 class ExtractStage(_Stage):

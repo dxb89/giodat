@@ -37,7 +37,8 @@ from .domain import (
     new_file_id,
     validate_init,
 )
-from .messages import deletion_message, finalize_request, stage_message
+from .ending import end_file, end_version
+from .messages import finalize_request, stage_message
 from .ports import ObjectStore, Repo
 
 if TYPE_CHECKING:  # for annotations only
@@ -405,19 +406,13 @@ class UploadService:
         if rec.uploaded_by != user.user_id:
             raise Forbidden("only the uploader can cancel this upload")
         # The database first, conditionally: verification may have finished since the check above,
-        # and then the version is in the pipeline and its bytes must stay. Storage after that (the
-        # deleter worker repeats it from the outbox message if this fails).
+        # and then the version is in the pipeline and its bytes must stay. The deleter removes the
+        # bytes, from the outbox message.
         if rec.version == 1:
-            msg = deletion_message(self.s.topics.deleted, file_id, [rec], scope="file")
-            self.repo.delete_file(file_id, outbox=[msg], reason="upload canceled", reason_code=ReasonCode.CANCELED)
-        else:
-            msg = deletion_message(self.s.topics.deleted, file_id, [rec], scope="version")
-            if not self.repo.transition(file_id, [FileStatus.PENDING], FileStatus.DELETED, outbox=[msg],
-                                        version=rec.version, reason="upload canceled",
-                                        reason_code=ReasonCode.CANCELED, updated_at=self.clock()):
-                raise Conflict("only uploads that haven't completed can be canceled", code="not_pending")
-        self._abort(rec)
-        self.store.delete(self.s.untrusted_bucket, rec.object_key)
+            end_file(self.repo, self.s, file_id, [rec], reason="upload canceled", reason_code=ReasonCode.CANCELED)
+        elif not end_version(self.repo, self.s, rec, [FileStatus.PENDING], FileStatus.DELETED,
+                             reason="upload canceled", reason_code=ReasonCode.CANCELED, now=self.clock()):
+            raise Conflict("only uploads that haven't completed can be canceled", code="not_pending")
         self._audit(user, "upload.cancel", file_id, version=rec.version)
         return {"file_id": file_id, "version": rec.version, "status": "canceled"}
 
@@ -439,12 +434,10 @@ class UploadService:
                 raise ValidationError(f"missing parts: {missing}", code="incomplete_upload")
             problem = self._part_size_problem(rec, listed)
             if problem:
-                # presigned part URLs can't pin a size, so check before assembling
-                # anything; abort frees the stored parts immediately
-                self.store.abort_multipart(self.s.untrusted_bucket, rec.object_key, rec.upload_id)
-                self.repo.transition(rec.file_id, [FileStatus.PENDING], FileStatus.REJECTED,
-                                     version=rec.version, reason=problem, reason_code=ReasonCode.PART_SIZES,
-                                     updated_at=self.clock())
+                # presigned part URLs can't pin a size, so check before assembling anything;
+                # the deleter aborts the upload (the deletion message carries its id)
+                end_version(self.repo, self.s, rec, [FileStatus.PENDING], FileStatus.REJECTED,
+                            reason=problem, reason_code=ReasonCode.PART_SIZES, now=self.clock())
                 metrics.UPLOAD_REJECTED.inc(reason=ReasonCode.PART_SIZES)
                 return self._reload(file_id, rec.version).public()
             parts = [{"n": n, "etag": have[n]} for n in sorted(have)]
@@ -518,16 +511,12 @@ class UploadService:
             raise Conflict("can't delete the current version; restore another one first or delete the file")
         if rec.status in IN_FLIGHT - {FileStatus.PENDING}:
             raise Conflict("version is still processing")
-        msg = deletion_message(self.s.topics.deleted, file_id, [rec], scope="version")
-        # conditional, and before touching storage: a pending version may have been verified
-        # since the check above, and must not be reported deleted while it goes on to be indexed
-        if not self.repo.transition(file_id, [rec.status], FileStatus.DELETED, outbox=[msg], version=version,
-                                    reason="deleted by owner", reason_code=ReasonCode.DELETED,
-                                    updated_at=self.clock()):
+        # conditional: a pending version may have been verified since the check above, and must
+        # not be reported deleted while it goes on to be indexed
+        if not end_version(self.repo, self.s, rec, [rec.status], FileStatus.DELETED,
+                           reason="deleted by owner", reason_code=ReasonCode.DELETED, now=self.clock()):
             raise Conflict("version changed meanwhile (it may be processing now); reload and try again",
                            code="not_pending")
-        if rec.status == FileStatus.PENDING:
-            self._abort_quietly(rec)  # the deleter repeats it from the outbox message
         self._audit(user, "version.delete", file_id, version=version)
         return {"file_id": file_id, "version": version, "status": "deleted"}
 
@@ -540,8 +529,7 @@ class UploadService:
                     and latest.tenant_id == user.tenant_id:
                 return latest.public()  # idempotent
             raise
-        versions = [v for v in self.repo.list_versions(file_id)]
-        msg = deletion_message(self.s.topics.deleted, file_id, versions, scope="file")
-        self.repo.delete_file(file_id, outbox=[msg], reason="deleted by owner")
+        versions = self.repo.list_versions(file_id)
+        end_file(self.repo, self.s, file_id, versions, reason="deleted by owner")
         self._audit(user, "file.delete", file_id, versions=len(versions))
         return self._reload(file_id).public()

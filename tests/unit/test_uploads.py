@@ -54,8 +54,11 @@ def test_multipart_wrong_part_sizes_rejected_and_aborted(c, alice):
     rec = c.repo.get(resp["file_id"])
     out = c.uploads.complete(alice, resp["file_id"])
     assert out["status"] == "rejected" and "part 2" in out["reason"]
-    assert rec.upload_id not in c.store.uploads  # parts freed immediately
-    assert c.repo.fetch_outbox() == []
+    # nothing reaches the pipeline; the rejection's deletion message makes the deleter abort the parts
+    assert [m.topic for m in c.repo.fetch_outbox()] == [c.settings.topics.deleted]
+    from helpers import drain
+    drain(c)
+    assert rec.upload_id not in c.store.uploads
 
 
 def test_multipart_wrong_last_part_rejected(c, alice):

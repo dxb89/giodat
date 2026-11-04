@@ -30,8 +30,9 @@ from .domain import (
     decode_cursor,
     encode_cursor,
 )
+from .ending import end_file
 from .identity import Identity, IdentityService
-from .messages import acl_message, deletion_message
+from .messages import acl_message
 
 if TYPE_CHECKING:  # for annotations only
     from .audit import AuditService
@@ -132,9 +133,7 @@ class AdminService:
 
         deleted = 0
         for rec in self.repo.files_owned_by(user_id):
-            versions = self.repo.list_versions(rec.file_id)
-            msg = deletion_message(self.s.topics.deleted, rec.file_id, versions, scope="file")
-            if self.repo.delete_file(rec.file_id, outbox=[msg], reason="owner purged"):
+            if end_file(self.repo, self.s, rec.file_id, self.repo.list_versions(rec.file_id), reason="owner purged"):
                 deleted += 1
 
         revoked = 0

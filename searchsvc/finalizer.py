@@ -13,7 +13,8 @@ from urllib.parse import unquote_plus
 from . import metrics
 from .config import Settings
 from .domain import FileRecord, FileStatus, ReasonCode, ValidationError, parse_object_key
-from .messages import deletion_message, stage_message, uploaded_message
+from .ending import end_version
+from .messages import stage_message, uploaded_message
 from .ports import FileRepo, ObjectInfo, ObjectStore, OutboxMessage, Publisher, Repo
 
 if TYPE_CHECKING:  # for annotations only
@@ -103,18 +104,14 @@ class Finalizer:
 
     def _reject(self, rec: FileRecord, reason: str, code: str) -> Optional[FileRecord]:
         metrics.UPLOAD_REJECTED.inc(reason=code)
-        # the cleanup rides the transition: a crash right after it can't leave the bytes behind
-        purge = deletion_message(self.s.topics.deleted, rec.file_id, [rec], scope="version")
-        self.repo.transition(rec.file_id, [FileStatus.PENDING], FileStatus.REJECTED, outbox=[purge],
-                             version=rec.version, reason=reason, reason_code=code, updated_at=self.clock())
+        end_version(self.repo, self.s, rec, [FileStatus.PENDING], FileStatus.REJECTED,
+                    reason=reason, reason_code=code, now=self.clock())
         return self.repo.get(rec.file_id, rec.version)
 
     def _expire(self, rec: FileRecord) -> None:
         # the deleter aborts the multipart upload (the message carries its id) and removes any bytes
-        purge = deletion_message(self.s.topics.deleted, rec.file_id, [rec], scope="version")
-        self.repo.transition(rec.file_id, [FileStatus.PENDING], FileStatus.EXPIRED, outbox=[purge],
-                             version=rec.version, reason="upload not completed in time",
-                             reason_code=ReasonCode.EXPIRED, updated_at=self.clock())
+        end_version(self.repo, self.s, rec, [FileStatus.PENDING], FileStatus.EXPIRED,
+                    reason="upload not completed in time", reason_code=ReasonCode.EXPIRED, now=self.clock())
 
 
 class Reconciler:
@@ -173,12 +170,9 @@ class Reconciler:
             for rec in stale:
                 counts["stuck"] += 1
                 if rec.attempts >= self.s.max_stage_attempts:
-                    # its bytes go with it: dead versions don't count against the quota
-                    purge = deletion_message(self.s.topics.deleted, rec.file_id, [rec], scope="version")
-                    if self.repo.transition(rec.file_id, [status], FileStatus.FAILED, outbox=[purge],
-                                            version=rec.version,
-                                            updated_at=now, reason_code=ReasonCode.STUCK,
-                                            reason=f"stuck in {status.value} after {rec.attempts} retries"):
+                    if end_version(self.repo, self.s, rec, [status], FileStatus.FAILED, now=now,
+                                   reason_code=ReasonCode.STUCK,
+                                   reason=f"stuck in {status.value} after {rec.attempts} retries"):
                         counts["failed"] += 1
                     continue
                 if busy:
@@ -270,9 +264,7 @@ class Housekeeper:
         deleted through the normal path (bytes released, objects purged)."""
         pruned = 0
         for rec in self.repo.versions_to_prune():
-            msg = deletion_message(self.s.topics.deleted, rec.file_id, [rec], scope="version")
-            if self.repo.transition(rec.file_id, [FileStatus.INDEXED], FileStatus.DELETED, outbox=[msg],
-                                    version=rec.version, reason="pruned by retention policy",
-                                    reason_code=ReasonCode.PRUNED, updated_at=now):
+            if end_version(self.repo, self.s, rec, [FileStatus.INDEXED], FileStatus.DELETED,
+                           reason="pruned by retention policy", reason_code=ReasonCode.PRUNED, now=now):
                 pruned += 1
         return pruned
