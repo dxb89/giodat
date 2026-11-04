@@ -168,14 +168,14 @@ def _read_cursor(cursor: Optional[str], fingerprint: str) -> int:
 
 
 class SearchService:
-    def __init__(self, index: SearchIndex, embedder: Embedder, directory: Optional[DirectoryRepo] = None,
+    def __init__(self, index: SearchIndex, embedder: Embedder, directory: DirectoryRepo,
                  audit: Optional[AuditService] = None,
                  pool: Optional[Executor] = None, facet_files_per_bucket: int = 200,
                  check: Optional[EmbeddingCheck] = None):
         self.index = index
         self.embedder = embedder
         self.check = check
-        self.directory = directory  # optional: access check + owner display names
+        self.directory = directory  # the access re-check (invariant 3) + owner display names
         self.audit = audit
         # Fan-out for one search: keyword query, embed + vector query, facet
         # queries run concurrently (each bounded by the index's search timeout).
@@ -220,7 +220,7 @@ class SearchService:
         # version swaps are applied asynchronously). Postgres is the source of
         # truth: keep only files the user can still see, and only chunks of
         # each file's *current* version, before anything reaches the user.
-        if self.directory is not None and fused:
+        if fused:
             file_ids = list(dict.fromkeys(src["file_id"] for _, _, src in fused))
             current = self.directory.visible_file_ids(user.tenant_id, user.user_id, file_ids)
             dropped = len(file_ids) - len(current)
@@ -274,8 +274,6 @@ class SearchService:
         return body
 
     def _owner_names(self, owner_ids: Iterable[object]) -> dict[str, str]:
-        if self.directory is None:
-            return {}
         accounts = self.directory.get_accounts(sorted({o for o in owner_ids if isinstance(o, str) and o}))
         return {uid: (a.display_name or a.email or uid) for uid, a in accounts.items()}
 
@@ -300,14 +298,10 @@ class SearchService:
         is scaled from that sample and marked `approximate`."""
         by_type = queries[0].result()["mime"]
         by_owner = queries[1].result()["owner_id"]
-        visible: Optional[set[str]] = None
-        if self.directory is not None:
-            ids = list(dict.fromkeys(f for b in (*by_type, *by_owner) for f in b.file_ids))
-            visible = set(self.directory.visible_file_ids(user.tenant_id, user.user_id, ids)) if ids else set()
+        ids = list(dict.fromkeys(f for b in (*by_type, *by_owner) for f in b.file_ids))
+        visible = set(self.directory.visible_file_ids(user.tenant_id, user.user_id, ids)) if ids else set()
 
         def recount(b: FacetBucket) -> tuple[int, bool]:
-            if visible is None:
-                return b.files, False
             seen = sum(1 for f in b.file_ids if f in visible)
             if len(b.file_ids) < self.facet_files_per_bucket:
                 return seen, False  # we saw every file in the bucket

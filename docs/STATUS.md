@@ -6,7 +6,10 @@ Update this file when something gets verified, found unverified, or a task opens
 
 ## Verified (2026-11-01; updated 2026-11-03)
 
-2026-11-03, end of day (latest): unit + integration 702 passed on both backends; `make e2e` 30/30,
+2026-11-04 (latest): unit + integration 716 passed on both backends; `make e2e` 30/30, `make web-e2e` 13/13,
+`make admin-e2e` 5/5 against the stack rebuilt with the 2026-11-04 audit fixes; a 2 MB unauthenticated POST gets 413.
+
+2026-11-03, end of day: unit + integration 702 passed on both backends; `make e2e` 30/30,
 `make web-e2e` 13/13, `make admin-e2e` 5/5 against the rebuilt stack (the stack tests ran before that day's last,
 docs-only commits, which changed no image). The entries below are earlier.
 
@@ -148,6 +151,17 @@ From the design review 2026-11-02 (`docs/DESIGN_REVIEW_2026-11.md`; items 1, 2, 
 
 ## Security audits
 
+- 2026-11-04, full audit (all 12 classes, whole repo at `40376e3`, the running stack probed: the download proxy,
+  both web apps, `/_next/image`, SeaweedFS): two medium and three low findings, all fixed. 1 (medium, anyone):
+  the API buffered request bodies of any size before the token check (64 MiB read unauthenticated): now 413
+  over 1 MiB, declared or streamed. 2 (medium, config): `iss` / `aud` were checked only when configured and the
+  README said always: a JWKS URL now needs `JWT_ISSUER` and `JWT_AUDIENCE`. 3 (low, IdP-signed claims only): ids
+  with a trailing newline passed `re.match` (`fullmatch` at six sites). 4 (low): the prompt fence missed
+  invisible characters inside a tag (`<\u200b/source>`). 5 (low, defense in depth): `SearchService` without a
+  directory skipped the access re-check; the directory is now required. Clean: classes 1, 4-7, 9, 10, 12 (class 5:
+  SeaweedFS refuses an uploader-added checksum field). Noted, not changed: `batch_status` repeats `file_access`'s
+  rules inline. Dependencies: Python none; npm `postcss` 8.4.31 (bundled by Next 15) now has 4 advisories (2 high,
+  2 moderate: source-map file read, `</style>` XSS), still build-time only on our own CSS; the fix is Next 16.
 - 2026-11-03: seven classes (path traversal, access control, authentication, SSRF, file upload, OS command
   injection, SQL injection): 3 low findings, all fixed (`57d94cd`). Classes 8-12 (resource exhaustion, deletion,
   XSS, prompt injection, secrets/errors) were added afterwards; the repo audits that day found and fixed issues

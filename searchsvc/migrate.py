@@ -56,7 +56,7 @@ def checksum(sql: str) -> str:
 def discover(directory: Path = DEFAULT_DIR) -> list[Migration]:
     found: dict[int, Migration] = {}
     for path in sorted(Path(directory).glob("*.sql")):
-        m = _NAME.match(path.name)
+        m = _NAME.fullmatch(path.name)
         if not m:
             raise MigrationError(f"{path.name}: expected NNN_name.sql (lowercase, underscores)")
         version = int(m.group(1))

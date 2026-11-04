@@ -1,9 +1,12 @@
+import inspect
+from typing import cast
+
 import pytest
 
 from searchsvc.adapters.embedder import HashingEmbedder
 from searchsvc.adapters.memory import MemorySearchIndex
 from searchsvc.domain import User, ValidationError
-from searchsvc.ports import Hit
+from searchsvc.ports import DirectoryRepo, Hit
 from searchsvc.search import SearchService, rrf, snippet
 
 ALICE = User("alice", "acme")
@@ -27,7 +30,17 @@ def svc():
         doc("f4", 0, "kafka shared with alice", owner="bob", acl=["alice"]),
         doc("f5", 0, "kafka in another tenant", tenant="evilcorp"),
     ])
-    return SearchService(idx, HashingEmbedder(64))
+    return SearchService(idx, HashingEmbedder(64), directory=cast(DirectoryRepo, SeesEverything()))
+
+
+class SeesEverything:
+    """A directory that confirms every hit: these tests check the index's own security filter."""
+
+    def visible_file_ids(self, tenant_id, user_id, file_ids):
+        return {f: 1 for f in file_ids}
+
+    def get_accounts(self, user_ids):
+        return {}
 
 
 def test_rrf_rewards_agreement():
@@ -158,3 +171,9 @@ def test_vector_search_is_off_while_the_index_holds_another_models_vectors(svc):
     svc.index.model = "hashing"  # swapped to a matching index
     now[0] = 400
     assert svc.check.mismatch() is None and svc.search(ALICE, "kafka", mode="vector")["results"]
+
+
+def test_search_cannot_be_built_without_the_access_directory():
+    # without it, retrieve() would skip the Postgres re-check (invariant 3): fail at construction instead
+    directory = inspect.signature(SearchService).parameters["directory"]
+    assert directory.default is inspect.Parameter.empty

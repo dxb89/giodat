@@ -28,7 +28,7 @@ class DevHeaderAuthenticator:
     def authenticate(self, headers: Mapping[str, str]) -> User:
         user_id = headers.get("x-user-id", "")
         tenant_id = headers.get("x-tenant-id", "")
-        if not (_ID.match(user_id) and _ID.match(tenant_id)):
+        if not (_ID.fullmatch(user_id) and _ID.fullmatch(tenant_id)):
             raise Unauthorized("missing or invalid credentials")
         roles = tuple(r.strip() for r in headers.get("x-user-roles", "").split(",") if r.strip())
         return User(user_id=user_id, tenant_id=tenant_id, roles=roles)
@@ -81,7 +81,7 @@ class JwtAuthenticator:
         sub = str(claims.get("sub", ""))
         user_id = self.s.jwt_subject_prefix + sub if sub else ""
         tenant_id = str(claims.get(self.s.jwt_tenant_claim, ""))
-        if not (_ID.match(user_id) and _ID.match(tenant_id)):
+        if not (_ID.fullmatch(user_id) and _ID.fullmatch(tenant_id)):
             raise Unauthorized("token lacks a valid subject or tenant")
         verified = claims.get("email_verified")
         verified = verified is True or verified == "true"  # some IdPs (Cognito) send a string

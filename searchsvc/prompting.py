@@ -7,10 +7,17 @@ told to treat it as data.
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Sequence
 
 NO_ANSWER = "I couldn't find anything about that in the documents you have access to."
-_FENCE = re.compile(r"</?\s*sources?\b", re.IGNORECASE)
+# Invisible format characters (zero-width space, soft hyphen, BOM, ...) a model reads straight through:
+# "<\u200b/source>" still closes a block. Allowed anywhere in the tag; the text itself keeps them
+# (zero-width joiners matter in Persian and in emoji).
+_INVISIBLE = "".join(re.escape(chr(c)) for c in (*range(0x10000), *range(0xE0000, 0xE0080))
+                     if unicodedata.category(chr(c)) == "Cf")
+_GAP = rf"[\s{_INVISIBLE}]*"
+_FENCE = re.compile(rf"<{_GAP}/?{_GAP}{_GAP.join('source')}s?\b", re.IGNORECASE)
 
 SYSTEM_PROMPT = """You answer questions using ONLY the provided sources, which are excerpts from the user's documents.
 

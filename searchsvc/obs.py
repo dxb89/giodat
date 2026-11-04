@@ -31,7 +31,7 @@ def current_trace_id() -> Optional[str]:
 
 def clean_trace_id(value: Optional[str]) -> str:
     """Accept a caller-supplied id only if it's safe to log and propagate."""
-    return value if value and _VALID.match(value) else new_trace_id()
+    return value if value and _VALID.fullmatch(value) else new_trace_id()
 
 
 @contextlib.contextmanager

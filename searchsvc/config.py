@@ -310,6 +310,10 @@ class Settings:
         if self.auth_mode == "dev-headers" and not self.allow_insecure_dev_headers:
             raise ValueError("AUTH_MODE=dev-headers trusts identity headers from anyone; "
                              "set ALLOW_INSECURE_DEV_HEADERS=true too (local development only)")
+        if self.auth_mode == "jwt" and self.jwt_jwks_url and not (self.jwt_issuer and self.jwt_audience):
+            # an IdP's keys can sign for many issuers and apps (Entra's common keys sign every Entra tenant)
+            raise ValueError("JWT_JWKS_URL needs JWT_ISSUER and JWT_AUDIENCE: without them, any token "
+                             "the IdP's keys signed would be accepted")
         if self.embedder not in ("hashing", "http"):
             raise ValueError(f"EMBEDDER: unknown {self.embedder!r}; use hashing or http")
         if self.embedder == "http" and not self.embedding_url:

@@ -414,3 +414,42 @@ def test_http_status_lives_in_the_api_layer():
     assert {type(e).__name__: http_status(e) for e in cases} == {type(e).__name__: s for e, s in cases.items()}
     # infrastructure errors aren't business rules
     assert not any(issubclass(t, domain.DomainError) for t in (Unauthorized, RateLimited, LLMUnavailable))
+
+
+def _post_streamed(app, total: int, chunk: int, content_length: bool) -> tuple[int, int]:
+    """POST `total` bytes in `chunk`-sized pieces without credentials; (status, bytes the app read)."""
+    import asyncio
+    read = 0
+
+    async def receive():
+        nonlocal read
+        n = min(chunk, total - read)
+        read += n
+        return {"type": "http.request", "body": b"x" * n, "more_body": read < total}
+
+    status = {}
+
+    async def send(message):
+        if message["type"] == "http.response.start":
+            status["code"] = message["status"]
+
+    headers = [(b"content-type", b"application/json")]
+    if content_length:
+        headers.append((b"content-length", str(total).encode()))
+    scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST",
+             "scheme": "http", "path": "/v1/uploads", "raw_path": b"/v1/uploads", "root_path": "",
+             "query_string": b"", "server": ("test", 80), "client": ("203.0.113.9", 1), "headers": headers}
+    asyncio.run(app(scope, receive, send))
+    return status.get("code", 0), read
+
+
+@pytest.mark.parametrize("content_length", [True, False], ids=["declared", "chunked"])
+def test_an_oversized_body_is_refused_before_the_api_reads_it(c, content_length):
+    # FastAPI reads a JSON body before any dependency (the token check) runs: without a limit anyone
+    # could make the API buffer gigabytes. Declared or streamed, it stops at the limit.
+    from searchsvc.api import MAX_BODY_BYTES
+
+    status, read = _post_streamed(create_app(c), total=64 * MAX_BODY_BYTES, chunk=64 * 1024,
+                                  content_length=content_length)
+    assert status == 413
+    assert read <= MAX_BODY_BYTES + 64 * 1024  # stopped within one chunk of the limit

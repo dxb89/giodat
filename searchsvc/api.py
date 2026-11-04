@@ -46,6 +46,59 @@ log = logging.getLogger(__name__)
 CallNext = Callable[[Request], Awaitable[Response]]  # the next handler, in http middleware
 FileId = Path(..., pattern=r"^[0-9a-f]{32}$", description="server-generated file id")
 
+# The API takes JSON only (file bytes go to storage directly); the largest real body is a few KB.
+MAX_BODY_BYTES = 1 << 20
+
+
+class _BodyTooLarge(Exception):
+    pass
+
+
+class BodyLimit:
+    """Refuse request bodies over MAX_BODY_BYTES (413) before they're buffered. FastAPI reads a JSON body
+    before any dependency runs, the token check included, so without this anyone could make the API hold
+    gigabytes. A declared Content-Length is refused at once; a streamed body stops at the limit."""
+
+    def __init__(self, app: Callable[..., Awaitable[None]]):
+        self.app = app
+
+    async def __call__(self, scope: dict, receive: Callable[[], Awaitable[dict]],
+                       send: Callable[[dict], Awaitable[None]]) -> None:
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        declared = dict(scope["headers"]).get(b"content-length", b"")
+        if declared and (not declared.isdigit() or int(declared) > MAX_BODY_BYTES):
+            return await self._refuse(send)
+        received, exceeded = 0, False
+
+        async def limited_receive() -> dict:
+            nonlocal received, exceeded
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > MAX_BODY_BYTES:
+                    exceeded = True
+                    raise _BodyTooLarge  # FastAPI turns it into a 400: replaced by the 413 below
+            return message
+
+        async def guarded_send(message: dict) -> None:
+            if not exceeded:
+                await send(message)
+            elif message["type"] == "http.response.start":
+                await self._refuse(send)
+
+        try:
+            await self.app(scope, limited_receive, guarded_send)
+        except _BodyTooLarge:  # read outside FastAPI's body parsing (e.g. by a middleware)
+            await self._refuse(send)
+
+    @staticmethod
+    async def _refuse(send: Callable[[dict], Awaitable[None]]) -> None:
+        body = b'{"error":"request_too_large","message":"request body over 1 MiB"}'
+        await send({"type": "http.response.start", "status": 413,
+                    "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]})
+        await send({"type": "http.response.body", "body": body})
+
 
 # ------------------------------------------------------------------ schemas
 class InitUploadBody(BaseModel):
@@ -167,6 +220,7 @@ def create_app(container: Container) -> FastAPI:
 
     # Registered first = runs inside `observe` (so rejections still get metrics,
     # logs and a request id) but before routing and token verification.
+    app.add_middleware(BodyLimit)
     IP_EXEMPT = {"/healthz", "/readyz", "/metrics"}  # probes and scrapes
     # The guard's own threads: on the default pool it would queue behind slow request handlers
     # (all API_THREADS busy on a slow database) exactly when shedding a flood matters most.

@@ -138,3 +138,19 @@ def test_settings_never_print_their_secrets():
     text = repr(replace(BASE, **secrets))
     assert not [k for k, v in secrets.items() if v in text]
     assert "jwt_issuer='https://idp.example'" in text  # the rest still shows, for debugging
+
+
+@pytest.mark.parametrize("claim", ["sub", "tenant_id"])
+def test_an_id_with_a_trailing_newline_is_refused(claim):
+    # Python's `$` also matches before a final newline: "acme\n" would become its own tenant
+    with pytest.raises(Unauthorized):
+        auth(token(**{claim: "acme\n"}))
+
+
+def test_jwks_needs_an_issuer_and_an_audience():
+    # one IdP's signing keys can sign for many issuers (Entra's common keys sign every Entra tenant):
+    # without both checks, any token those keys signed would be accepted
+    jwks = replace(BASE, jwt_jwks_url="https://idp.example/.well-known/jwks.json")
+    for missing in ("jwt_issuer", "jwt_audience"):
+        with pytest.raises(ValueError, match="JWT_ISSUER and JWT_AUDIENCE"):
+            replace(jwks, **{missing: ""})

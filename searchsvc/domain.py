@@ -315,7 +315,7 @@ def build_object_key(tenant_id: str, file_id: str, version: int) -> str:
 
 def parse_object_key(key: str) -> tuple[str, str, int]:
     """Inverse of build_object_key. Raises ValidationError on foreign keys."""
-    m = _KEY_RE.match(key)
+    m = _KEY_RE.fullmatch(key)
     if not m:
         raise ValidationError(f"unrecognised object key: {key!r}")
     return m["tenant"], m["file_id"], int(m["version"])
@@ -366,7 +366,7 @@ def validate_init(req: InitRequest, max_bytes: int) -> InitRequest:
         raise ValidationError(f"unsupported type {req.mime}", code="unsupported_type")
     if extension_of(filename) not in ALLOWED_TYPES[req.mime]:
         raise ValidationError("file extension does not match declared type", code="unsupported_type")
-    if not _SHA256_RE.match(req.sha256):
+    if not _SHA256_RE.fullmatch(req.sha256):
         raise ValidationError("sha256 must be 64 lowercase hex chars")
     return InitRequest(filename=filename, size=req.size, mime=req.mime, sha256=req.sha256, comment=req.comment)
 

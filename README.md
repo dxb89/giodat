@@ -119,6 +119,8 @@ Builds install exact, hashed versions from lock files:
 
 Interactive docs: http://localhost:8000/docs (compose sets `API_DOCS_ENABLED=true`; they're off by default, so production serves no `/docs`, `/redoc` or `/openapi.json`).
 
+Request bodies are JSON only (file bytes go to storage directly) and at most 1 MiB: a larger body gets `413 request_too_large` before the API reads it, so a front proxy's limit is a second line, not the only one.
+
 ### Health and readiness
 
 | Endpoint | Meaning | Use for |
@@ -135,9 +137,9 @@ Interactive docs: http://localhost:8000/docs (compose sets `API_DOCS_ENABLED=tru
 
 ### Auth
 
-`AUTH_MODE=jwt` (default): every request needs `Authorization: Bearer <JWT>`. The token's signature, `exp`, `iss` and `aud` are verified, and the algorithm is pinned (`none` and HS/RS confusion are rejected). `sub` becomes the user (prefixed with `JWT_SUBJECT_PREFIX`, if set); the `tenant_id` claim (`JWT_TENANT_CLAIM`) becomes the tenant.
+`AUTH_MODE=jwt` (default): every request needs `Authorization: Bearer <JWT>`. The token's signature and `exp` are verified, and `iss` / `aud` against `JWT_ISSUER` / `JWT_AUDIENCE`, and the algorithm is pinned (`none` and HS/RS confusion are rejected). `sub` becomes the user (prefixed with `JWT_SUBJECT_PREFIX`, if set); the `tenant_id` claim (`JWT_TENANT_CLAIM`) becomes the tenant.
 
-- **Production:** `JWT_JWKS_URL=https://<your-idp>/.well-known/jwks.json` with `JWT_ALGORITHMS=RS256`. Keys are cached and re-fetched on rotation.
+- **Production:** `JWT_JWKS_URL=https://<your-idp>/.well-known/jwks.json` with `JWT_ALGORITHMS=RS256`, plus `JWT_ISSUER` and `JWT_AUDIENCE` (required with a JWKS URL: an IdP's keys can sign for many issuers and apps, e.g. Microsoft Entra's common keys sign every Entra tenant's tokens, so the service refuses to start without both). Keys are cached and re-fetched on rotation.
 - **Compose:** HS256 with a dev secret. Mint a token with:
 
 ```bash
