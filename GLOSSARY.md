@@ -3,7 +3,152 @@
 Domain language for searchsvc. Definitions only: how things are built lives in
 the code, `CLAUDE.md` and `docs/`.
 
-## Sign-in session
+## People and tenants
+
+### Tenant
+
+A customer organisation using the service. Its users, files and quota are its
+own; nothing in one tenant is visible from another.
+
+_Avoid:_ "organisation" (except in text written for customers), "workspace",
+"account".
+
+### User
+
+A person who signs in and works with files. A user belongs to exactly one tenant.
+
+_Avoid:_ "account", "member".
+
+### Tenant admin
+
+A user who manages their own tenant: its users, its usage and its audit log.
+
+### Operator
+
+A person who runs the service for all tenants. Their role is called
+platform admin.
+
+_Avoid:_ "platform admin" for the person, "staff" (the name of their sign-in
+provider, not of the person).
+
+### Quota
+
+The storage a tenant may use. Every version counts against it until it is
+rejected, failed, expired, deleted or pruned.
+
+## Files and versions
+
+### File
+
+Something a user uploaded, under one name, with all its versions. A file has
+exactly one owner.
+
+_Avoid:_ "document" (except for a file's text, as search and ask see it),
+"upload" (the act of sending contents, not the thing kept).
+
+### Version
+
+One upload of a file's contents. Versions are numbered from 1, and a number is
+never reused.
+
+### Latest version
+
+The newest version uploaded, whether it is still processing, ready, rejected or
+failed.
+
+### Current version
+
+The newest version that became ready: the one search, ask and downloads use. A
+file has none until its first version is ready.
+
+_Avoid:_ "latest version" for this: the two differ while a new version is
+processing, or after one failed.
+
+### Restore
+
+Making an old version current again by adding it as a new version.
+
+## Outcomes
+
+### Processing
+
+A version being checked and prepared after its upload, until it is ready,
+rejected or failed.
+
+### Ready
+
+A file is ready when it has a current version, even while a newer version is
+processing or after one was rejected or failed. A version is ready once it can
+be searched and downloaded.
+
+### Rejected
+
+A version whose content was refused: malware, a type that doesn't match its
+name, or content too large or too complex to process. Uploading the same content
+again is refused again.
+
+### Failed
+
+A version the service could not finish processing although nothing was wrong
+with it as far as is known. Uploading it again may work.
+
+### Expired
+
+A version whose upload was not completed in time. Nothing of it is kept.
+
+## Sharing
+
+### Share
+
+Permission for one other user of the same tenant to use a file, as a viewer or
+an editor.
+
+### Owner
+
+The user who uploaded a file. Only the owner may share it, delete it or delete
+its versions.
+
+### Editor
+
+A user a file is shared with who may also add versions, see its version history
+and activity, and download older versions.
+
+### Viewer
+
+A user a file is shared with who may find it, read it and download its current
+version.
+
+## Removing things
+
+### Delete
+
+A user removes a file with all its versions, or one old version. It disappears
+at once, and its contents are removed for good shortly after.
+
+### Prune
+
+The tenant's retention removes old versions beyond the number the tenant keeps.
+
+### Purge
+
+A tenant admin removes a user from the tenant: the user is deactivated and every
+file they own is deleted.
+
+_Avoid:_ "purge" for removing stored contents in general; that is part of
+delete, prune and purge alike.
+
+### Deactivate
+
+A tenant admin stops a user from signing in and from being shared with. Their
+files stay.
+
+### Suspend
+
+An operator stops a whole tenant from using the service. Nothing is deleted.
+
+## Signing in
+
+### Sign-in session
 
 The period after someone signs in to the user app or the admin console during
 which the app acts for them without asking them to sign in again. It ends when

@@ -7,7 +7,8 @@ Redis, ClamAV; the no-network `extractor` sandbox (OCR via tesseract), the `embe
 (text-embeddings-inference, multilingual e5), Claude for `ask`. Heading towards a content platform (DAM, generation,
 orchestration): a direction, not decided work (`docs/DESIGN_LOG.md` §21).
 
-Read before working: `docs/STATUS.md` (verified, open items, pending decisions). Also: `README.md` (user-facing),
+Read before working: `docs/STATUS.md` (verified, open items, pending decisions) and `GLOSSARY.md` (the domain
+words: use them in code, tests and docs). Also: `README.md` (user-facing),
 `docs/DESIGN_LOG.md` (why things are the way they are), `docs/RUNBOOK.md` (recovering from outages; update it when a
 recovery path changes). This file holds rules only; history and status live in `docs/`.
 

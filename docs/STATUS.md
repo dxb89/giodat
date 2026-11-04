@@ -119,6 +119,9 @@ version); there is no "unlimited" value.
   `uploads-artifacts` bucket it would only read clean files. Touches the API's dedupe copy, index, deleter and existing
   artifacts (move, or read both during a transition).
 - **A git remote**, so CI runs (see "Unverified").
+- **The file list's "ready" follows the glossary** (decided 2026-11-04): a file is ready while it has a current
+  version, so a rejected or failed new version must not move it to "failed". Today `list_files` filters by the
+  latest version's status. Change the filter (both repos) and show the failed version's state in the UI; test first.
 - **Outages fail waiting files (decision needed: changes invariant 2's promise):** the reconciler counts attempts
   while a stage's dependency is down, as if messages were lost (`finalizer.py` `progressed_past`; pinned by
   `test_reconciler_never_fails_files_waiting_in_a_backlog`), so an outage over ~`STUCK_AFTER_S` x
