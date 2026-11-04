@@ -7,7 +7,7 @@ in the quarantine for inspection.
 import pytest
 from helpers import drain, init_body, upload
 
-from searchsvc.domain import FileRecord, FileStatus
+from searchsvc.domain import FileRecord, FileStatus, ReasonCode
 from searchsvc.ending import end_file, end_version
 
 DATA = b"contents that end in some way " * 3
@@ -109,11 +109,12 @@ def test_ending_a_whole_file_leaves_no_bytes_of_any_version(c, alice):
     first = c.repo.get(rec["file_id"], 1)
     assert where(c, first)
     assert end_file(c.repo, c.settings, first.file_id, c.repo.list_versions(first.file_id),
-                    reason="test", reason_code="deleted")
+                    reason="test", reason_code=ReasonCode.DELETED)
     assert deletions(c, first.file_id) == [("file", [1])]
     drain(c)
     assert where(c, first) == set() and c.repo.get(first.file_id).deleted
-    assert not end_file(c.repo, c.settings, first.file_id, [], reason="again", reason_code="deleted")  # once only
+    # once only
+    assert not end_file(c.repo, c.settings, first.file_id, [], reason="again", reason_code=ReasonCode.DELETED)
 
 
 def scanned(c, user) -> FileRecord:
@@ -128,11 +129,12 @@ def extracted(c, user) -> FileRecord:
     return c.repo.get(rec.file_id, rec.version)
 
 
-@pytest.mark.parametrize("stage", ["scanned", "extracted"])
-def test_a_version_failed_mid_pipeline_leaves_no_bytes_or_artifact(c, alice, stage):
+@pytest.mark.parametrize("reach,status", [(scanned, FileStatus.SCANNED), (extracted, FileStatus.EXTRACTED)],
+                         ids=["scanned", "extracted"])
+def test_a_version_failed_mid_pipeline_leaves_no_bytes_or_artifact(c, alice, reach, status):
     # where the stages and the reconciler fail versions: its clean copy (and artifact) must go too
-    rec = scanned(c, alice) if stage == "scanned" else extracted(c, alice)
-    assert rec.status == FileStatus(stage) and "clean_bucket" in where(c, rec)
+    rec = reach(c, alice)
+    assert rec.status == status and "clean_bucket" in where(c, rec)
     assert end(c, rec, rec.status, FileStatus.FAILED)
     drain(c)
     assert where(c, rec) == set()
@@ -163,3 +165,22 @@ def test_purging_the_owner_removes_a_quarantined_copy_too(c, alice):
     drain(c)
     assert where(c, kept) == set()
     assert where(c, c.repo.get(gone["file_id"], 1)) == set()
+
+
+def test_the_owner_deleting_the_file_removes_a_quarantined_copy_too(c, alice):
+    # the user's own delete, through the API's path: every version goes, a quarantined one included
+    c.identity.resolve(alice)
+    rec = upload(c, alice, "a.txt", DATA)
+    drain(c)
+    first = c.repo.get(rec["file_id"], 1)
+    resp = c.uploads.new_version(alice, first.file_id, init_body("a.txt", b"a second version, refused"), None, None)
+    c.store.upload_post(resp["upload"], b"a second version, refused")
+    c.uploads.complete(alice, first.file_id)
+    c.finalizer.finalize(first.file_id, 2)
+    refused = c.repo.get(first.file_id, 2)
+    assert end(c, refused, FileStatus.UPLOADED, FileStatus.REJECTED)
+    drain(c)
+    assert where(c, refused) == {"quarantine_bucket"} and "clean_bucket" in where(c, first)
+    c.uploads.delete(alice, first.file_id)
+    drain(c)
+    assert where(c, refused) == set() and where(c, first) == set()
