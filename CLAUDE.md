@@ -237,9 +237,11 @@ the answer to "Rulings" below.
   once (e.g. `access.py`, `_like()`). Code that only looks alike stays duplicated if sharing it would need
   parameters or flags. Deliberately duplicated, don't "fix": the memory/Postgres repos, `Settings.from_env()`,
   per-route `Depends(rate_limit(...))`, the `limit + 1` pagination snippets, `metrics.py`.
-- **YAGNI:** nothing without a caller today. Remove dead code in its own commit, after grepping code, tests,
-  config and docs; if it's part of a public interface (API routes, CLI commands, env vars, exported TypeScript),
-  ask first: callers outside the repo can't be grepped.
+- **YAGNI:** nothing without a caller today. Dead code your change creates goes in the same change. Pre-existing
+  dead code you notice: mention it, don't delete it in the current change (in this repo some code is reached only
+  through strings or config, or kept on purpose: see Rulings); remove it in its own commit, after grepping code,
+  tests, config and docs, once the user agrees or the task is a cleanup. Part of a public interface (API routes,
+  CLI commands, env vars, exported TypeScript): always ask first, callers outside the repo can't be grepped.
 - **Deep modules:** judge a module by what it hides compared with how wide its interface is, not by its length
   (`UploadQueue`, `StageRunner`). Split by job, when a group of methods has its own rules and state, never
   because a file is long. No pass-through layers.
@@ -255,6 +257,10 @@ the answer to "Rulings" below.
 - **One owner per shared value:** a value two services must agree on is defined once and checked
   (`test_deploy_config.py`); a rule Python and TypeScript both hold is kept in both and checked (`test_ts_sync.py`).
   Add a new pair to those tests.
+- **Installed skills** (ponytail, tdd, karpathy-guidelines, codebase-design, ...) apply where this file is silent;
+  where they differ, this file wins. The deliberate duplications above and the Rulings below are decisions, not
+  findings (a test fake is a second adapter, so a port with one real implementation can be a real seam); proof is a
+  failing test in the suite, never an assert in production code.
 
 ### Rulings
 
@@ -321,7 +327,9 @@ the same for `adapter/requirements.txt`, and `npm audit --omit=dev`.
 
 **How to run an audit:** reproduce a finding where it's cheap (a scratch index, a crafted request) and verify the
 fix the same way; rank findings by who can trigger them (anyone, any signed-in user, an admin, only a compromised
-service) and what they cost (another tenant's data, availability, money).
+service) and what they cost (another tenant's data, availability, money). Report each finding as what it is, the
+problem, the fix and the cost of skipping it (the ponytail-audit format), plus one line per class; no cap on the
+number of security findings.
 
 ## Conventions
 
@@ -358,14 +366,17 @@ service) and what they cost (another tenant's data, availability, money).
 
 ## Tests
 
-How to prove a change: "Tests prove the change" under Commands. Where a test goes:
+How to prove a change: "Tests prove the change" under Commands. Where a test goes (these are the agreed seams;
+ask before testing at a new kind of seam: a new area or subpackage, an app's first test):
 
 - **Service behaviour** → the `c` fixture, which runs each test against `MemoryRepo` and the real `PostgresRepo` (a
   temporary database migrated with the real tool). Repository behaviour must use it: some files override `c` with a
   memory-only one (e.g. `test_finalizer.py`). Check that `[postgres]` shows in `-v` output. Locally, run with
   `TEST_DATABASE_URL` (see Commands) before calling a repository change done: without it the Postgres variants
   skip (CI sets `SEARCHSVC_REQUIRE_POSTGRES=1`). Tests that inspect `MemoryRepo` internals are
-  `@pytest.mark.memory_only`; avoid adding more.
+  `@pytest.mark.memory_only`; avoid adding more. Assert through the service's public methods where they show the
+  result; through the port (`c.repo`) when the effect is only visible there (outbox messages, quota, statuses no
+  service method returns).
 - **Config and structure** → static tests: `test_deploy_config.py` (compose, `s3.json`), `test_layers.py` (imports),
   `test_ts_sync.py` (Python and TypeScript agree), `test_docs.py` (the README documents every setting). **Stack** → `tests/e2e` (`make e2e`), browser → `make web-e2e` /
   `make admin-e2e`; alerts → `make alerts-test`. `make search-eval` measures quality; it isn't a test.
@@ -374,7 +385,8 @@ How to prove a change: "Tests prove the change" under Commands. Where a test goe
   `tsx --test`. Other logic stays in its app and is tested there (add a `tsx --test` script to the app with its
   first test). When in doubt, ask.
 - **Races and time:** deterministic only. Wrap a collaborator so the competing step runs at the right moment (e.g.
-  patch `repo.transition`), and inject a clock; never sleep or rely on timing.
+  patch `repo.transition`), and inject a clock; never sleep or rely on timing. Patch your own code only to time a
+  race or inject a failure, and wrap it (call the real one) rather than replace its behaviour.
 - **Stack tests** accept every legitimate ordering of concurrent paths and check the final state. Hybrid search
   always returns the nearest documents, so browser tests check `expectNotInResults`, not "No matches.". Keep the
   full output of a failing run.
