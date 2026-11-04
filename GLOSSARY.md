@@ -110,6 +110,12 @@ Making an old version current again by adding it as a new version.
 
 ## Outcomes
 
+### End
+
+A version ends when it is rejected, failed, expired, deleted or pruned. An ended
+version's contents go with it, except content refused after checking, which is
+kept for inspection for 30 days.
+
 ### Processing
 
 A version being checked and prepared after its upload, until it is ready,
