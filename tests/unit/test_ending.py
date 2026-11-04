@@ -169,7 +169,6 @@ def test_purging_the_owner_removes_a_quarantined_copy_too(c, alice):
 
 def test_the_owner_deleting_the_file_removes_a_quarantined_copy_too(c, alice):
     # the user's own delete, through the API's path: every version goes, a quarantined one included
-    c.identity.resolve(alice)
     rec = upload(c, alice, "a.txt", DATA)
     drain(c)
     first = c.repo.get(rec["file_id"], 1)
