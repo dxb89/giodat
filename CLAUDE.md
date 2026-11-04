@@ -371,6 +371,10 @@ number of security findings.
   failure explains itself.
 - Commit messages say what changed, why, and a "Verified:" line with what actually ran (suites, stack tests, a
   reproduction). When images changed, commit only after the stack tests passed on the rebuilt stack.
+- **Reviews for code commits** (docs-only commits skip them): run `ponytail-review` on the uncommitted change and
+  fix or answer its findings before committing; after committing, run `mattpocock-skills:code-review` against the
+  commit before the change (CLAUDE.md is the standard; the spec is the request or its STATUS.md task) and fix its
+  findings in a follow-up commit. The "Verified:" line lists the reviews that ran.
 
 ## Tests
 
