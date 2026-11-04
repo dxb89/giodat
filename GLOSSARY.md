@@ -36,6 +36,12 @@ provider, not of the person).
 The storage a tenant may use. Every version counts against it until it is
 rejected, failed, expired, deleted or pruned.
 
+### Plan
+
+The name of what a tenant pays for. It doesn't set anything by itself: a
+tenant's quota and rate limits are its own settings, which operators keep in
+line with its plan.
+
 ## Files and versions
 
 ### File
@@ -105,8 +111,8 @@ an editor.
 
 ### Owner
 
-The user who uploaded a file. Only the owner may share it, delete it or delete
-its versions.
+The user who uploaded a file's first version. Adding versions doesn't change it.
+Only the owner may share the file, delete it or delete its versions.
 
 ### Editor
 
@@ -117,6 +123,41 @@ and activity, and download older versions.
 
 A user a file is shared with who may find it, read it and download its current
 version.
+
+## Finding and answering
+
+### Search
+
+Finding the files a user may see by their words and their meaning, best matches
+first.
+
+### Ask
+
+A question put to the files a user may see, answered from their text alone.
+
+### Answer
+
+What ask returns: a short reply in the question's language, with citations.
+When the files don't contain the answer, it says so.
+
+### Citation
+
+A pointer from an answer to the file and page it drew on. An answer without one
+is not grounded in the user's files.
+
+## Records
+
+### Activity
+
+What happened to one file and by whom, for its owner and editors.
+
+### Audit log
+
+What happened in a tenant and by whom (uploads, downloads, searches, shares,
+admin actions), for its tenant admins. A file's activity is its part of the
+audit log.
+
+_Avoid:_ "history" (a file's version history is its versions, not its activity).
 
 ## Removing things
 
@@ -132,7 +173,7 @@ The tenant's retention removes old versions beyond the number the tenant keeps.
 ### Purge
 
 A tenant admin removes a user from the tenant: the user is deactivated and every
-file they own is deleted.
+file they own is deleted, including versions other users added to those files.
 
 _Avoid:_ "purge" for removing stored contents in general; that is part of
 delete, prune and purge alike.
@@ -140,7 +181,9 @@ delete, prune and purge alike.
 ### Deactivate
 
 A tenant admin stops a user from signing in and from being shared with. Their
-files stay.
+files stay, open to everyone they were shared with (editors may still add
+versions), but nobody can share or delete them until the user is reactivated or
+purged.
 
 ### Suspend
 
