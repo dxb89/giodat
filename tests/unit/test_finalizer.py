@@ -93,8 +93,38 @@ def test_checksum_mismatch_rejects_and_deletes(c, alice):
     c.store.upload_url(resp["upload"]["url"], tampered)
     rec = c.finalizer.finalize(resp["file_id"])
     assert rec.status == FileStatus.REJECTED and rec.reason == "checksum mismatch"
+    # nothing reaches the pipeline; the only message is the deletion of the rejected bytes
+    assert [(m.topic, m.payload["scope"]) for m in c.repo.fetch_outbox()] == [(c.settings.topics.deleted, "version")]
+    from helpers import drain
+    drain(c)
     assert c.store.head(c.settings.untrusted_bucket, rec.object_key) is None
-    assert c.repo.fetch_outbox() == []
+
+
+def test_a_rejected_upload_leaves_no_bytes_even_if_storage_fails_right_after(c, alice):
+    # the rejection is committed; if the process dies (or storage fails) before the bytes are
+    # deleted, nothing retries a version that's already rejected: its bytes would stay forever,
+    # outside the quota. The cleanup must ride the same transaction (the outbox).
+    from helpers import drain
+
+    resp = c.uploads.init_upload(alice, init_body("a.txt", DATA), None)
+    c.store.upload_url(resp["upload"]["url"], DATA[:-1] + b"X")
+    real_delete = c.store.delete
+
+    def crash_on_untrusted(bucket, key):
+        if bucket == c.settings.untrusted_bucket:
+            raise ConnectionError("storage went away")
+        real_delete(bucket, key)
+
+    c.store.delete = crash_on_untrusted
+    try:
+        c.finalizer.finalize(resp["file_id"])
+    except ConnectionError:
+        pass  # a direct delete after the transition: the handler dies there, the version stays rejected
+    c.store.delete = real_delete
+    rec = c.repo.get(resp["file_id"])
+    assert rec.status == FileStatus.REJECTED
+    drain(c)
+    assert c.store.head(c.settings.untrusted_bucket, rec.object_key) is None
 
 
 def test_size_mismatch_rejects(c, alice):
@@ -111,6 +141,8 @@ def test_expired_upload_is_expired_and_cleaned(c, alice):
     c.finalizer.clock = lambda: rec.expires_at + 1
     out = c.finalizer.finalize(rec.file_id)
     assert out.status == FileStatus.EXPIRED
+    from helpers import drain
+    drain(c)  # the deleter aborts it: the deletion message carries the upload id
     assert rec.upload_id not in c.store.uploads  # multipart aborted
 
 

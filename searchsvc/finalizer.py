@@ -103,18 +103,18 @@ class Finalizer:
 
     def _reject(self, rec: FileRecord, reason: str, code: str) -> Optional[FileRecord]:
         metrics.UPLOAD_REJECTED.inc(reason=code)
-        if self.repo.transition(rec.file_id, [FileStatus.PENDING], FileStatus.REJECTED, version=rec.version,
-                                reason=reason, reason_code=code, updated_at=self.clock()):
-            self.store.delete(self.s.untrusted_bucket, rec.object_key)
+        # the cleanup rides the transition: a crash right after it can't leave the bytes behind
+        purge = deletion_message(self.s.topics.deleted, rec.file_id, [rec], scope="version")
+        self.repo.transition(rec.file_id, [FileStatus.PENDING], FileStatus.REJECTED, outbox=[purge],
+                             version=rec.version, reason=reason, reason_code=code, updated_at=self.clock())
         return self.repo.get(rec.file_id, rec.version)
 
     def _expire(self, rec: FileRecord) -> None:
-        if self.repo.transition(rec.file_id, [FileStatus.PENDING], FileStatus.EXPIRED, version=rec.version,
-                                reason="upload not completed in time", reason_code=ReasonCode.EXPIRED,
-                                updated_at=self.clock()):
-            if rec.upload_id:
-                self.store.abort_multipart(self.s.untrusted_bucket, rec.object_key, rec.upload_id)
-            self.store.delete(self.s.untrusted_bucket, rec.object_key)
+        # the deleter aborts the multipart upload (the message carries its id) and removes any bytes
+        purge = deletion_message(self.s.topics.deleted, rec.file_id, [rec], scope="version")
+        self.repo.transition(rec.file_id, [FileStatus.PENDING], FileStatus.EXPIRED, outbox=[purge],
+                             version=rec.version, reason="upload not completed in time",
+                             reason_code=ReasonCode.EXPIRED, updated_at=self.clock())
 
 
 class Reconciler:

@@ -460,8 +460,13 @@ class UploadService:
             if now.status != FileStatus.PENDING:
                 return now.public()
             raise ValidationError("object not found in storage yet", code="not_uploaded")
+        # the storage event may have verified or rejected it meanwhile (a rejected object is
+        # removed later, by the deleter): report the version as it is now
+        now = self._reload(file_id, rec.version)
+        if now.status != FileStatus.PENDING:
+            return now.public()
         self.repo.enqueue([finalize_request(self.s.topics.s3_events, rec.file_id, rec.version)])
-        body = rec.public()
+        body = now.public()
         body["verification"] = "queued"  # poll GET /v1/uploads/{id}
         return body
 
