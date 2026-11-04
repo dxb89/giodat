@@ -282,6 +282,10 @@ the answer to "Rulings" below.
 
 ## Security audits
 
+**Every commit** is checked against the classes its diff touches (a route: 2 and 3; a query: 7; uploads: 5 and 8;
+...), named on its "Verified:" line. **A full audit** (every class, the whole repo, the dependency scan) runs
+before a release, periodically, and when a lock file changes.
+
 Every security review or audit covers these classes explicitly, one by one, and reports "checked, nothing found"
 for a clean class so coverage is visible (past audits and their findings: `docs/STATUS.md`):
 
