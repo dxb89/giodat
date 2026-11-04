@@ -121,7 +121,6 @@ def test_cancel_multipart_aborts_parts(c):
     c.store.upload_url(resp["upload"]["parts"][0]["url"], data[:400])
     upload_id = c.repo.get(resp["file_id"]).upload_id
     c.uploads.cancel(ALICE, resp["file_id"])
-    from helpers import drain
     drain(c)  # the deleter aborts it: the cancel's deletion message carries the upload id
     assert upload_id not in c.store.uploads
 

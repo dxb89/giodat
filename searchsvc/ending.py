@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import Iterable, Optional, Sequence
 
 from .config import Settings
-from .domain import DEAD, FileRecord, FileStatus
+from .domain import DEAD, FileRecord, FileStatus, ReasonCode
 from .messages import deletion_message
 from .ports import FileRepo, ObjectStore
 
@@ -44,7 +44,7 @@ def end_version(repo: FileRepo, settings: Settings, rec: FileRecord, from_status
 
 
 def end_file(repo: FileRepo, settings: Settings, file_id: str, versions: Sequence[FileRecord], *,
-             reason: str, reason_code: str = "deleted") -> bool:
+             reason: str, reason_code: str = ReasonCode.DELETED) -> bool:
     """End a whole file (a user's delete, a purge): every live version, with all their bytes.
     False if it was already deleted."""
     msg = deletion_message(settings.topics.deleted, file_id, versions, scope="file")

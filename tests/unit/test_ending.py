@@ -114,3 +114,52 @@ def test_ending_a_whole_file_leaves_no_bytes_of_any_version(c, alice):
     drain(c)
     assert where(c, first) == set() and c.repo.get(first.file_id).deleted
     assert not end_file(c.repo, c.settings, first.file_id, [], reason="again", reason_code="deleted")  # once only
+
+
+def scanned(c, user) -> FileRecord:
+    rec = uploaded(c, user)
+    c.scan_stage.handle({"file_id": rec.file_id, "version": rec.version})
+    return c.repo.get(rec.file_id, rec.version)
+
+
+def extracted(c, user) -> FileRecord:
+    rec = scanned(c, user)
+    c.extract_stage.handle({"file_id": rec.file_id, "version": rec.version})
+    return c.repo.get(rec.file_id, rec.version)
+
+
+@pytest.mark.parametrize("stage", ["scanned", "extracted"])
+def test_a_version_failed_mid_pipeline_leaves_no_bytes_or_artifact(c, alice, stage):
+    # where the stages and the reconciler fail versions: its clean copy (and artifact) must go too
+    rec = scanned(c, alice) if stage == "scanned" else extracted(c, alice)
+    assert rec.status == FileStatus(stage) and "clean_bucket" in where(c, rec)
+    assert end(c, rec, rec.status, FileStatus.FAILED)
+    drain(c)
+    assert where(c, rec) == set()
+    assert c.store.head(c.settings.clean_bucket, rec.artifact_key) is None
+
+
+@pytest.mark.parametrize("dead", [FileStatus.REJECTED, FileStatus.FAILED])
+def test_deleting_an_ended_version_removes_what_is_left_of_it(c, alice, dead):
+    # an owner may delete a rejected or failed version: that ends what's left of it, a quarantined
+    # copy included (a delete takes the user's data everywhere; inspection doesn't outrank it)
+    rec = uploaded(c, alice)
+    assert end(c, rec, FileStatus.UPLOADED, dead)
+    drain(c)
+    assert where(c, rec) == ({"quarantine_bucket"} if dead == FileStatus.REJECTED else set())
+    assert end(c, rec, dead, FileStatus.DELETED)
+    drain(c)
+    assert where(c, rec) == set()
+
+
+def test_purging_the_owner_removes_a_quarantined_copy_too(c, alice):
+    c.identity.resolve(alice)
+    kept = uploaded(c, alice)
+    assert end(c, kept, FileStatus.UPLOADED, FileStatus.REJECTED)
+    gone = upload(c, alice, "b.txt", b"another file, ready and searchable")
+    drain(c)
+    assert where(c, kept) == {"quarantine_bucket"}
+    assert c.admin.purge_user(alice.user_id)["files_deleted"] == 2
+    drain(c)
+    assert where(c, kept) == set()
+    assert where(c, c.repo.get(gone["file_id"], 1)) == set()

@@ -129,7 +129,8 @@ origin); `observability/` (Prometheus config + alert rules); `deploy/edge-nginx.
    all inside the same transaction (`tenants.used_bytes`). A dead version's bytes don't outlive it: every ending
    (rejected, failed, expired, deleted, pruned, a whole-file delete) goes through `ending.py`, which attaches the
    cleanup in the same transaction. The one exception is content the scan rejected: it stays in the quarantine for
-   inspection and expires after 30 days (`quarantine-lifecycle.json`). Otherwise failing uploads would be storage
+   inspection and expires after 30 days (`quarantine-lifecycle.json`), unless its version or file is deleted or its
+   owner purged first (a delete takes the user's data everywhere). Otherwise failing uploads would be storage
    outside the quota.
 7. **Untrusted content**: uploaded files are hostile (scan before extract; extractor runs in a
    rlimit'd subprocess in the no-network `extractor` container: never parse in a service with credentials; downloads only from the separate origin with `Content-Disposition: attachment`).

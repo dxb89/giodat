@@ -449,17 +449,17 @@ class UploadService:
         if self.store.head(self.s.untrusted_bucket, rec.object_key) is None:
             # The storage event may have beaten us here: the finalizer verified (or rejected and
             # deleted) the object since we read the record. Then report that, not "not uploaded".
-            now = self._reload(file_id, rec.version)
-            if now.status != FileStatus.PENDING:
-                return now.public()
+            current = self._reload(file_id, rec.version)
+            if current.status != FileStatus.PENDING:
+                return current.public()
             raise ValidationError("object not found in storage yet", code="not_uploaded")
         # the storage event may have verified or rejected it meanwhile (a rejected object is
         # removed later, by the deleter): report the version as it is now
-        now = self._reload(file_id, rec.version)
-        if now.status != FileStatus.PENDING:
-            return now.public()
+        current = self._reload(file_id, rec.version)
+        if current.status != FileStatus.PENDING:
+            return current.public()
         self.repo.enqueue([finalize_request(self.s.topics.s3_events, rec.file_id, rec.version)])
-        body = now.public()
+        body = current.public()
         body["verification"] = "queued"  # poll GET /v1/uploads/{id}
         return body
 

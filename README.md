@@ -466,7 +466,7 @@ its own values in `docker-compose.yml`.
 ## Upload size enforcement
 
 - **Single uploads:** these are a presigned **POST** whose signed policy pins the key, the `Content-Type` and the **exact byte size**, so the store refuses anything else before storing it. Set `UPLOAD_METHOD=put` only for stores without POST-policy support; the finalizer still verifies size and checksum afterwards.
-- **Multipart:** presigned part URLs can't pin a size, so `complete` checks every part's size against the declared size before assembling. On a mismatch it aborts the upload, which frees the parts immediately, and the file is `rejected`.
+- **Multipart:** presigned part URLs can't pin a size, so `complete` checks every part's size against the declared size before assembling. On a mismatch the file is `rejected` at once, and the deleter aborts the upload (freeing the parts) moments later, from the rejection's deletion message.
 
 ## Search access check
 
