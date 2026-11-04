@@ -119,6 +119,9 @@ version); there is no "unlimited" value.
   `uploads-artifacts` bucket it would only read clean files. Touches the API's dedupe copy, index, deleter and existing
   artifacts (move, or read both during a transition).
 - **A git remote**, so CI runs (see "Unverified").
+- **A duplicate needs the same name too** (decided 2026-11-04, GLOSSARY "Duplicate"): today `find_dedupe` matches
+  the owner's contents alone, so `contract-signed.pdf` with the bytes of `contract-draft.pdf` returns the draft.
+  Match the filename as well (both repos, test first); update invariant 13's dedupe sentence in CLAUDE.md with it.
 - **The file list's "ready" follows the glossary** (decided 2026-11-04): a file is ready while it has a current
   version, so a rejected or failed new version must not move it to "failed". Today `list_files` filters by the
   latest version's status. Change the filter (both repos) and show the failed version's state in the UI; test first.

@@ -42,12 +42,23 @@ The name of what a tenant pays for. It doesn't set anything by itself: a
 tenant's quota and rate limits are its own settings, which operators keep in
 line with its plan.
 
+### Retention
+
+How many old versions a tenant keeps for each file, besides the current one.
+Older ready versions beyond that number are pruned; 0 keeps only the current
+version.
+
+### Usage
+
+What a tenant used, day by day: uploads, downloads, searches, asks and answer
+length, and its storage, files, versions and users at the end of each day.
+
 ## Files and versions
 
 ### File
 
 Something a user uploaded, under one name, with all its versions. A file has
-exactly one owner.
+exactly one owner. Files have no folders, and two files may share a name.
 
 _Avoid:_ "document" (except for a file's text, as search and ask see it),
 "upload" (the act of sending contents, not the thing kept).
@@ -69,6 +80,29 @@ file has none until its first version is ready.
 
 _Avoid:_ "latest version" for this: the two differ while a new version is
 processing, or after one failed.
+
+### Upload
+
+Sending a version's contents. An upload is pending until it is completed; then
+the version is processing.
+
+### Cancel
+
+The uploader stops an upload that hasn't completed. Nothing of it is kept.
+
+### Resume
+
+Continuing an unfinished upload of a new file where it stopped, instead of
+starting over. Uploading the same file under the same name while its earlier
+upload is still pending resumes it. An unfinished upload of a new version starts
+over.
+
+### Duplicate
+
+An upload with the same name and the same contents as a file the same user
+already has, as its current version or while that file is still processing its
+first one. No new file is made: the user gets the existing file back. The same
+contents under another name is a new file.
 
 ### Restore
 
