@@ -124,6 +124,12 @@ version); there is no "unlimited" value.
   all of `uploads-clean`, so a worker compromise could replace a scanned file that others download. With an
   `uploads-artifacts` bucket it would only read clean files. Touches the API's dedupe copy, index, deleter and existing
   artifacts (move, or read both during a transition).
+- **Load tests for behaviour, not capacity** (deferred by the user 2026-11-06): (1) `make load-ingest`: a few hundred
+  uploads at once, a test-only lower `STUCK_AFTER_S` so the backlog outlasts it; assert every file ends ready (none
+  failed by the wait, closes the "Unverified" backlog item), no duplicates, quota adds up, `delayed` while waiting;
+  (2) a concurrency probe: overloaded ask/search answer 429/503 fast, never time out or 500. Plain Python reusing
+  `tests/e2e`, outside the suites and CI (like `make search-eval`). Capacity numbers and a soak run wait for a
+  production-like environment.
 - **If others will open pull requests:** `e2e.yml`'s host-mode runner runs jobs as the VM's user with its Docker;
   move it to an isolated runner (a separate VM, or Docker-in-Docker) first. If `ci.yml`'s GitHub action clones keep
   breaking: mirror the actions in Gitea (`DEFAULT_ACTIONS_URL = self`).
