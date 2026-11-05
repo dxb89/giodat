@@ -230,6 +230,30 @@ def test_the_services_login_gets_its_rights_from_giodat_app_only(pg_pool_repo):
     assert roles == [("giodat_app",)]
 
 
+def test_giodat_app_has_exactly_the_rights_searchsvc_app_had(pg_pool_repo):
+    # migration 011 repeats 008 for the new role (DESIGN_LOG 27): same grants, same revokes, same default privileges
+    def rights(role):
+        with pg_pool_repo.pool.connection() as conn:
+            tables = conn.execute("""
+                SELECT c.relname, p FROM pg_class c, unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE']) p
+                WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p')
+                  AND has_table_privilege(%s, c.oid, p)""", (role,)).fetchall()
+            tables += conn.execute("""
+                SELECT c.relname, p FROM pg_class c, unnest(ARRAY['USAGE','SELECT','UPDATE']) p
+                WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'S'
+                  AND has_sequence_privilege(%s, c.oid, p)""", (role,)).fetchall()
+            defaults = conn.execute("""
+                SELECT d.defaclobjtype, a.privilege_type FROM pg_default_acl d, aclexplode(d.defaclacl) a
+                WHERE a.grantee = %s::regrole""", (role,)).fetchall()
+            schema = conn.execute("SELECT has_schema_privilege(%s, 'public', 'USAGE'), "
+                                  "has_schema_privilege(%s, 'public', 'CREATE')", (role, role)).fetchone()
+        return set(tables), set(defaults), schema
+
+    old, new = rights("searchsvc_app"), rights("giodat_app")
+    assert new == old
+    assert ("audit_events", "UPDATE") not in new[0] and ("schema_migrations", "INSERT") not in new[0]
+
+
 def test_the_services_role_reads_and_writes_rows_but_cannot_change_the_schema(pg_pool_repo):
     import psycopg
     from pgfixture import APP_USER

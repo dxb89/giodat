@@ -1,6 +1,6 @@
 # Design log
 
-Decisions made while designing and building searchsvc, in order, with the reasoning.
+Decisions made while designing and building Giodat (named searchsvc until 2026-11-05; older entries keep that name), in order, with the reasoning.
 Read this before changing architecture.
 
 Entries are history: append, don't edit. When a decision changes, add a new entry that names the old one
