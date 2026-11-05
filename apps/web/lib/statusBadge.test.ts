@@ -19,12 +19,17 @@ test("a ready file whose new version was canceled is still Ready, not a busy 'de
     { tone: "ok", text: "Ready" });
 });
 
-test("a file with nothing usable whose last version was canceled shows as failed", () => {
-  // v1 failed, v2 canceled: the file list puts it under "Failed"; the badge must agree
+test("a file with nothing usable whose last version was canceled says Canceled", () => {
+  // v1 failed, v2 canceled: under the list's "Failed" filter (nothing usable), but the badge says what
+  // happened: the user canceled it ("Failed" in the glossary means the service couldn't finish)
   const b = statusBadge(file({ status: "deleted", version: 2, current_version: null, reason_code: "canceled" }));
-  assert.equal(b.tone, "error");
-  assert.equal(b.text, "Failed");
+  assert.deepEqual([b.tone, b.text], ["error", "Canceled"]);
   assert.ok(b.title);
+});
+
+test("a file with nothing usable whose last version the owner deleted says Deleted", () => {
+  const b = statusBadge(file({ status: "deleted", version: 2, current_version: null, reason_code: "deleted" }));
+  assert.deepEqual([b.tone, b.text], ["error", "Deleted"]);
 });
 
 test("a failed new version of a ready file says which version failed", () => {

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { formatBytes, relativeTime } from "@searchsvc/shared/format";
 import type { ApiError } from "@searchsvc/shared/http";
 import type { FileItem } from "@searchsvc/shared/types";
-import { statusBadge, type BadgeFile } from "@/lib/statusBadge";
+import { statusBadge, type Badge, type BadgeFile } from "@/lib/statusBadge";
 
 const TYPE_LABELS: Record<string, string> = {
   "application/pdf": "PDF",
@@ -16,9 +16,12 @@ export function typeLabel(mime: string): string {
   return TYPE_LABELS[mime] ?? mime;
 }
 
-export function StatusBadge({ file }: { file: BadgeFile }) {
-  const badge = statusBadge(file);
+function BadgeLabel({ badge }: { badge: Badge }) {
   return <span className={`badge ${badge.tone}`} title={badge.title}>{badge.text}</span>;
+}
+
+export function StatusBadge({ file }: { file: BadgeFile }) {
+  return <BadgeLabel badge={statusBadge(file)} />;
 }
 
 export function FileTable({ files, showOwner = false }: { files: FileItem[]; showOwner?: boolean }) {
@@ -36,7 +39,9 @@ export function FileTable({ files, showOwner = false }: { files: FileItem[]; sho
         </tr>
       </thead>
       <tbody>
-        {files.map((f) => (
+        {files.map((f) => {
+          const badge = statusBadge(f);
+          return (
           <tr key={f.file_id}>
             <td>
               <Link href={`/files/${f.file_id}`}>{f.filename}</Link>
@@ -45,9 +50,9 @@ export function FileTable({ files, showOwner = false }: { files: FileItem[]; sho
             <td>{typeLabel(f.mime)}</td>
             <td className="nowrap">{formatBytes(f.size)}</td>
             <td>
-              <StatusBadge file={f} />
+              <BadgeLabel badge={badge} />
               {/* the reason, for every failed row (the badge decides what counts as failed) */}
-              {statusBadge(f).title ? <div className="muted small">{statusBadge(f).title}</div> : null}
+              {badge.title ? <div className="muted small">{badge.title}</div> : null}
             </td>
             {showOwner ? (
               <td>
@@ -56,7 +61,8 @@ export function FileTable({ files, showOwner = false }: { files: FileItem[]; sho
             ) : null}
             <td className="nowrap">{relativeTime(f.updated_at)}</td>
           </tr>
-        ))}
+          );
+        })}
       </tbody>
     </table>
   );

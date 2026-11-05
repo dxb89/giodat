@@ -144,6 +144,16 @@ def test_an_upload_whose_bytes_arrived_is_verified_even_after_its_deadline(c, al
     assert c.finalizer.finalize(rec.file_id).status == FileStatus.UPLOADED
 
 
+def test_wrong_bytes_that_arrived_after_the_deadline_are_rejected_not_expired(c, alice):
+    # verified like any upload: what arrived isn't the file declared (and its bytes go, quota released)
+    resp = c.uploads.init_upload(alice, init_body("a.txt", DATA), None)
+    c.store.upload_url(resp["upload"]["url"], DATA[:-1] + b"X")
+    rec = c.repo.get(resp["file_id"])
+    c.finalizer.clock = lambda: rec.expires_at + 3600
+    out = c.finalizer.finalize(rec.file_id)
+    assert (out.status, out.reason_code) == (FileStatus.REJECTED, "checksum_mismatch")
+
+
 def test_expired_upload_is_expired_and_cleaned(c, alice):
     data = b"z" * 1500
     resp = c.uploads.init_upload(alice, init_body("big.txt", data), None)
