@@ -237,7 +237,7 @@ def test_idempotency_and_dedupe():
     assert a["file_id"] == b["file_id"]
     c.put_bytes(a, data)
     c.call("POST", f"/v1/uploads/{a['file_id']}/complete")
-    again = c.init("copy.txt", data)
+    again = c.init("a.txt", data)  # same name, same bytes (a renamed copy is a new file)
     assert again.get("deduplicated") and again["file_id"] == a["file_id"]
 
 

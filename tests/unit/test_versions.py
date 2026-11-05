@@ -261,7 +261,7 @@ def test_dedupe_only_matches_the_current_version(c):
     assert c.uploads.versions(ALICE, fid)["current_version"] == 2
     again = c.uploads.init_upload(ALICE, init_body("plan-old.txt", V1), None)
     assert not again.get("deduplicated") and again["file_id"] != fid
-    same = c.uploads.init_upload(ALICE, init_body("plan-copy.txt", V2), None)
+    same = c.uploads.init_upload(ALICE, init_body("plan.txt", V2), None)
     assert same["deduplicated"] and same["file_id"] == fid
 
 

@@ -119,9 +119,6 @@ version); there is no "unlimited" value.
   `uploads-artifacts` bucket it would only read clean files. Touches the API's dedupe copy, index, deleter and existing
   artifacts (move, or read both during a transition).
 - **A git remote**, so CI runs (see "Unverified").
-- **A duplicate needs the same name too** (decided 2026-11-04, GLOSSARY "Duplicate"): today `find_dedupe` matches
-  the owner's contents alone, so `contract-signed.pdf` with the bytes of `contract-draft.pdf` returns the draft.
-  Match the filename as well (both repos, test first); update invariant 13's dedupe sentence in CLAUDE.md with it.
 - **Outages fail waiting files (decision needed: changes invariant 2's promise):** the reconciler counts attempts
   while a stage's dependency is down, as if messages were lost (`finalizer.py` `progressed_past`; pinned by
   `test_reconciler_never_fails_files_waiting_in_a_backlog`), so an outage over ~`STUCK_AFTER_S` x

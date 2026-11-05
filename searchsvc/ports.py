@@ -92,8 +92,8 @@ class FileRepo(Protocol):
     def find_by_idempotency(self, user_id: str, key: str) -> Optional[FileRecord]:
         """Scoped to the uploader (owner or editor)."""
         ...
-    def find_dedupe(self, owner_id: str, sha256: str) -> Optional[FileRecord]:
-        """Newest live version with these bytes whose upload has *finished* (not
+    def find_dedupe(self, owner_id: str, sha256: str, filename: str) -> Optional[FileRecord]:
+        """Newest live version with this name and these bytes whose upload has *finished* (not
         pending: a pending version may never receive its bytes) and that is its
         file's current version, or the file has none yet (still processing).
         Old versions don't count: search and download serve only the current one."""

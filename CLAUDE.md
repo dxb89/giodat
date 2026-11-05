@@ -164,7 +164,7 @@ origin); `observability/` (Prometheus config + alert rules); `deploy/edge-nginx.
     is blocked in `middleware.ts`). Never call the API from client components; the only browser→
     elsewhere traffic is file bytes to storage (presigned) and downloads from the download origin.
 13. **Upload engine:** one idempotency key per queued item, reused across retries (a retried init never
-    makes a second file); the SHA-256 drives server-side dedupe;
+    makes a second file); the SHA-256 and the name drive server-side dedupe (a renamed copy is a new file);
     an expired presign (403) is re-signed, not failed; a version is "ready" only when
     `current_version >= mine`; new versions always send `If-Match` (409 → `conflict` state, never
     overwrite). File lists show the latest version; `reason_code` (not `reason`) drives UI messages.

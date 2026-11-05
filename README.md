@@ -286,7 +286,7 @@ Clients should key on `reason_code`; the wording of `reason` may change.
 
 - Tokens stay on the Next.js server.
 - File bytes go straight from the browser to storage on presigned URLs, so `seaweedfs/cors.json` must allow the app's origin.
-- The upload engine (`packages/shared/src/upload`) hashes in a Web Worker, keeps one idempotency key per file across retries, lets the server dedupe by hash, and uploads multipart parts in parallel with retries.
+- The upload engine (`packages/shared/src/upload`) hashes in a Web Worker, keeps one idempotency key per file across retries, lets the server dedupe by name and hash (a renamed copy is a new file), and uploads multipart parts in parallel with retries.
 - Interrupted uploads resume: after a reload, re-adding the same file continues it.
 - If the login expires mid-upload, uploads pause and the user signs in again in a popup without leaving the page. SSO tokens are refreshed automatically; set `OIDC_SCOPE` to include `offline_access` if your IdP needs it for refresh tokens.
 - Status polling is batched into one call.

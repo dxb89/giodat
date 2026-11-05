@@ -112,7 +112,7 @@ class UploadService:
             self._audit(user, "file.upload_resumed", pending.file_id, version=1)
             return self._resume_body(pending)
 
-        dup = self.repo.find_dedupe(user.user_id, req.sha256)  # finished uploads only
+        dup = self.repo.find_dedupe(user.user_id, req.sha256, req.filename)  # finished uploads only
         if dup and dup.status not in DEAD:
             body = dup.public()
             body["deduplicated"] = True

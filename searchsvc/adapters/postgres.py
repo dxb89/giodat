@@ -200,11 +200,12 @@ class PostgresRepo:
     def find_by_idempotency(self, user_id: str, key: str) -> Optional[FileRecord]:
         return self._fetch("v.uploaded_by = %s AND v.idempotency_key = %s", (user_id, key))
 
-    def find_dedupe(self, owner_id: str, sha256: str) -> Optional[FileRecord]:
-        return self._fetch("f.owner_id = %s AND v.sha256 = %s AND v.status <> ALL(%s) AND v.status <> 'pending' "
+    def find_dedupe(self, owner_id: str, sha256: str, filename: str) -> Optional[FileRecord]:
+        return self._fetch("f.owner_id = %s AND v.sha256 = %s AND v.filename = %s "
+                           "AND v.status <> ALL(%s) AND v.status <> 'pending' "
                            "AND (f.current_version IS NULL OR v.version = f.current_version) "
                            "AND f.deleted_at IS NULL ORDER BY v.created_at DESC LIMIT 1",
-                           (owner_id, sha256, _DEAD))
+                           (owner_id, sha256, filename, _DEAD))
 
     def find_pending_upload(self, user_id: str, sha256: str, filename: str) -> Optional[FileRecord]:
         return self._fetch("v.version = 1 AND v.uploaded_by = %s AND v.sha256 = %s AND v.filename = %s "

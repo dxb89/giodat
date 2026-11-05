@@ -100,9 +100,17 @@ def test_idempotency_key_is_scoped_per_user(c, alice, bob):
 
 def test_dedupe_same_owner_same_hash(c, alice):
     first = upload(c, alice, "a.txt", DATA)
-    again = c.uploads.init_upload(alice, init_body("copy.txt", DATA), None)
+    again = c.uploads.init_upload(alice, init_body("a.txt", DATA), None)  # same name, same bytes
     assert again["deduplicated"] is True and again["file_id"] == first["file_id"]
     assert "upload" not in again
+
+
+def test_the_same_contents_under_another_name_is_a_new_file(c, alice):
+    # GLOSSARY "Duplicate": same name and same contents. A renamed copy (a signed contract, a
+    # template) is meant as its own file; answering with the old name would hide it
+    first = upload(c, alice, "contract-draft.txt", DATA)
+    copy = c.uploads.init_upload(alice, init_body("contract-signed.txt", DATA), None)
+    assert not copy.get("deduplicated") and copy["file_id"] != first["file_id"] and "upload" in copy
 
 
 def test_dedupe_ignores_dead_files(c, alice):

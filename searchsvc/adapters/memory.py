@@ -412,10 +412,11 @@ class MemoryRepo:
                     return self._view(v)
         return None
 
-    def find_dedupe(self, owner_id: str, sha256: str) -> Optional[FileRecord]:
+    def find_dedupe(self, owner_id: str, sha256: str, filename: str) -> Optional[FileRecord]:
         with self.lock:
             live = [v for v in self.versions.values()
-                    if v.owner_id == owner_id and v.sha256 == sha256 and v.status not in DEAD
+                    if v.owner_id == owner_id and v.sha256 == sha256 and v.filename == filename
+                    and v.status not in DEAD
                     and v.status != FileStatus.PENDING and not self.heads[v.file_id]["deleted"]
                     and self.heads[v.file_id]["current_version"] in (None, v.version)]
             return self._view(max(live, key=lambda v: v.created_at)) if live else None

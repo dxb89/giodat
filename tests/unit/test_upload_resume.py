@@ -57,7 +57,7 @@ def test_finished_uploads_are_still_duplicates(c):
     data = b"already processed"
     fid = upload(c, ALICE, "done.txt", data)["file_id"]
     drain(c)
-    again = c.uploads.init_upload(ALICE, init_body("done-copy.txt", data), None)
+    again = c.uploads.init_upload(ALICE, init_body("done.txt", data), None)
     assert again["file_id"] == fid and again["deduplicated"]
 
 

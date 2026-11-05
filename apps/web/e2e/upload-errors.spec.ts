@@ -40,18 +40,27 @@ test("unsupported types are refused in the browser, before anything is sent", as
   expect(initCalls, "no server action should run for a refused file").toBe(0);
 });
 
-test("uploading the same content again is reported as a duplicate", async ({ page }) => {
+test("uploading the same file again is reported as a duplicate; a renamed copy is a new file", async ({ page }) => {
+  // GLOSSARY "Duplicate": the same name and the same contents
   const word = uniqueWord();
   const body = `Quarterly numbers ${word}.`;
-  await chooseFiles(page, [text(`q3-${word}.txt`, body)]);
-  await expectUpload(page, `q3-${word}.txt`, { tone: "ok", text: "Ready" });
+  const name = `q3-${word}.txt`;
+  await chooseFiles(page, [text(name, body)]);
+  await expectUpload(page, name, { tone: "ok", text: "Ready" });
 
-  await chooseFiles(page, [text(`q3-copy-${word}.txt`, body)]);
-  const row = await expectUpload(page, `q3-copy-${word}.txt`, { tone: "muted", text: "Already uploaded" });
+  await page.reload();
+  await chooseFiles(page, [text(name, body)]);
+  const row = await expectUpload(page, name, { tone: "muted", text: "Already uploaded" });
   // the row links to the file that already exists
   await expect(row.getByRole("link")).toHaveAttribute("href", /\/files\/[0-9a-f]{32}/);
   await page.reload();
   await expect(fileRow(page, word)).toHaveCount(1);
+
+  const copy = `q3-signed-${word}.txt`;
+  await chooseFiles(page, [text(copy, body)]);
+  await expectUpload(page, copy, { tone: "ok", text: "Ready" });
+  await page.reload();
+  await expect(fileRow(page, word)).toHaveCount(2);
 });
 
 test("a transient storage error is retried and the upload still succeeds", async ({ page }) => {
