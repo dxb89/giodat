@@ -88,15 +88,9 @@ Per-service credentials (2026-11-03): unit + integration pass as the `searchsvc_
 
 ### Decisions pending
 
-Before the platform work (DESIGN_LOG 21); ask before the first step that depends on each:
-
-1. The name (candidate "Giodat"): trademarks, domain, GitHub, PyPI, npm and social handles not yet checked by the
-   user; the rename is step 1 of the roadmap.
-2. Invariant 9 for new areas: keep mirroring repos in memory, or test new areas' repositories against Postgres
-   only (recommended at DAM scale).
-3. SQL style for new areas: raw SQL, or SQLAlchemy Core + Alembic (one migration tool, never two).
-4. Tenants and identity shared across products (then identity is a platform capability, not part of search).
-5. Asset ownership: which area owns an asset's bytes and metadata, which only read them.
+None open: the platform decisions were settled on 2026-11-05 (DESIGN_LOG 26). Before going public the user
+checks the name's trademarks and registers a domain; whether "asset" replaces "file" is decided with the first DAM
+spec.
 
 Fact for planning: `tenants.keep_versions` defaults to 20 old versions per file; 0 keeps none (only the current
 version); there is no "unlimited" value.
@@ -119,6 +113,9 @@ version); there is no "unlimited" value.
   `uploads-artifacts` bucket it would only read clean files. Touches the API's dedupe copy, index, deleter and existing
   artifacts (move, or read both during a transition).
 - **A git remote**, so CI runs (see "Unverified").
+- **Rename to Giodat, code layer** (DESIGN_LOG 26): the package `searchsvc` -> `giodat`, the CLI, `giodat_*`
+  metrics, `@giodat/shared`, docs. The stateful names (Postgres role, Kafka groups, compose project) wait until the
+  platform goes public.
 
 ### Deferred until load shows a need
 
