@@ -270,7 +270,7 @@ Endpoints the web app's upload widget and file lists use:
 
 | Route | What |
 |---|---|
-| `GET /v1/files?scope=mine\|shared\|all&status=processing\|ready\|failed&q=&sort=updated\|name&limit=&cursor=` | latest version of each file you can see; cursor pagination |
+| `GET /v1/files?scope=mine\|shared\|all&status=processing\|ready\|failed&q=&sort=updated\|name&limit=&cursor=` | latest version of each file you can see; cursor pagination. `ready` = the file has a current version (even while a newer one is processing or was refused); `processing` / `failed` = it has none yet, by its latest version |
 | `GET /v1/uploads?ids=a,b,c` | status of up to 100 files in one call: `{"files": [...], "missing": [...]}` |
 | `POST /v1/uploads/{id}/cancel` | uploader only, while `pending`. A new file disappears and its quota is released; a pending new version is dropped and the current one stays. Otherwise `409 not_pending` |
 

@@ -49,6 +49,27 @@ def test_status_groups_and_reason_codes(c):
     assert [(f["filename"], f["reason_code"]) for f in failed] == [("c-virus.txt", ReasonCode.MALWARE)]
 
 
+def test_a_file_with_a_current_version_stays_ready_while_a_new_one_is_processing_or_refused(c):
+    # GLOSSARY "Ready": a file is ready while it has a current version, even while a newer version
+    # is processing or after one was rejected; the row still shows the newer version's state
+    setup(c)
+    ready = c.uploads.list_files(ALICE, scope="mine", status="ready")["files"][0]
+    fid = ready["file_id"]
+    by = lambda st: names(c.uploads.list_files(ALICE, scope="mine", status=st, sort="name"))  # noqa: E731
+
+    c.uploads.new_version(ALICE, fid, init_body("b-ready.txt", b"a second version, waiting"), None, None)
+    assert by("ready") == ["b-ready.txt"] and by("processing") == ["a-pending.txt"]  # v2 pending
+
+    resp = c.uploads.new_version(ALICE, fid, init_body("b-ready.txt", b"bad " + EICAR), None, None)
+    c.store.upload_post(resp["upload"], b"bad " + EICAR)
+    c.uploads.complete(ALICE, fid)
+    drain(c)
+    row = next(f for f in c.uploads.list_files(ALICE, scope="mine")["files"] if f["file_id"] == fid)
+    assert (row["version"], row["status"], row["current_version"]) == (3, "rejected", 1)
+    assert by("ready") == ["b-ready.txt"]
+    assert by("failed") == ["c-virus.txt"]  # only files with nothing usable
+
+
 def test_sort_search_and_pagination(c):
     setup(c)
     assert names(c.uploads.list_files(ALICE, sort="name")) == ["a-pending.txt", "b-ready.txt", "c-virus.txt",

@@ -495,7 +495,8 @@ class PostgresRepo:
         return {r[0]: r[1] for r in rows}
 
     def list_files(self, tenant_id: str, user_id: str, *, scope: str = 'all',
-                   statuses: Optional[Iterable[FileStatus]] = None, q: Optional[str] = None, sort: str = 'updated',
+                   statuses: Optional[Iterable[FileStatus]] = None, has_current: Optional[bool] = None,
+                   q: Optional[str] = None, sort: str = 'updated',
                    after: Optional[tuple] = None, limit: int = 50) -> list[FileRecord]:
         shared = "EXISTS (SELECT 1 FROM file_shares s WHERE s.file_id = f.file_id AND s.user_id = %s)"
         where = [_LATEST, "f.tenant_id = %s", "f.deleted_at IS NULL"]
@@ -512,6 +513,8 @@ class PostgresRepo:
         if statuses:
             where.append("v.status = ANY(%s)")
             params.append([st.value for st in statuses])
+        if has_current is not None:
+            where.append("f.current_version IS NOT NULL" if has_current else "f.current_version IS NULL")
         if q:
             where.append("v.filename ILIKE %s")
             params.append(_like(q))

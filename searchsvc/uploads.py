@@ -340,10 +340,13 @@ class UploadService:
                 "expires_at": self.clock() + self.s.presign_ttl_s}
 
     # ------------------------------------------------------------ listing
-    STATUS_GROUPS = {
-        "processing": (FileStatus.PENDING, FileStatus.UPLOADED, FileStatus.SCANNED, FileStatus.EXTRACTED),
-        "ready": (FileStatus.INDEXED,),
-        "failed": (FileStatus.REJECTED, FileStatus.FAILED, FileStatus.EXPIRED),
+    # GLOSSARY "Ready": a file is ready while it has a current version, whatever its newer versions are
+    # doing; it's processing or failed (by its latest version) only while it has none.
+    # group -> (latest version's statuses, has a current version)
+    STATUS_GROUPS: dict[str, tuple[Optional[tuple[FileStatus, ...]], bool]] = {
+        "processing": ((FileStatus.PENDING, FileStatus.UPLOADED, FileStatus.SCANNED, FileStatus.EXTRACTED), False),
+        "ready": (None, True),
+        "failed": ((FileStatus.REJECTED, FileStatus.FAILED, FileStatus.EXPIRED), False),
     }
 
     def list_files(self, user: User, scope: str = "all", status: Optional[str] = None, q: Optional[str] = None,
@@ -356,9 +359,10 @@ class UploadService:
             raise ValidationError("sort must be updated or name")
         limit = max(1, min(int(limit), 200))
         after = _decode_cursor(cursor, sort)
-        rows = self.repo.list_files(user.tenant_id, user.user_id, scope=scope,
-                                    statuses=self.STATUS_GROUPS.get(status) if status else None,
-                                    q=(q or "").strip()[:200] or None, sort=sort, after=after, limit=limit + 1)
+        statuses, has_current = self.STATUS_GROUPS[status] if status else (None, None)
+        rows = self.repo.list_files(user.tenant_id, user.user_id, scope=scope, statuses=statuses,
+                                    has_current=has_current, q=(q or "").strip()[:200] or None, sort=sort,
+                                    after=after, limit=limit + 1)
         more = len(rows) > limit
         rows = rows[:limit]
         roles = self.repo.share_roles(user.user_id, [r.file_id for r in rows if r.owner_id != user.user_id])

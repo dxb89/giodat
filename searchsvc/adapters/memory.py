@@ -667,7 +667,8 @@ class MemoryRepo:
             return {f: self.shares[(f, user_id)].role for f in file_ids if (f, user_id) in self.shares}
 
     def list_files(self, tenant_id: str, user_id: str, *, scope: str = 'all',
-                   statuses: Optional[Iterable[FileStatus]] = None, q: Optional[str] = None, sort: str = 'updated',
+                   statuses: Optional[Iterable[FileStatus]] = None, has_current: Optional[bool] = None,
+                   q: Optional[str] = None, sort: str = 'updated',
                    after: Optional[tuple] = None, limit: int = 50) -> list[FileRecord]:
         q = (q or "").lower()
         with self.lock:
@@ -682,6 +683,8 @@ class MemoryRepo:
                     continue
                 v = self._head_latest(fid)
                 if statuses and v.status not in statuses:
+                    continue
+                if has_current is not None and (h["current_version"] is not None) != has_current:
                     continue
                 if q and q not in v.filename.lower():
                     continue

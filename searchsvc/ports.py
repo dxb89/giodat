@@ -195,12 +195,13 @@ class DirectoryRepo(Protocol):
     def files_shared_with(self, user_id: str) -> list[str]: ...
     def share_roles(self, user_id: str, file_ids: Sequence[str]) -> dict[str, str]: ...
     def list_files(self, tenant_id: str, user_id: str, *, scope: str = "all",
-                   statuses: Optional[Iterable[FileStatus]] = None,
+                   statuses: Optional[Iterable[FileStatus]] = None, has_current: Optional[bool] = None,
                    q: Optional[str] = None, sort: str = "updated", after: Optional[tuple] = None,
                    limit: int = 50) -> list[FileRecord]:
         """Latest version of live files the user owns (scope=mine), has been
         shared (shared) or either (all). statuses filters the latest version's
-        status. sort=updated: (updated_at, file_id) DESC, cursor `after` =
+        status; has_current, whether the file has a current version.
+        sort=updated: (updated_at, file_id) DESC, cursor `after` =
         (updated_at, file_id); sort=name: (lower(filename), file_id) ASC."""
         ...
 
