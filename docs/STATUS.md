@@ -39,7 +39,10 @@ activate/purge (typed confirm) with the API refusing the user and the audit log,
 Consumer lag: Prometheus scrapes `kafka-exporter` (up); `kafka_consumergroup_lag_sum` per `giodat-*` stage group
 (named `searchsvc-*` until 2026-11-05); `ConsumerLagHigh` / `KafkaLagUnmonitored` loaded and healthy (`giodat-retrier`
 appears once it commits an offset).
-CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not CI's pinned 0.11.32).
+CI (2026-11-05): `ci.yml` green on the Gitea runner (`9ad52cb`: python incl. unit + integration on a real
+Postgres, javascript, adapter-lock, alerts). The runner (`act_runner` 0.6.1, one job at a time) and Gitea live
+outside the repo in `~/gitea/` on the dev VM; Gitea listens on the VM only (`127.0.0.1`), sign-ups off, jobs get
+no Docker socket. The workflows are Gitea-specific (the python job reaches its Postgres service by name).
 Per-service credentials (2026-11-03): unit + integration pass as the `searchsvc_app` role; `make e2e` and
 `make web-e2e` pass against the stack with the scoped SeaweedFS identities.
 
@@ -75,8 +78,9 @@ Per-service credentials (2026-11-03): unit + integration pass as the `searchsvc_
 - The tenant/operator console split: the Playwright suite against both consoles passes on the compose stack
   (2026-11-03, `make admin-e2e` 5/5 in Chromium, dev login, after the `next-auth` beta.32 upgrade); the OIDC overlay's
   sign-in (incl. the `staff` issuer) hasn't been run since the split or the upgrade.
-- The CI workflows (`ci.yml`, `e2e.yml`) have never run: the repo has no remote. `ci.yml` triggers
-  pushes on `main`, but the working branch is `master`. Not linted with `actionlint`.
+- `e2e.yml` has never run (it triggers on pull requests and by hand): it builds the whole stack inside a job, which
+  has no Docker socket on the Gitea runner, and the embedder's model download breaks on this network (the dev
+  stack's model was fetched by hand, resumed and checksum-verified). Workflows not linted with `actionlint`.
 - Reconciler backlog vs lost (`repo.progressed_past`, `backlog` count): unit-tested on both repos with fake
   clocks; a real backlog longer than `STUCK_AFTER_S` x `MAX_STAGE_ATTEMPTS` hasn't run on the stack.
 - OCR in the sandbox (`SandboxedOcr`): `make e2e` passed against the rebuilt stack (its facet test goes through OCR);
@@ -113,8 +117,8 @@ version); there is no "unlimited" value.
   all of `uploads-clean`, so a worker compromise could replace a scanned file that others download. With an
   `uploads-artifacts` bucket it would only read clean files. Touches the API's dedupe copy, index, deleter and existing
   artifacts (move, or read both during a transition).
-- **CI runs nowhere yet** (see "Unverified"): the remote is a Gitea (`http://gitea:8080/bach/giodat.git`, `main`
-  pushed); the workflows need Gitea Actions enabled and a registered runner (`act_runner`, `ubuntu-latest` label).
+- **Stack tests in CI** (`e2e.yml`, see "Unverified"): needs a way to run Docker in a job without handing jobs the
+  host's Docker (a separate VM, or rootless Docker-in-Docker for that job only) and a pre-loaded embedding model.
 - **Drop `searchsvc_app`** (DESIGN_LOG 27), in a later release, once no deployment logs in through it: a migration
   that drops its privileges (`DROP OWNED BY`) and the role. Migration 008 still creates it in a new database first.
   Change with it: `tests/pgfixture.py`'s `REVOKE searchsvc_app`, the comparison test and the comment in
