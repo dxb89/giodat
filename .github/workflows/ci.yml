@@ -15,7 +15,8 @@ jobs:
         image: postgres:16
         env:
           POSTGRES_PASSWORD: ci
-        ports: ["5432:5432"]
+        # Gitea Actions runs the job in a container next to this service: reach it by name, no host port
+        # (one would clash with the dev stack's Postgres on the runner's host)
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 3s --health-retries 30
     steps:
@@ -34,7 +35,7 @@ jobs:
       - name: Tests (memory and Postgres backends, migrations on a real database)
         run: uv run pytest tests/unit tests/integration
         env:
-          TEST_DATABASE_URL: postgresql://postgres:ci@localhost:5432/postgres
+          TEST_DATABASE_URL: postgresql://postgres:ci@postgres:5432/postgres
           GIODAT_REQUIRE_POSTGRES: "1"  # never silently skip the Postgres variants here
 
   javascript:
