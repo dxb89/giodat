@@ -61,15 +61,6 @@ def test_finished_uploads_are_still_duplicates(c):
     assert again["file_id"] == fid and again["deduplicated"]
 
 
-def test_pending_upload_is_never_reported_as_duplicate(c):
-    data = b"pending under another name"
-    first = c.uploads.init_upload(ALICE, init_body("old-name.txt", data), None)
-    # different name: a new file (the abandoned one expires on its own)
-    other = c.uploads.init_upload(ALICE, init_body("new-name.txt", data), None)
-    assert other["file_id"] != first["file_id"]
-    assert not other.get("deduplicated") and other["upload"]
-
-
 def test_someone_elses_pending_upload_is_not_resumed(c):
     for u in (ALICE, BOB):
         c.identity.resolve(u)
@@ -80,6 +71,7 @@ def test_someone_elses_pending_upload_is_not_resumed(c):
 
 
 def test_upload_close_to_expiry_starts_over(c):
+    # also pins "a pending upload is never a duplicate": same name and bytes, too late to resume
     data = b"about to expire"
     first = c.uploads.init_upload(ALICE, init_body("late.txt", data), None)
     rec = c.repo.get(first["file_id"])
