@@ -158,7 +158,7 @@ def test_reconciler_finalizes_lost_events_and_expires(c, alice, bob):
 
     c.finalizer.clock = lambda: later
     counts = c.reconciler.run_once()
-    assert counts == {"checked": 1, "finalized": 0, "expired": 1, "rejected": 0, "stuck": 0, "backlog": 0,
+    assert counts == {"checked": 1, "finalized": 0, "expired": 1, "rejected": 0, "stuck": 0, "backlog": 0, "outage": 0,
                       "requeued": 0, "failed": 0}
 
 

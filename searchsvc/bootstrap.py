@@ -7,7 +7,7 @@ from functools import cached_property
 from typing import TYPE_CHECKING, Any, Callable, Optional, Sequence
 
 from .config import Settings
-from .domain import FileStatus
+from .domain import STAGE_INPUT
 from .finalizer import Finalizer, Housekeeper, OutboxRelay, Reconciler
 from .identity import IdentityService
 from .outage import OutageWatch
@@ -166,17 +166,14 @@ class Container:
         s = self.settings
         kw: dict[str, Any] = {"retry_tiers": s.retry_tiers, "quick_retries": s.quick_retries,
                               "quick_backoff_s": s.quick_backoff_s}
-        if name in self.STAGE_INPUT:  # pipeline stages: a dead letter counts as a failed attempt
-            status = self.STAGE_INPUT[name]
+        if name in STAGE_INPUT:  # pipeline stages: a dead letter counts as a failed attempt
+            status = STAGE_INPUT[name]
             kw["on_dead_letter"] = lambda value: self.reconciler.count_dead_letter(status, value)
             kw["watch"] = OutageWatch(name, self.repo, self._stage_pings(name))
         else:
             kw["watch"] = None  # deleter, acl: their failures never fail a file
         kw.update(overrides)
         return StageRunner(name, consumer, handler, self.bus, s.topics.dlq, **kw)
-
-    # the status a stage's input files are in
-    STAGE_INPUT = {"scan": FileStatus.UPLOADED, "extract": FileStatus.SCANNED, "index": FileStatus.EXTRACTED}
 
     def _stage_pings(self, name: str) -> dict:
         """What a stage depends on, pinged when a message fails transiently. Storage is pinged on the
@@ -206,7 +203,7 @@ class Container:
 
     @cached_property
     def reconciler(self) -> Reconciler:
-        return Reconciler(self.settings, self.repo, self.finalizer)
+        return Reconciler(self.settings, self.repo, self.finalizer, kafka_ping=self.bus.ping)
 
     @cached_property
     def housekeeper(self) -> Housekeeper:

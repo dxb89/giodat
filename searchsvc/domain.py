@@ -32,6 +32,9 @@ PIPELINE = (FileStatus.UPLOADED, FileStatus.SCANNED, FileStatus.EXTRACTED, FileS
 
 # statuses whose bytes no longer count against the tenant's quota
 DEAD = frozenset({FileStatus.REJECTED, FileStatus.FAILED, FileStatus.EXPIRED, FileStatus.DELETED})
+# a pipeline stage, and the status its input files wait in
+STAGE_INPUT = {"scan": FileStatus.UPLOADED, "extract": FileStatus.SCANNED, "index": FileStatus.EXTRACTED}
+STAGE_OF = {status: stage for stage, status in STAGE_INPUT.items()}
 
 TERMINAL = {FileStatus.INDEXED, FileStatus.REJECTED, FileStatus.FAILED,
             FileStatus.EXPIRED, FileStatus.DELETED}

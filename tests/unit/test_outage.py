@@ -125,3 +125,88 @@ def test_each_pipeline_stage_watches_its_own_dependencies(c, stage, deps):
 def test_the_deleter_and_the_acl_worker_watch_nothing(c):
     # their failures never fail a file
     assert c.stage_runner("deleter").watch is None and c.stage_runner("acl").watch is None
+
+
+# ------------------------------------------------------------------ the counters respect it (commit 2)
+def stuck_scan_file(c, user):
+    from helpers import upload
+
+    rec = upload(c, user, "a.txt", b"waiting behind an outage")  # uploaded; the scan never gets through
+    c.relay.run_once()
+    return c.repo.get(rec["file_id"])
+
+
+def rounds(c, start, n, flag=None):
+    """n reconciler rounds, each past STUCK_AFTER_S; `flag(now)` refreshes an outage flag first."""
+    now = start
+    for _ in range(n):
+        now += c.settings.stuck_after_s + 1
+        if flag:
+            flag(now)
+        c.reconciler.clock = lambda now=now: now
+        c.reconciler.run_once()
+    return now
+
+
+def test_a_long_outage_never_fails_a_waiting_file(c, alice):
+    from searchsvc.domain import FileStatus
+
+    rec = stuck_scan_file(c, alice)
+    sent = len(c.repo.fetch_outbox())
+    rounds(c, rec.updated_at, c.settings.max_stage_attempts + 5,
+           flag=lambda now: c.repo.mark_stage_down("scan", now - 10))  # ClamAV down all along
+    after = c.repo.get(rec.file_id)
+    assert after.status == FileStatus.UPLOADED and after.attempts == 0
+    assert len(c.repo.fetch_outbox()) > sent  # still re-sent each round, in case it really was lost
+
+
+def test_a_file_already_at_its_limit_doesnt_fail_during_an_outage_either(c, alice):
+    from searchsvc.domain import FileStatus
+
+    rec = stuck_scan_file(c, alice)
+    c.repo.transition(rec.file_id, [FileStatus.UPLOADED], FileStatus.UPLOADED, version=rec.version,
+                      attempts=c.settings.max_stage_attempts)
+    rounds(c, rec.updated_at, 3, flag=lambda now: c.repo.mark_stage_down("scan", now - 10))
+    assert c.repo.get(rec.file_id).status == FileStatus.UPLOADED
+
+
+def test_counting_resumes_when_nobody_refreshes_the_flag(c, alice):
+    # every scan worker is gone (nobody pings): that's the reconciler's main case, files must fail
+    from searchsvc.domain import FileStatus
+
+    rec = stuck_scan_file(c, alice)
+    c.repo.mark_stage_down("scan", rec.updated_at)  # once, then never refreshed
+    rounds(c, rec.updated_at, c.settings.max_stage_attempts + 1)
+    assert c.repo.get(rec.file_id).status == FileStatus.FAILED
+
+
+def test_an_outage_of_one_stage_doesnt_pause_the_others(c, alice):
+    from searchsvc.domain import FileStatus
+
+    rec = stuck_scan_file(c, alice)
+    rounds(c, rec.updated_at, c.settings.max_stage_attempts + 1,
+           flag=lambda now: c.repo.mark_stage_down("index", now - 10))  # index down, scan stuck
+    assert c.repo.get(rec.file_id).status == FileStatus.FAILED
+
+
+def test_while_kafka_is_down_no_stage_counts(c, alice):
+    from searchsvc.domain import FileStatus
+
+    rec = stuck_scan_file(c, alice)
+    c.reconciler.kafka_ping = down
+    rounds(c, rec.updated_at, c.settings.max_stage_attempts + 3)
+    after = c.repo.get(rec.file_id)
+    assert after.status == FileStatus.UPLOADED and after.attempts == 0
+
+
+def test_a_dead_letter_during_an_outage_doesnt_count(c, alice):
+    from searchsvc.domain import FileStatus
+
+    rec = stuck_scan_file(c, alice)
+    c.reconciler.clock = lambda: rec.updated_at + 1
+    c.repo.mark_stage_down("scan", rec.updated_at)
+    c.reconciler.count_dead_letter(FileStatus.UPLOADED, {"file_id": rec.file_id, "version": rec.version})
+    assert c.repo.get(rec.file_id).attempts == 0
+    c.repo.clear_stage_down("scan")
+    c.reconciler.count_dead_letter(FileStatus.UPLOADED, {"file_id": rec.file_id, "version": rec.version})
+    assert c.repo.get(rec.file_id).attempts == 1  # dependencies up: the file's own failure counts

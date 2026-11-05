@@ -38,7 +38,7 @@ class OutageWatch:
         self.raised = False  # this worker set the flag: only then does a success clear it
 
     def failing(self) -> None:
-        down = [name for name, ping in self.pings.items() if not _answers(ping)]
+        down = [name for name, ping in self.pings.items() if not answers(ping)]
         if not down:
             return  # every dependency answers: the message's own problem
         try:
@@ -60,7 +60,7 @@ class OutageWatch:
             log.warning("stage %s: couldn't clear the outage", self.stage, exc_info=True)
 
 
-def _answers(ping: Ping) -> bool:
+def answers(ping: Ping) -> bool:
     try:
         ping(PING_TIMEOUT_S)
         return True

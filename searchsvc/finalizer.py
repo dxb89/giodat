@@ -12,9 +12,10 @@ from urllib.parse import unquote_plus
 
 from . import metrics
 from .config import Settings
-from .domain import FileRecord, FileStatus, ReasonCode, ValidationError, parse_object_key
+from .domain import STAGE_OF, FileRecord, FileStatus, ReasonCode, ValidationError, parse_object_key
 from .ending import end_version
 from .messages import stage_message, uploaded_message
+from .outage import STALE_AFTER_S, Ping, answers
 from .ports import FileRepo, ObjectInfo, ObjectStore, OutboxMessage, Publisher, Repo
 
 if TYPE_CHECKING:  # for annotations only
@@ -127,18 +128,28 @@ class Reconciler:
       it, so a long backlog (a folder drop, CPU-bound embedding) never fails files.
       A message the stage dead-lettered does count (`count_dead_letter`): a file
       that fails every time ends failed even while other files flow.
+    - Nothing counts during an outage (DESIGN_LOG 23): while a stage's workers report a
+      dependency down (a fresh flag, `outage.py`), or Kafka doesn't answer, files are
+      re-published but neither counted nor failed. They wait it out and resume.
     """
 
-    def __init__(self, settings: Settings, repo: FileRepo, finalizer: Finalizer,
-                 clock: Callable[[], float] = time.time):
+    def __init__(self, settings: Settings, repo: Repo, finalizer: Finalizer,
+                 clock: Callable[[], float] = time.time, kafka_ping: Optional[Ping] = None):
         self.s = settings
         self.repo = repo
         self.finalizer = finalizer
         self.clock = clock
+        self.kafka_ping = kafka_ping
+
+    def _stage_down(self, status: FileStatus, now: float) -> bool:
+        return self.repo.stage_down_since(STAGE_OF[status], now - STALE_AFTER_S) is not None
 
     def count_dead_letter(self, status: FileStatus, payload: dict) -> None:
         """A stage gave up on this file's message (DLQ): one failed attempt. Files only
-        waiting in a backlog never get here, so they're never failed for it."""
+        waiting in a backlog never get here, so they're never failed for it; nor during
+        an outage of the stage's dependencies."""
+        if self._stage_down(status, self.clock()):
+            return
         rec = self.repo.get(payload["file_id"], payload.get("version"))
         if rec is not None and not rec.deleted and rec.status == status:
             self.repo.transition(rec.file_id, [status], status, version=rec.version, attempts=rec.attempts + 1)
@@ -150,7 +161,7 @@ class Reconciler:
 
     def run_once(self, limit: int = 500) -> dict[str, int]:
         counts = {"checked": 0, "finalized": 0, "expired": 0, "rejected": 0,
-                  "stuck": 0, "backlog": 0, "requeued": 0, "failed": 0}
+                  "stuck": 0, "backlog": 0, "outage": 0, "requeued": 0, "failed": 0}
         now = self.clock()
         for rec in self.repo.list_stale(FileStatus.PENDING, now - self.s.reconcile_after_s, limit):
             counts["checked"] += 1
@@ -164,26 +175,32 @@ class Reconciler:
             elif after.status == FileStatus.REJECTED:
                 counts["rejected"] += 1
 
+        kafka_down = self.kafka_ping is not None and not answers(self.kafka_ping)
         for status, topic in self._stage_topics().items():
             stale = self.repo.list_stale(status, now - self.s.stuck_after_s, limit)
             busy = bool(stale) and self.repo.progressed_past(status, now - self.s.stuck_after_s)
+            outage = bool(stale) and (kafka_down or self._stage_down(status, now))
             for rec in stale:
                 counts["stuck"] += 1
-                if rec.attempts >= self.s.max_stage_attempts:
+                if outage:
+                    counts["outage"] += 1  # waits it out: re-sent below, never counted or failed
+                elif rec.attempts >= self.s.max_stage_attempts:
                     if end_version(self.repo, self.s, rec, [status], FileStatus.FAILED, now=now,
                                    reason_code=ReasonCode.STUCK,
                                    reason=f"stuck in {status.value} after {rec.attempts} retries"):
                         counts["failed"] += 1
                     continue
-                if busy:
+                elif busy:
                     counts["backlog"] += 1
                 msg = uploaded_message(topic, rec) if status == FileStatus.UPLOADED else \
                     stage_message(topic, rec.file_id, rec.version)
-                # same-status transition: bumps attempts (not in a backlog) + updated_at, only if still stuck
+                # same-status transition: bumps attempts (not in a backlog or an outage) + updated_at,
+                # only if still stuck
+                counted = not (busy or outage)
                 if self.repo.transition(rec.file_id, [status], status, outbox=[msg], version=rec.version,
-                                        attempts=rec.attempts + (0 if busy else 1), updated_at=now):
+                                        attempts=rec.attempts + (1 if counted else 0), updated_at=now):
                     counts["requeued"] += 1
-        for action in ("finalized", "expired", "rejected", "requeued", "backlog", "failed"):
+        for action in ("finalized", "expired", "rejected", "requeued", "backlog", "outage", "failed"):
             if counts[action]:
                 metrics.RECONCILER_ACTIONS.inc(counts[action], action=action)
         return counts

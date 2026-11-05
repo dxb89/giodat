@@ -115,7 +115,9 @@ origin); `observability/` (Prometheus config + alert rules); `deploy/edge-nginx.
    Every slow handler has a time budget that fits STUCK_AFTER_S and Kafka's poll interval (`OCR_BUDGET_S`,
    `EMBED_BUDGET_S`, validated in `Settings`): past it, degrade (no OCR / no vector), never run on.
    A pipeline stage's dead letter (scan, extract, index) counts as a failed attempt (`StageRunner.on_dead_letter`
-   → `Reconciler.count_dead_letter`), so a file that fails every time ends `failed`, even while other files flow.
+   → `Reconciler.count_dead_letter`), so a file that fails every time *while its dependencies answer* ends
+   `failed`, even while other files flow. An outage never fails a file: while a stage's workers report a dependency
+   down (`outage.py`), or Kafka doesn't answer, nothing is counted and waiting files resume afterwards.
    A stage that loses its conditional transition removes what it just wrote if the version is dead meanwhile
    (`_is_dead`).
 3. **Postgres is the source of truth for access.** Elasticsearch is eventually consistent;
