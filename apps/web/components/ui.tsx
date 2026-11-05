@@ -16,7 +16,9 @@ export function typeLabel(mime: string): string {
   return TYPE_LABELS[mime] ?? mime;
 }
 
-export function StatusBadge({ file }: { file: Pick<FileItem, "status" | "reason_code" | "reason" | "current_version" | "version"> }) {
+export function StatusBadge({ file }: {
+  file: Pick<FileItem, "status" | "reason_code" | "reason" | "current_version" | "version" | "delayed">;
+}) {
   if (file.status === "indexed") return <span className="badge ok">Ready</span>;
   if (FAILED_SERVER.has(file.status)) {
     const msg = reasonMessage(file.reason_code, file.reason);
@@ -27,7 +29,7 @@ export function StatusBadge({ file }: { file: Pick<FileItem, "status" | "reason_
       </span>
     );
   }
-  return <span className="badge busy">{processingLabel(file.status)}</span>;
+  return <span className="badge busy">{processingLabel(file.status, file.delayed ?? false)}</span>;
 }
 
 export function FileTable({ files, showOwner = false }: { files: FileItem[]; showOwner?: boolean }) {

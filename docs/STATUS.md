@@ -123,17 +123,6 @@ version); there is no "unlimited" value.
   checks `expires_at` before the storage, so an upload whose storage event was lost while Kafka was down can
   still end `expired` once its time is up, though its bytes arrived. Pending uploads aren't covered by the
   outage flag (no stage owns them). Decide whether a lost event past its deadline should still verify.
-- **Outages fail waiting files (decision needed: changes invariant 2's promise):** the reconciler counts attempts
-  while a stage's dependency is down, as if messages were lost (`finalizer.py` `progressed_past`; pinned by
-  `test_reconciler_never_fails_files_waiting_in_a_backlog`), so an outage over ~`STUCK_AFTER_S` x
-  `MAX_STAGE_ATTEMPTS` (about an hour) fails and purges every file waiting at that stage. Today only the runbook
-  guards it (stop `worker-reconciler` during long outages). Option: don't count attempts while the stage's
-  dependency is unready (the readiness checks know), so only real losses and dead letters count.
-
-### Deferred until load shows a need
-
-From the design review 2026-11-02 (`docs/DESIGN_REVIEW_2026-11.md`; items 1, 2, 3, 5 and 8 are done):
-
 - 4: partition the audit log. 6: PgBouncer / a read replica. 7: shared identity invalidation, a Redis refresh
   cache (it would also remove the need for sticky sessions, see "Unverified": OIDC), purge as a job.
 - 9, smaller points: distributed tracing (OpenTelemetry; trace ids exist in logs and messages only); sharing

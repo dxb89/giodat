@@ -497,8 +497,10 @@ export class UploadQueue {
       this.set(item, { state: "canceled", serverStatus: f.status, message: reasonMessage(f.reason_code) });
       return true;
     }
-    if (f.version === mine && f.status !== item.serverStatus) {
-      this.set(item, { serverStatus: f.status, message: processingLabel(f.status) });
+    // the status moved on, or it didn't but the file is now taking longer than usual
+    const message = processingLabel(f.status, f.delayed ?? false);
+    if (f.version === mine && (f.status !== item.serverStatus || message !== item.message)) {
+      this.set(item, { serverStatus: f.status, message });
       return true;
     }
     return false;

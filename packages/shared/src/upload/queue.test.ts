@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { ApiError } from "../http.ts";
 import type { FileBody, InitMeta, UploadApi, UploadInstructions } from "./api.ts";
-import { reasonMessage } from "./errors.ts";
+import { DELAYED_MESSAGE, processingLabel, reasonMessage } from "./errors.ts";
 import { sha256Hex } from "./hash.ts";
 import { UploadQueue, type UploadItem } from "./queue.ts";
 import { MemoryResumeStore } from "./store.ts";
@@ -14,6 +14,7 @@ import { validateFile } from "./validate.ts";
 type F = {
   id: string; meta: InitMeta; version: number; status: string; current: number | null; reason: string | null;
   multipart: boolean; parts: Map<number, number>; posted: boolean; uploader: string; idem: string;
+  delayed?: boolean;
 };
 
 class FakeServer implements UploadApi {
@@ -44,6 +45,7 @@ class FakeServer implements UploadApi {
     const b: FileBody = {
       file_id: f.id, filename: f.meta.filename, mime: f.meta.mime, size: f.meta.size, version: f.version,
       current_version: f.current, status: f.status, reason: f.reason, reason_code: f.reason,
+      delayed: f.delayed ?? false,
     };
     if (withUpload && f.status === "pending") {
       const missing = this.missingParts(f);
@@ -443,6 +445,27 @@ test("quota check uses the remaining-quota callback", async () => {
 test("sha256Hex matches a known digest", async () => {
   assert.equal(await sha256Hex(new Blob(["abc"])),
     "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+});
+
+test("a file that takes longer than usual says so, and still finishes", async () => {
+  // an outage or a long queue (the server's `delayed`): same status, a different message
+  const { server, queue } = setup();
+  queue.add([file("stuck-a.txt", 10)]);
+  // first let the queue catch up with the held status, so only the delay can change the message
+  await until(queue, (items) => items[0]?.state === "processing" && items[0].fileId !== undefined
+    && items[0].serverStatus === server.files.get(items[0].fileId)?.status);
+  server.files.get(only(queue).fileId!)!.delayed = true;
+  await until(queue, (items) => items[0]?.message === DELAYED_MESSAGE);
+  server.holdStuck = false;
+  await queue.idle();
+  assert.equal(only(queue).state, "ready");
+});
+
+test("the delay message replaces the step, never a final state", () => {
+  assert.equal(processingLabel("scanned", true), DELAYED_MESSAGE);
+  assert.equal(processingLabel("scanned", false), "Reading text…");
+  assert.equal(processingLabel("scanned"), "Reading text…");
+  assert.equal(processingLabel("indexed", true), "Ready");
 });
 
 test("helpers", () => {

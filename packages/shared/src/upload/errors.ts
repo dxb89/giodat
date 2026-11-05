@@ -24,8 +24,12 @@ export function reasonMessage(code: string | null | undefined, fallback?: string
   return fallback || "Something went wrong with this file.";
 }
 
+/** A file waiting in the pipeline longer than usual (the API's `delayed`: an outage or a long queue). */
+export const DELAYED_MESSAGE = "Taking longer than usual: it will continue on its own";
+
 /** Pipeline status -> what users see while a file is being processed. */
-export function processingLabel(status: string): string {
+export function processingLabel(status: string, delayed = false): string {
+  if (delayed && status !== "indexed") return DELAYED_MESSAGE;
   switch (status) {
     case "pending":
       return "Verifying…";

@@ -34,6 +34,7 @@ from .domain import (
     decode_cursor,
     download_content_type,
     encode_cursor,
+    is_delayed,
     new_file_id,
     validate_init,
 )
@@ -77,6 +78,10 @@ class UploadService:
         self.clock = clock
         self.audit = audit
 
+    def _public(self, rec: FileRecord) -> dict:
+        """A file as the API shows it: with `delayed` (waiting in the pipeline longer than usual)."""
+        return {**rec.public(), "delayed": is_delayed(rec, self.clock(), self.s.stuck_after_s)}
+
     def _reload(self, file_id: str, version: Optional[int] = None) -> FileRecord:
         """Re-read a record this request just wrote: gone means deleted concurrently (404, not a crash)."""
         rec = self.repo.get(file_id, version)
@@ -114,7 +119,7 @@ class UploadService:
 
         dup = self.repo.find_dedupe(user.user_id, req.sha256, req.filename)  # finished uploads only
         if dup and dup.status not in DEAD:
-            body = dup.public()
+            body = self._public(dup)
             body["deduplicated"] = True
             return body
 
@@ -163,7 +168,7 @@ class UploadService:
         if latest.current_version:
             current = self.repo.get(file_id, latest.current_version)
             if current and current.sha256 == req.sha256:
-                body = current.public()
+                body = self._public(current)
                 body["unchanged"] = True  # identical to the current version: nothing to do
                 return body
 
@@ -254,7 +259,7 @@ class UploadService:
         return max(1, math.ceil(rec.size / self.s.part_size))
 
     def _with_instructions(self, rec: FileRecord, only_parts: Optional[set[int]] = None) -> dict:
-        body = rec.public()
+        body = self._public(rec)
         if rec.status != FileStatus.PENDING:
             return body
         ttl = self.s.presign_ttl_s
@@ -309,7 +314,7 @@ class UploadService:
             # only the uploader of the pending version gets (resumable) upload URLs
             body = self._resume_body(rec)
         else:
-            body = rec.public()
+            body = self._public(rec)
         body["role"] = role.value
         if role != Role.OWNER:
             body["shared"] = True
@@ -369,7 +374,7 @@ class UploadService:
         roles = self.repo.share_roles(user.user_id, [r.file_id for r in rows if r.owner_id != user.user_id])
         files = []
         for r in rows:
-            body = r.public()
+            body = self._public(r)
             body["role"] = Role.OWNER.value if r.owner_id == user.user_id else roles.get(r.file_id, "viewer")
             body["owner_id"] = r.owner_id
             files.append(body)
@@ -393,7 +398,7 @@ class UploadService:
             if rec is None or role is None:
                 missing.append(fid)
                 continue
-            body = rec.public()
+            body = self._public(rec)
             body["role"] = role
             if role != Role.OWNER.value:
                 body["shared"] = True
@@ -425,7 +430,7 @@ class UploadService:
     def complete(self, user: User, file_id: str, body: Optional[dict] = None) -> dict:
         _, rec = self._require(user, file_id, write=True)
         if rec.status != FileStatus.PENDING:
-            return rec.public()
+            return self._public(rec)
         if rec.uploaded_by != user.user_id:
             raise Forbidden("only the uploader can complete this version")
 
@@ -444,7 +449,7 @@ class UploadService:
                 end_version(self.repo, self.s, rec, [FileStatus.PENDING], FileStatus.REJECTED,
                             reason=problem, reason_code=ReasonCode.PART_SIZES, now=self.clock())
                 metrics.UPLOAD_REJECTED.inc(reason=ReasonCode.PART_SIZES)
-                return self._reload(file_id, rec.version).public()
+                return self._public(self._reload(file_id, rec.version))
             parts = [{"n": n, "etag": have[n]} for n in sorted(have)]
             self.store.complete_multipart(self.s.untrusted_bucket, rec.object_key, rec.upload_id, parts)
 
@@ -456,15 +461,15 @@ class UploadService:
             # deleted) the object since we read the record. Then report that, not "not uploaded".
             current = self._reload(file_id, rec.version)
             if current.status != FileStatus.PENDING:
-                return current.public()
+                return self._public(current)
             raise ValidationError("object not found in storage yet", code="not_uploaded")
         # the storage event may have verified or rejected it meanwhile (a rejected object is
         # removed later, by the deleter): report the version as it is now
         current = self._reload(file_id, rec.version)
         if current.status != FileStatus.PENDING:
-            return current.public()
+            return self._public(current)
         self.repo.enqueue([finalize_request(self.s.topics.s3_events, rec.file_id, rec.version)])
-        body = current.public()
+        body = self._public(current)
         body["verification"] = "queued"  # poll GET /v1/uploads/{id}
         return body
 
@@ -496,7 +501,7 @@ class UploadService:
         self.repo.transition(file_id, [FileStatus.PENDING], FileStatus.EXTRACTED, outbox=[msg],
                              version=rec.version, updated_at=now)
         self._audit(user, "version.restore", file_id, version=rec.version, restored_from=version)
-        return self._reload(file_id, rec.version).public()
+        return self._public(self._reload(file_id, rec.version))
 
     # ------------------------------------------------------------ activity
     def activity(self, user: User, file_id: str, limit: int = 50, cursor: Optional[str] = None) -> dict:
@@ -532,9 +537,9 @@ class UploadService:
             latest = self.repo.get(file_id)
             if latest and latest.deleted and latest.owner_id == user.user_id \
                     and latest.tenant_id == user.tenant_id:
-                return latest.public()  # idempotent
+                return self._public(latest)  # idempotent
             raise
         versions = self.repo.list_versions(file_id)
         end_file(self.repo, self.s, file_id, versions, reason="deleted by owner")
         self._audit(user, "file.delete", file_id, versions=len(versions))
-        return self._reload(file_id).public()
+        return self._public(self._reload(file_id))

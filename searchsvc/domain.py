@@ -32,6 +32,13 @@ PIPELINE = (FileStatus.UPLOADED, FileStatus.SCANNED, FileStatus.EXTRACTED, FileS
 
 # statuses whose bytes no longer count against the tenant's quota
 DEAD = frozenset({FileStatus.REJECTED, FileStatus.FAILED, FileStatus.EXPIRED, FileStatus.DELETED})
+def is_delayed(rec: "FileRecord", now: float, stuck_after_s: float) -> bool:
+    """Waiting in the pipeline longer than usual (an outage or a long queue): users see "taking
+    longer than usual". Pending isn't the pipeline (the user is still sending); counted from the
+    upload's start, so a slow upload may show it a little early."""
+    return rec.status in STAGE_OF and now - rec.created_at > stuck_after_s
+
+
 # a pipeline stage, and the status its input files wait in
 STAGE_INPUT = {"scan": FileStatus.UPLOADED, "extract": FileStatus.SCANNED, "index": FileStatus.EXTRACTED}
 STAGE_OF = {status: stage for stage, status in STAGE_INPUT.items()}

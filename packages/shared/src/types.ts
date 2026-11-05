@@ -85,6 +85,8 @@ export type FileItem = {
   status: string;
   reason: string | null;
   reason_code: string | null;
+  /** waiting in the pipeline longer than usual (older APIs don't send it) */
+  delayed?: boolean;
   uploaded_by: string;
   comment: string;
   created_at: number;

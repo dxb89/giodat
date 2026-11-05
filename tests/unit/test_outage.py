@@ -369,3 +369,32 @@ def test_an_outage_flag_is_reported_even_when_nothing_waits(c):
     c.repo.clear_stage_down("extract")
     c.reconciler.run_once()
     assert metrics.STAGE_OUTAGE.value(stage="extract") == 0
+
+
+# ------------------------------------------------------------------ users see it (commit 4)
+def test_a_file_waiting_past_stuck_after_s_is_reported_delayed(c, alice):
+    # GLOSSARY-agreed wording lives in the web apps; the API only says `delayed: true`
+    rec = stuck_scan_file(c, alice)
+    c.uploads.clock = lambda: rec.created_at + c.settings.stuck_after_s + 1
+    assert c.uploads.status(alice, rec.file_id)["delayed"] is True
+    rows = c.uploads.list_files(alice)["files"]
+    assert [r["delayed"] for r in rows if r["file_id"] == rec.file_id] == [True]
+    assert c.uploads.batch_status(alice, [rec.file_id])["files"][0]["delayed"] is True
+
+
+def test_a_file_within_stuck_after_s_is_not_delayed(c, alice):
+    rec = stuck_scan_file(c, alice)
+    c.uploads.clock = lambda: rec.created_at + c.settings.stuck_after_s - 1
+    assert c.uploads.status(alice, rec.file_id)["delayed"] is False
+
+
+def test_only_files_in_processing_are_ever_delayed(c, alice):
+    # a pending upload is the user's own (still sending); a ready or failed one isn't waiting
+    from helpers import drain, init_body, upload
+
+    pending = c.uploads.init_upload(alice, init_body("p.txt", b"still being sent"), None)
+    ready = upload(c, alice, "r.txt", b"done and indexed")
+    drain(c)
+    c.uploads.clock = lambda: 10 ** 12  # far in the future
+    assert c.uploads.status(alice, pending["file_id"])["delayed"] is False
+    assert c.uploads.status(alice, ready["file_id"])["delayed"] is False

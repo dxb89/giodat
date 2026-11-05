@@ -274,6 +274,8 @@ Endpoints the web app's upload widget and file lists use:
 | `GET /v1/uploads?ids=a,b,c` | status of up to 100 files in one call: `{"files": [...], "missing": [...]}` |
 | `POST /v1/uploads/{id}/cancel` | uploader only, while `pending`. A new file disappears and its quota is released; a pending new version is dropped and the current one stays. Otherwise `409 not_pending` |
 
+**Delays are visible.** Every file response carries `delayed`: `true` while a version has waited in the pipeline (uploaded, scanned or extracted) longer than `STUCK_AFTER_S` since its upload began, during an outage or a long queue. The web app shows "Taking longer than usual: it will continue on its own". An outage never fails a file: it waits and resumes (DESIGN_LOG 23).
+
 **Rejection reasons are machine-readable.** A failed, rejected, expired or deleted version has a `reason_code` next to the human `reason`:
 
 `malware`, `type_mismatch`, `size_mismatch`, `checksum_mismatch`, `too_large`, `archive_rejected`, `part_sizes`, `extraction_failed`, `too_many_pages`, `no_text`, `expired`, `canceled`, `stuck`, `pruned`, `deleted`.
