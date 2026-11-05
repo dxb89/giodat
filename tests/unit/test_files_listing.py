@@ -4,6 +4,7 @@ from helpers import drain, init_body, make_pdf, upload
 
 from searchsvc.adapters.memory import EICAR
 from searchsvc.domain import Conflict, FileStatus, Forbidden, NotFound, ReasonCode, User, ValidationError
+from searchsvc.ending import end_version
 
 ALICE = User("alice", "acme", email="alice@acme.com")
 BOB = User("bob", "acme", email="bob@acme.com")
@@ -49,25 +50,44 @@ def test_status_groups_and_reason_codes(c):
     assert [(f["filename"], f["reason_code"]) for f in failed] == [("c-virus.txt", ReasonCode.MALWARE)]
 
 
-def test_a_file_with_a_current_version_stays_ready_while_a_new_one_is_processing_or_refused(c):
-    # GLOSSARY "Ready": a file is ready while it has a current version, even while a newer version
-    # is processing or after one was rejected; the row still shows the newer version's state
+def test_a_file_with_a_current_version_stays_ready_while_a_new_one_is_processing(c):
+    # GLOSSARY "Ready": a file is ready while it has a current version, whatever its newer versions do
     setup(c)
-    ready = c.uploads.list_files(ALICE, scope="mine", status="ready")["files"][0]
-    fid = ready["file_id"]
-    by = lambda st: names(c.uploads.list_files(ALICE, scope="mine", status=st, sort="name"))  # noqa: E731
-
+    fid = c.uploads.list_files(ALICE, scope="mine", status="ready")["files"][0]["file_id"]
     c.uploads.new_version(ALICE, fid, init_body("b-ready.txt", b"a second version, waiting"), None, None)
-    assert by("ready") == ["b-ready.txt"] and by("processing") == ["a-pending.txt"]  # v2 pending
+    assert by_status(c, "ready") == ["b-ready.txt"]
+    assert by_status(c, "processing") == ["a-pending.txt"]  # only files with nothing usable yet
 
-    resp = c.uploads.new_version(ALICE, fid, init_body("b-ready.txt", b"bad " + EICAR), None, None)
-    c.store.upload_post(resp["upload"], b"bad " + EICAR)
-    c.uploads.complete(ALICE, fid)
-    drain(c)
+
+@pytest.mark.parametrize("outcome", [FileStatus.REJECTED, FileStatus.FAILED, FileStatus.EXPIRED])
+def test_a_file_with_a_current_version_stays_ready_after_a_new_one_ended(c, outcome):
+    # ... and the row still shows the newer version's state (the web app shows "v2 failed")
+    setup(c)
+    fid = c.uploads.list_files(ALICE, scope="mine", status="ready")["files"][0]["file_id"]
+    resp = c.uploads.new_version(ALICE, fid, init_body("b-ready.txt", b"a second version"), None, None)
+    end_version(c.repo, c.settings, c.repo.get(fid, resp["version"]), [FileStatus.PENDING], outcome,
+                reason="test", reason_code="test", now=1.0)
     row = next(f for f in c.uploads.list_files(ALICE, scope="mine")["files"] if f["file_id"] == fid)
-    assert (row["version"], row["status"], row["current_version"]) == (3, "rejected", 1)
-    assert by("ready") == ["b-ready.txt"]
-    assert by("failed") == ["c-virus.txt"]  # only files with nothing usable
+    assert (row["version"], row["status"], row["current_version"]) == (2, outcome.value, 1)
+    assert by_status(c, "ready") == ["b-ready.txt"]
+    assert by_status(c, "failed") == ["c-virus.txt"]  # only files with nothing usable
+
+
+def test_a_file_with_nothing_usable_is_failed_even_after_its_last_version_was_canceled(c):
+    # v1 failed, v2 was canceled: no current version, and the latest is "deleted". The file has
+    # nothing usable, so it belongs with the failed ones (it used to match no group at all)
+    setup(c)
+    fid = c.uploads.init_upload(ALICE, init_body("e-broken.txt", b"never made it"), None)["file_id"]
+    end_version(c.repo, c.settings, c.repo.get(fid, 1), [FileStatus.PENDING], FileStatus.FAILED,
+                reason="test", reason_code="test", now=1.0)
+    c.uploads.new_version(ALICE, fid, init_body("e-broken.txt", b"another try"), None, None)
+    c.uploads.cancel(ALICE, fid)
+    assert c.repo.get(fid).status == FileStatus.DELETED and c.repo.get(fid).current_version is None
+    assert by_status(c, "failed") == ["c-virus.txt", "e-broken.txt"]
+
+
+def by_status(c, status):
+    return names(c.uploads.list_files(ALICE, scope="mine", status=status, sort="name"))
 
 
 def test_sort_search_and_pagination(c):

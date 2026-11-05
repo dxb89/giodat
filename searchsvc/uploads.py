@@ -346,7 +346,8 @@ class UploadService:
     STATUS_GROUPS: dict[str, tuple[Optional[tuple[FileStatus, ...]], bool]] = {
         "processing": ((FileStatus.PENDING, FileStatus.UPLOADED, FileStatus.SCANNED, FileStatus.EXTRACTED), False),
         "ready": (None, True),
-        "failed": ((FileStatus.REJECTED, FileStatus.FAILED, FileStatus.EXPIRED), False),
+        # deleted: an earlier version ended and the last one was canceled; nothing usable either
+        "failed": ((FileStatus.REJECTED, FileStatus.FAILED, FileStatus.EXPIRED, FileStatus.DELETED), False),
     }
 
     def list_files(self, user: User, scope: str = "all", status: Optional[str] = None, q: Optional[str] = None,
