@@ -10,13 +10,14 @@ Two facts make most recoveries simple, and one makes long outages dangerous:
   it (and the artifacts in storage). Anything derived can be rebuilt; Postgres has to be restored.
 - **Every pipeline step is idempotent.** Re-sending a message, re-running a stage or rebuilding the
   index is always safe. When in doubt, re-run.
-- **A long stall fails the files waiting behind it.** The reconciler can't tell a stage that is down
-  from messages that are lost: when nothing moves past a stage for `STUCK_AFTER_S` (15 min), it counts
-  an attempt for every file waiting there, and after `MAX_STAGE_ATTEMPTS` (3) it marks them `failed` and
-  purges their bytes (users upload again). Dead letters during the outage count too. So within about an
-  hour of a stage's dependency going down (Elasticsearch, Kafka, storage, ClamAV, the `extractor`), files
-  start failing. **For an outage that may last longer, or a planned rebuild, stop the reconciler first**
-  (`sudo docker compose stop worker-reconciler`) and start it once the dependency is back
+- **An outage doesn't fail files; stopping a stage's workers does.** When a dependency is down
+  (Elasticsearch, Kafka, storage, ClamAV, the `extractor`), the stage's workers report it and the
+  reconciler stops counting attempts for that stage: waiting files wait it out, however long, and resume on
+  their own (`StageStalled` / `StageOutageLong` fire meanwhile; files show "taking longer than usual").
+  Nothing to do but fix the dependency. **But if you stop a stage's workers on purpose** (a planned
+  rebuild), nobody reports anything: the stage's outage flag goes stale, the reconciler counts again and
+  fails the waiting files within about an hour: **stop the reconciler too**
+  (`sudo docker compose stop worker-reconciler`) and start it after the workers
   (`sudo docker compose start worker-reconciler`). That's safe: pending uploads and stuck files just wait,
   and it catches up when it starts.
 
@@ -33,6 +34,8 @@ Two facts make most recoveries simple, and one makes long outages dangerous:
 | `OutboxBacklog` | events aren't reaching Kafka | [Kafka](#kafka-down-or-its-data-lost) |
 | `PipelineDeadLetters`, `FilesFailingAfterRetries` | messages gave up | [Dead letters](#dead-letters-and-failed-files) |
 | `PipelineRetryStorm`, `StageSlow`, `ConsumerLagHigh` | a stage fails or can't keep up | [A stage is stuck or slow](#a-stage-is-stuck-or-slow) |
+| `StageStalled` | files wait at a stage and none got through for 20 min | [A stage is stuck or slow](#a-stage-is-stuck-or-slow); files wait, they don't fail |
+| `StageOutageLong` | a stage has reported a dependency down for over an hour | fix the dependency; if it works, the stage's ping is wrong (logs: "not answering") |
 | `StorageEventsLost` | storage notifications missing; the reconciler covers it | check `s3-event-adapter` / bucket notifications |
 | `HighErrorRate`, `SearchLatencyHigh` | API errors or slow search | `/readyz`, then the dependency's section |
 | `RateLimiterBackendErrors` | Redis down; limits are off (fail open) | [Redis](#redis-down) |
@@ -41,7 +44,7 @@ Two facts make most recoveries simple, and one makes long outages dangerous:
 ## Elasticsearch lost or corrupt
 
 Search and ask fail (500/503); uploads, downloads and sharing keep working, and new files queue in
-Kafka until the index is back: for about an hour, unless the reconciler is stopped (see above).
+Kafka until the index is back (the index workers report the outage: nothing fails meanwhile).
 
 1. Bring up an empty cluster.
 2. Stop the index writers and the reconciler (the rebuild can take hours, see above):
@@ -86,8 +89,8 @@ come back as records whose bytes are gone: downloads fail, and `reindex` lists t
 
 **Down:** the API keeps accepting uploads (events wait in the Postgres outbox; `OutboxBacklog` fires)
 and search keeps working; nothing moves through the pipeline. When Kafka is back the relay sends the
-backlog and the workers catch up. If it may stay down for more than about an hour, stop the
-reconciler meanwhile (see the top), or files waiting in the pipeline are marked failed.
+backlog and the workers catch up. Nothing fails meanwhile (the reconciler checks Kafka and doesn't count
+while it's down).
 
 **Data lost** (topics recreated, offsets gone): events already marked sent are gone.
 
@@ -150,8 +153,8 @@ instead (an outage then becomes a full API outage).
 
 Uploads, downloads and the pipeline stop; search still works (it reads Elasticsearch and Postgres).
 When storage is back, uploads in `pending` are finalized by the reconciler (or expire after
-`PENDING_TTL_S`), and stuck stages are re-published. If it may stay down for more than about an hour, stop
-the reconciler meanwhile (see the top); the same goes for a long ClamAV or `extractor` outage.
+`PENDING_TTL_S`), and stuck stages are re-published. Files waiting in a stage don't fail meanwhile; the same
+goes for a ClamAV or `extractor` outage.
 
 ## Rotating credentials
 
@@ -167,7 +170,6 @@ the reconciler meanwhile (see the top); the same goes for a long ClamAV or `extr
 - **Orphaned storage objects:** after a Postgres restore, or lost `files.deleted` messages, objects
   without a live record stay in storage. A sweep (list the buckets, delete keys with no live version)
   doesn't exist.
-- **Retry a failed file:** users upload again; there's no admin command. That includes files failed
-  by a long outage while the reconciler was running.
+- **Retry a failed file:** users upload again; there's no admin command.
 - **Replay the DLQ:** read it as above; republishing a message's `value` to its `source_topic` is safe
   (idempotent) but there's no command for it.

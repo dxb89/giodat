@@ -173,6 +173,10 @@ RETRY_LATENESS = Histogram("searchsvc_retry_lateness_seconds",
 OUTBOX_PUBLISHED = Counter("searchsvc_outbox_published_total", "Outbox rows published", [])
 OUTBOX_OLDEST_AGE = Gauge("searchsvc_outbox_oldest_unsent_seconds", "Age of the oldest unsent outbox row", [])
 RECONCILER_ACTIONS = Counter("searchsvc_reconciler_actions_total", "Reconciler outcomes", ["action"])
+STAGE_STALLED = Gauge("searchsvc_stage_stalled",
+                      "1 while files wait at a pipeline stage and none passed it for STUCK_AFTER_S", ["stage"])
+STAGE_OUTAGE = Gauge("searchsvc_stage_outage",
+                     "1 while a stage's workers report a dependency down (attempts aren't counted)", ["stage"])
 FILE_TRANSITIONS = Counter("searchsvc_file_transitions_total", "File status changes", ["to"])
 RATELIMIT_REJECTED = Counter("searchsvc_ratelimit_rejected_total", "Requests rejected by the rate limiter",
                              ["route", "scope"])

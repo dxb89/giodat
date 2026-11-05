@@ -252,3 +252,55 @@ def test_a_dead_letter_during_an_outage_doesnt_count(c, alice):
     c.repo.clear_stage_down("scan")
     c.reconciler.count_dead_letter(FileStatus.UPLOADED, {"file_id": rec.file_id, "version": rec.version})
     assert c.repo.get(rec.file_id).attempts == 1  # dependencies up: the file's own failure counts
+
+
+# ------------------------------------------------------------------ operators see it (commit 3)
+def test_a_stage_with_files_waiting_and_nothing_moving_is_reported_stalled(c, alice):
+    from searchsvc import metrics
+
+    rec = stuck_scan_file(c, alice)
+    c.reconciler.clock = lambda: rec.updated_at + c.settings.stuck_after_s + 1
+    c.reconciler.run_once()
+    assert metrics.STAGE_STALLED.value(stage="scan") == 1
+    assert metrics.STAGE_STALLED.value(stage="index") == 0  # nothing waits there
+
+
+def test_a_stage_working_through_a_backlog_is_not_stalled(c, alice):
+    from helpers import upload
+
+    from searchsvc import metrics
+
+    rec = stuck_scan_file(c, alice)
+    now = rec.updated_at + c.settings.stuck_after_s + 1
+    other = upload(c, alice, "other.txt", b"another file the scan stage gets through")
+    c.scan_stage.clock = lambda: now - 10  # the stage moved it on recently: a backlog, not a stall
+    c.scan_stage.handle({"file_id": other["file_id"]})
+    c.reconciler.clock = lambda: now
+    c.reconciler.run_once()
+    assert metrics.STAGE_STALLED.value(stage="scan") == 0
+
+
+def test_a_stall_clears_once_nothing_waits(c, alice):
+    from searchsvc import metrics
+
+    rec = stuck_scan_file(c, alice)
+    c.reconciler.clock = lambda: rec.updated_at + c.settings.stuck_after_s + 1
+    c.reconciler.run_once()
+    c.uploads.delete(alice, rec.file_id)
+    c.reconciler.run_once()
+    assert metrics.STAGE_STALLED.value(stage="scan") == 0
+
+
+def test_an_outage_flag_is_reported_even_when_nothing_waits(c):
+    # a ping that always fails (misconfigured) would keep the flag up while the stage works:
+    # operators must see a long-lived flag, not only stalls (the StageOutageLong alert)
+    from searchsvc import metrics
+
+    c.reconciler.clock = lambda: 5000.0
+    c.repo.mark_stage_down("extract", 4990.0, fresh_after=0.0)
+    c.reconciler.run_once()
+    assert metrics.STAGE_OUTAGE.value(stage="extract") == 1
+    assert metrics.STAGE_OUTAGE.value(stage="scan") == 0
+    c.repo.clear_stage_down("extract")
+    c.reconciler.run_once()
+    assert metrics.STAGE_OUTAGE.value(stage="extract") == 0

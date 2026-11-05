@@ -179,7 +179,11 @@ class Reconciler:
         for status, topic in self._stage_topics().items():
             stale = self.repo.list_stale(status, now - self.s.stuck_after_s, limit)
             busy = bool(stale) and self.repo.progressed_past(status, now - self.s.stuck_after_s)
-            outage = bool(stale) and (kafka_down or self._stage_down(status, now))
+            stage_down = self._stage_down(status, now)
+            metrics.STAGE_OUTAGE.set(1 if stage_down else 0, stage=STAGE_OF[status])  # long-lived: StageOutageLong
+            outage = bool(stale) and (kafka_down or stage_down)
+            # files wait and nothing moved: an outage, a dead worker or lost messages (the StageStalled alert)
+            metrics.STAGE_STALLED.set(1 if stale and not busy else 0, stage=STAGE_OF[status])
             for rec in stale:
                 counts["stuck"] += 1
                 if outage:

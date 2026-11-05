@@ -29,6 +29,20 @@ groups:
         annotations:
           summary: "Retries are sent back >60s late: worker-retrier is down or behind"
 
+      - alert: StageStalled
+        expr: max by (stage) (searchsvc_stage_stalled) == 1
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "Files wait at the {{ $labels.stage }} stage and none got through for 20m: a dependency down, its workers gone or messages lost. Files wait it out (they don't fail during an outage); see the runbook"
+
+      - alert: StageOutageLong
+        expr: max by (stage) (searchsvc_stage_outage) == 1
+        for: 1h
+        labels: {severity: ticket}
+        annotations:
+          summary: "The {{ $labels.stage }} stage has reported a dependency down for over an hour: waiting files don't fail meanwhile. Fix the dependency, or check the stage's pings if it works"
+
       - alert: FilesFailingAfterRetries
         expr: increase(searchsvc_reconciler_actions_total{action="failed"}[1h]) > 0
         labels: {severity: ticket}
