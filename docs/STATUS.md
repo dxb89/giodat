@@ -117,7 +117,8 @@ version); there is no "unlimited" value.
   pushed); the workflows need Gitea Actions enabled and a registered runner (`act_runner`, `ubuntu-latest` label).
 - **Drop `searchsvc_app`** (DESIGN_LOG 27), in a later release, once no deployment logs in through it: a migration
   that drops its privileges (`DROP OWNED BY`) and the role. Migration 008 still creates it in a new database first.
-  Remove with it: `tests/pgfixture.py`'s `REVOKE searchsvc_app` and the comparison test in `test_migrate.py`.
+  Change with it: `tests/pgfixture.py`'s `REVOKE searchsvc_app`, the comparison test and the comment in
+  `test_migrate.py`, README's "Credentials per service" step that creates `searchsvc_app`.
 
 ### Deferred until load shows a need
 
