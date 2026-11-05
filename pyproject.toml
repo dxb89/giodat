@@ -74,7 +74,8 @@ allowed-unresolved-imports = ["filer_pb2"]
 
 # pytest --cov (CI's python job): lines and branches of the service. The floor is a smoke alarm (a module added
 # untested, a big drop), not a target: raise it when coverage rises, never lower it without a reason in the commit.
-# Not counted here: the sandbox child (its own process) and the real Kafka/S3 paths (the stack tests run those).
+# Counted but not covered here (the floor's margin): the sandbox child (its own process, which coverage doesn't
+# follow), the CLI, and the real Kafka/S3 adapters (the stack tests run those).
 [tool.coverage.run]
 source = ["giodat"]
 branch = true

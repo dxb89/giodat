@@ -43,6 +43,9 @@ CI (2026-11-05): `ci.yml` green on the Gitea runner (`9ad52cb`: python incl. uni
 Postgres, javascript, adapter-lock, alerts). The runner (`act_runner` 0.6.1, one job at a time) and Gitea live
 outside the repo in `~/gitea/` on the dev VM; Gitea listens on the VM only (`127.0.0.1`), sign-ups off, jobs get
 no Docker socket. The workflows are Gitea-specific (the python job reaches its Postgres service by name).
+Coverage (2026-11-06, CI floors 85%): the Python service 88.97% (lines + branches, unit + integration on both
+repositories; uncovered mostly the CLI, the sandbox child and the real Kafka/S3 adapters, which the stack tests run),
+`packages/shared` 91.18% lines / 90.06% branches (every module counted, tested or not).
 `e2e.yml` green (2026-11-06, `2079f95`, run by hand): API e2e 30, web 13, admin 5, about 9 minutes. It runs on a
 second runner in host mode (label `vm-host`, `~/gitea/host-runner`, a user service with the VM's uv and Node),
 borrows the dev stack (project `giodat-dev`, its volumes and loaded model) and leaves it stopped; it fetches
@@ -154,6 +157,8 @@ From the design review 2026-11-02 (`docs/DESIGN_REVIEW_2026-11.md`; items 1, 2, 
 
 ## Security audits
 
+- Dependency scan (2026-11-06, `uv.lock` added pytest-cov 7.1.0 and coverage 7.17.2, dev only): pip-audit, runtime
+  and dev: none.
 - Dependency scan (2026-11-05, the rename changed both locks' project names, no version): Python none; npm only
   the known `postcss` 8.4.31 via Next 15 (`next` is listed through it), as on 2026-11-04.
 - 2026-11-04, full audit (all 12 classes, whole repo at `40376e3`, the running stack probed: the download proxy,
