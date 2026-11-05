@@ -1,6 +1,7 @@
 # Recovery runbook
 
-What to do when something breaks. Commands are for the compose stack (`sudo docker compose ...`);
+What to do when something breaks. Commands are for the compose stack (`docker compose ...`: rootless Docker on the
+dev VM; prefix `sudo` where Docker needs root, but never on the dev VM, where it reaches a different daemon);
 in production run the same `python -m giodat ...` commands as one-off jobs of the same image,
 with the same environment as the named service.
 
@@ -17,8 +18,8 @@ Two facts make most recoveries simple, and one makes long outages dangerous:
   Nothing to do but fix the dependency. **But if you stop a stage's workers on purpose** (a planned
   rebuild), nobody reports anything: the stage's outage flag goes stale, the reconciler counts again and
   fails the waiting files within about an hour: **stop the reconciler too**
-  (`sudo docker compose stop worker-reconciler`) and start it after the workers
-  (`sudo docker compose start worker-reconciler`). That's safe: pending uploads and stuck files just wait,
+  (`docker compose stop worker-reconciler`) and start it after the workers
+  (`docker compose start worker-reconciler`). That's safe: pending uploads and stuck files just wait,
   and it catches up when it starts.
 
 ## First look
@@ -27,14 +28,14 @@ Two facts make most recoveries simple, and one makes long outages dangerous:
    the others show `"ok": false` while the API keeps serving what it can.
 2. Prometheus alerts (http://localhost:9090/alerts) and the table below.
 3. Logs are JSON with a `trace_id`: grep one id to follow a file from upload to indexed
-   (`sudo docker compose logs --no-color | grep <trace_id>`).
+   (`docker compose logs --no-color | grep <trace_id>`).
 
 | Alert | Means | Go to |
 |---|---|---|
 | `OutboxBacklog` | events aren't reaching Kafka | [Kafka](#kafka-down-or-its-data-lost) |
 | `PipelineDeadLetters`, `FilesFailingAfterRetries` | messages gave up | [Dead letters](#dead-letters-and-failed-files) |
 | `PipelineRetryStorm`, `StageSlow`, `ConsumerLagHigh` | a stage fails or can't keep up | [A stage is stuck or slow](#a-stage-is-stuck-or-slow) |
-| `WorkerDown` | a worker isn't scraped for 5 min: its work stops (the reconciler: no stall alerts either) | `sudo docker compose ps`, its logs, restart it |
+| `WorkerDown` | a worker isn't scraped for 5 min: its work stops (the reconciler: no stall alerts either) | `docker compose ps`, its logs, restart it |
 | `StageStalled` | files wait at a stage and none got through for `STUCK_AFTER_S` + 5 min | [A stage is stuck or slow](#a-stage-is-stuck-or-slow); files wait, they don't fail |
 | `StageOutageLong` | a stage has reported a dependency down for over an hour | fix the dependency; if it works, the stage's ping is wrong (logs: "not answering") |
 | `StorageEventsLost` | storage notifications missing; the reconciler covers it | check `s3-event-adapter` / bucket notifications |
@@ -49,12 +50,12 @@ Kafka until the index is back (the index workers report the outage: nothing fail
 
 1. Bring up an empty cluster.
 2. Stop the index writers and the reconciler (the rebuild can take hours, see above):
-   `sudo docker compose stop worker-index worker-acl worker-deleter worker-reconciler`.
+   `docker compose stop worker-index worker-acl worker-deleter worker-reconciler`.
 3. Rebuild from Postgres + artifacts and point the `chunks` alias at it:
-   `sudo docker compose run --rm worker-index python -m giodat reindex --into chunks-v<N> --swap`
+   `docker compose run --rm worker-index python -m giodat reindex --into chunks-v<N> --swap`
    (on an empty cluster there's no alias yet: `--swap` creates it). Add `--route-by-tenant --shards N`
    if the old index was routed (`ES_ROUTE_BY_TENANT=true`).
-4. Start them again: `sudo docker compose start worker-index worker-acl worker-deleter worker-reconciler`.
+4. Start them again: `docker compose start worker-index worker-acl worker-deleter worker-reconciler`.
    Their queued messages replay idempotently.
 5. Check: `/readyz` (elasticsearch and embedder ok), `make search-eval` or a few searches.
 
@@ -95,7 +96,7 @@ while it's down).
 
 **Data lost** (topics recreated, offsets gone): events already marked sent are gone.
 
-1. Recreate the topics: `sudo docker compose run --rm init-topics`.
+1. Recreate the topics: `docker compose run --rm init-topics`.
 2. Files waiting in `uploaded` / `scanned` / `extracted` recover by themselves: the reconciler
    re-publishes their message after `STUCK_AFTER_S`.
 3. Shares and deletes are not reconciled: their index updates (`files.acl`, `files.deleted`) are lost.
@@ -108,7 +109,7 @@ A message goes to `files.dlq` after the quick retries and every retry tier (`RET
 at once for a permanent error. Read them:
 
 ```
-sudo docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh \
+docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh \
   --bootstrap-server kafka:9092 --topic files.dlq --from-beginning --timeout-ms 5000
 ```
 
@@ -125,8 +126,8 @@ dependency, a config error), then:
 ## A stage is stuck or slow
 
 - `ConsumerLagHigh` / `StageSlow` for one stage: is its worker running
-  (`sudo docker compose ps`), and what does it log?
-- **`worker-extract`:** the `extractor` must be healthy (`sudo docker compose ps extractor`). With several
+  (`docker compose ps`), and what does it log?
+- **`worker-extract`:** the `extractor` must be healthy (`docker compose ps extractor`). With several
   extract workers sharing one extractor, `--concurrency` must be at least the worker count (else
   requests are answered "busy" and retried).
 - **`worker-index` exits with "the search index holds X vectors, but the embedder is Y":** the
@@ -141,8 +142,24 @@ dependency, a config error), then:
 
 Search answers keyword-only (`giodat_search_vector_skipped_total{reason="embedder_error"}`),
 `/readyz` shows `embedder` not ok, indexing is retried. Restart it
-(`sudo docker compose restart embeddings`); it loads the model from its volume. If the volume was lost
+(`docker compose restart embeddings`); it loads the model from its volume. If the volume was lost
 it downloads the model again (~470 MB, needs internet).
+
+If that download keeps breaking ("error decoding response body", then "Could not start ORT backend"): fetch the
+file on the host, resuming, check it, and put it where the service's cache expects it (revision and checksum: the
+`embeddings` service's `--revision` in `docker-compose.yml`, the file's sha256 on Hugging Face):
+
+```bash
+R=614241f622f53c4eeff9890bdc4f31cfecc418b3; S=ca456c06b3a9505ddfd9131408916dd79290368331e7d76bb621f1cba6bc8665
+U=https://huggingface.co/intfloat/multilingual-e5-small/resolve/$R/onnx/model.onnx
+until curl -sfL -C - -o model.onnx "$U"; do sleep 5; done; echo "$S  model.onnx" | sha256sum -c -
+docker compose stop embeddings
+docker run --rm -v giodat-dev_embeddings-models:/data -v "$PWD":/src:ro busybox sh -c "
+  M=/data/models--intfloat--multilingual-e5-small; mkdir -p \$M/blobs \$M/snapshots/$R/onnx
+  rm -f \$M/blobs/$S.*; cp /src/model.onnx \$M/blobs/$S
+  ln -sf ../../../blobs/$S \$M/snapshots/$R/onnx/model.onnx"
+docker compose start embeddings   # ready in seconds: /readyz shows embedder ok
+```
 
 ## Redis down
 
