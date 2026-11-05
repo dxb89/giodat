@@ -28,6 +28,7 @@ dev = [
     "ruff>=0.17",  # lint: make lint
     "ty>=0.0.95",  # type check: make typecheck (pre-1.0: pinned exactly by uv.lock)
     "pyyaml>=6.0",  # reads docker-compose.yml in test_deploy_config.py
+    "pytest-cov>=6.0",  # the coverage floor in CI: pytest --cov
 ]
 
 [tool.uv]
@@ -70,3 +71,13 @@ include = ["giodat", "tests", "adapter"]
 [tool.ty.analysis]
 # filer_pb2: adapter/, generated from filer.proto when its image is built
 allowed-unresolved-imports = ["filer_pb2"]
+
+# pytest --cov (CI's python job): lines and branches of the service. The floor is a smoke alarm (a module added
+# untested, a big drop), not a target: raise it when coverage rises, never lower it without a reason in the commit.
+# Not counted here: the sandbox child (its own process) and the real Kafka/S3 paths (the stack tests run those).
+[tool.coverage.run]
+source = ["giodat"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 85

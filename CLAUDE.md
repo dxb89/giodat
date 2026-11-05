@@ -412,4 +412,8 @@ ask before testing at a new kind of seam: a new area or subpackage, an app's fir
   always returns the nearest documents, so browser tests check `expectNotInResults`, not "No matches.". Keep the
   full output of a failing run.
 - **Judge a run by pytest's exit code and the failing test's name**, not by grepping its output.
+- **Coverage floor** (CI): 85% for the Python service (lines + branches; `pyproject.toml`, `pytest --cov`) and for
+  `packages/shared` (lines and branches; its `test` script). A smoke alarm, not proof ("Tests prove the change" still
+  decides): raise a floor when coverage rises, never lower it without a reason in the commit. The apps have none
+  (Playwright covers them).
 - `test_migrate.py` covers the migration tool and upgrading a database with data (005's move).

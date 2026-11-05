@@ -12,7 +12,7 @@
     "./auth": "./src/auth.ts"
   },
   "scripts": {
-    "test": "tsx --test src/*.test.ts src/upload/*.test.ts",
+    "test": "tsx --test --experimental-test-coverage --test-coverage-exclude='src/**/*.test.ts' --test-coverage-exclude='src/*.test.ts' --test-coverage-lines=85 --test-coverage-branches=85 src/*.test.ts src/upload/*.test.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json"
   },
   "dependencies": {
