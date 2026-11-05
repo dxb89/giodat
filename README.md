@@ -458,7 +458,7 @@ its own values in `docker-compose.yml`.
 | HS256 dev secret | `JWT_JWKS_URL` from your IdP, RS256 |
 | SeaweedFS + `adapter/` | S3 with bucket notifications → SQS/Kafka (finalizer code unchanged) |
 | `embeddings` service on CPU (`multilingual-e5-small`) | The same server on a GPU image, or a larger model (then rebuild the index) |
-| `extractor` container (no network, read-only, rlimit'd child per request) | The same, as a sidecar per extract worker, under gVisor (`runsc`) or Firecracker |
+| `extractor` container (no network, read-only, rlimit'd child per request) | The same in its own pod (Kubernetes: a NetworkPolicy with no egress, ingress only from extract workers), under gVisor (`runsc`) or Firecracker (DESIGN_LOG 28) |
 | Dev passwords and keys in `docker-compose.yml` / `seaweedfs/s3.json` | Per-service credentials from a secret store; IAM policies per service |
 | Single Redis | Managed Redis with a replica (the limiter fails open meanwhile) |
 | `files-proxy` nginx on `:8334` | CDN on a separate registrable domain with a response-headers policy |
@@ -581,7 +581,7 @@ Scale the API with more processes or replicas. Keep `DB_POOL_MAX × processes` u
 ## Known limitations
 
 - OCR (poppler + tesseract) runs in the same rlimit'd sandbox process as text extraction, one page per call, each capped to what's left of `OCR_BUDGET_S` (and `EXTRACT_TIMEOUT_S`). A page whose OCR crashes or times out keeps its embedded text; the file is still indexed.
-- The `extractor` runs up to `--concurrency` sandboxes at once (default 1; memory: N × `EXTRACT_MEM_BYTES`). Production: one per extract worker (a sidecar). Extract workers sharing one (`--scale worker-extract=N`) need `--concurrency N`: a request that gets no slot within `EXTRACT_TIMEOUT_S` is answered "busy" and retried later. If it's down, extract messages are retried (then dead-lettered), not failed.
+- The `extractor` runs up to `--concurrency` sandboxes at once (default 1; memory: N × `EXTRACT_MEM_BYTES`). Production: its own pod or service with no egress (DESIGN_LOG 28), sized like here. Extract workers sharing one (`--scale worker-extract=N`) need `--concurrency N`: a request that gets no slot within `EXTRACT_TIMEOUT_S` is answered "busy" and retried later. If it's down, extract messages are retried (then dead-lettered), not failed.
 - OCR runs on PDF pages with under 50 characters of embedded text, and only ever adds text: it's kept when it's more than twice as long as the embedded text (a scanned page, or an image full of text). A re-read of short real text, which tesseract sometimes misreads (`z`→`2`, an extra character), is dropped, so exact search still finds the real words.
 - Chunks are 300 words (`CHUNK_WORDS`), split on whitespace; the embedding model reads 512 tokens and truncates the rest. Most European languages fit; for text without spaces between words (Chinese, Japanese, Thai) a "word" can be a whole sentence or page, so most of such a chunk isn't embedded (keyword search still finds it). Changing the chunking needs extraction to run again, not just a reindex.
 - Chunks split on whitespace, so a file without any (a base64 dump, minified JSON saved as `.txt`) is one huge chunk. Search highlights only its first 1,000,000 characters (`max_analyzed_offset`; past that Elasticsearch would fail the whole search), and the embedding model reads only its first 512 tokens.

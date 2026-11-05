@@ -124,13 +124,9 @@ version); there is no "unlimited" value.
   all of `uploads-clean`, so a worker compromise could replace a scanned file that others download. With an
   `uploads-artifacts` bucket it would only read clean files. Touches the API's dedupe copy, index, deleter and existing
   artifacts (move, or read both during a transition).
-- **The extractor on Kubernetes (decide before the k8s practice's step 3):** DESIGN_LOG 17 / README plan a sidecar per
-  extract worker, but containers in a pod share one network and a NetworkPolicy applies per pod, so a sidecar would
-  reach what `worker-extract` reaches (Kafka, storage): weaker than compose's `network_mode: none` (invariant 7).
-  Options: (a) a separate extractor pod, no egress at all, ingress only from extract workers (TCP instead of the Unix
-  socket: an extractor-protocol change, made compatibly); (b) a sidecar whose children enter an empty network
-  namespace (needs privileges or unprivileged user namespaces: not portable); (c) a sidecar with gVisor, accepting the
-  weaker isolation. Leaning (a).
+- **The extractor on Kubernetes** (decided 2026-11-06, DESIGN_LOG 28; build with the k8s practice's step 3): its own
+  pod, a NetworkPolicy with no egress and ingress only from extract workers on one port; the extractor also serves
+  TCP (compose keeps the Unix socket; serve both, switch compatibly); prove the policy by trying to connect out from it.
 - **Load tests for behaviour, not capacity** (deferred by the user 2026-11-06): (1) `make load-ingest`: a few hundred
   uploads at once, a test-only lower `STUCK_AFTER_S` so the backlog outlasts it; assert every file ends ready (none
   failed by the wait, closes the "Unverified" backlog item), no duplicates, quota adds up, `delayed` while waiting;

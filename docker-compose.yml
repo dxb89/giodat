@@ -475,8 +475,8 @@ services:
 
   # Opens the hostile files (PDF/DOCX parsing, poppler, tesseract) for worker-extract, which
   # reaches it over a Unix socket. No network, no credentials, read-only, no capabilities;
-  # each request runs in an rlimit'd child. Production: also gVisor (`runtime: runsc`), and
-  # one extractor per extract worker (a sidecar). Sharing it (`--scale worker-extract=N`)?
+  # each request runs in an rlimit'd child. Production: also gVisor (`runtime: runsc`), in its own
+  # pod with no egress (not a sidecar: DESIGN_LOG 28). Sharing it (`--scale worker-extract=N`)?
   # Raise --concurrency to N: requests beyond it are answered "busy" and retried later.
   extractor:
     build: .
