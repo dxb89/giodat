@@ -3,7 +3,7 @@ its own dependencies whether they're up, and records "stage S: dependency down" 
 isn't. The reconciler doesn't count attempts for a stage in an outage (STATUS: outages)."""
 import pytest
 
-from searchsvc.outage import STALE_AFTER_S, OutageWatch
+from searchsvc.outage import OutageWatch, stale_after_s
 
 
 def down(timeout):
@@ -35,7 +35,7 @@ def test_a_stale_flag_left_behind_starts_a_new_outage_afresh(c):
 
 # ------------------------------------------------------------------ the watch
 def watch(c, pings, now=1000.0):
-    return OutageWatch("scan", c.repo, pings, clock=lambda: now)
+    return OutageWatch("scan", c.repo, pings, stale_after=stale_after_s(c.settings), clock=lambda: now)
 
 
 def test_a_transient_failure_with_a_dependency_down_raises_the_flag(c):
@@ -76,8 +76,24 @@ def test_a_broken_flag_store_never_breaks_message_handling(c):
     assert not w.raised  # nothing was set, so a later success has nothing of its own to clear
 
 
-def test_the_freshness_window_is_five_minutes():
-    assert STALE_AFTER_S == 300
+def test_a_flag_refreshed_once_per_reconciler_round_stays_fresh(c, alice):
+    # during an outage a waiting file's message fails (and refreshes the flag) when the reconciler
+    # re-sends it, once per STUCK_AFTER_S, then dead-letters after the retry tiers; the window must
+    # outlast that gap whatever the tiers are, or counting resumes mid-outage and files fail
+    from searchsvc.domain import FileStatus
+
+    rec = stuck_scan_file(c, alice)
+    now = rec.updated_at
+    for _ in range(c.settings.max_stage_attempts + 3):
+        c.repo.mark_stage_down("scan", now, fresh_after=0.0)  # the re-sent message failed right away
+        now += c.settings.stuck_after_s + 15  # next round: nothing refreshed it since
+        c.reconciler.clock = lambda now=now: now
+        c.reconciler.run_once()
+    assert c.repo.get(rec.file_id).status == FileStatus.UPLOADED
+
+
+def test_the_freshness_window_follows_stuck_after_s(c):
+    assert stale_after_s(c.settings) == 2 * c.settings.stuck_after_s
 
 
 # ------------------------------------------------------------------ the runner calls it
@@ -218,7 +234,7 @@ def test_counting_resumes_when_nobody_refreshes_the_flag(c, alice):
 
     rec = stuck_scan_file(c, alice)
     c.repo.mark_stage_down("scan", rec.updated_at, fresh_after=0.0)  # once, then never refreshed
-    rounds(c, rec.updated_at, c.settings.max_stage_attempts + 1)
+    rounds(c, rec.updated_at, c.settings.max_stage_attempts + 3)  # stale after 2 x STUCK_AFTER_S
     assert c.repo.get(rec.file_id).status == FileStatus.FAILED
 
 
@@ -252,6 +268,55 @@ def test_a_dead_letter_during_an_outage_doesnt_count(c, alice):
     c.repo.clear_stage_down("scan")
     c.reconciler.count_dead_letter(FileStatus.UPLOADED, {"file_id": rec.file_id, "version": rec.version})
     assert c.repo.get(rec.file_id).attempts == 1  # dependencies up: the file's own failure counts
+
+
+def test_a_dead_letter_while_kafka_is_down_doesnt_count(c, alice):
+    from searchsvc.domain import FileStatus
+
+    rec = stuck_scan_file(c, alice)
+    c.reconciler.kafka_ping = down
+    c.reconciler.count_dead_letter(FileStatus.UPLOADED, {"file_id": rec.file_id, "version": rec.version})
+    assert c.repo.get(rec.file_id).attempts == 0
+
+
+def test_skipped_counting_is_logged_as_a_warning(c, alice, caplog):
+    # Conventions: every skipped step counts and logs at warning level
+    import logging
+
+    from searchsvc.domain import FileStatus
+
+    rec = stuck_scan_file(c, alice)
+    c.repo.mark_stage_down("scan", rec.updated_at, fresh_after=0.0)
+    with caplog.at_level(logging.WARNING, logger="searchsvc.finalizer"):
+        c.reconciler.clock = lambda: rec.updated_at + 1
+        c.reconciler.count_dead_letter(FileStatus.UPLOADED, {"file_id": rec.file_id, "version": rec.version})
+        c.reconciler.clock = lambda: rec.updated_at + c.settings.stuck_after_s + 1
+        c.reconciler.run_once()
+    text = " ".join(r.getMessage() for r in caplog.records if r.levelno == logging.WARNING)
+    assert "dead letter" in text and "outage" in text
+
+
+def test_kafka_is_pinged_only_when_some_file_waits(c):
+    pinged = []
+    c.reconciler.kafka_ping = lambda timeout: pinged.append(timeout)
+    c.reconciler.clock = lambda: 10_000.0
+    c.reconciler.run_once()  # nothing stale anywhere
+    assert pinged == []
+
+
+def test_a_storage_outage_doesnt_stop_the_round_or_its_stall_report(c, alice):
+    # finalizing a pending upload raises while storage is down: the round must still walk the
+    # stages, or StageStalled never fires during exactly that outage
+    from helpers import init_body
+
+    from searchsvc import metrics
+
+    rec = stuck_scan_file(c, alice)
+    c.uploads.init_upload(alice, init_body("pending.txt", b"never completed"), None)
+    c.finalizer.finalize = lambda file_id, version=None: (_ for _ in ()).throw(ConnectionError("storage down"))
+    c.reconciler.clock = lambda: rec.updated_at + max(c.settings.stuck_after_s, c.settings.reconcile_after_s) + 1
+    c.reconciler.run_once()
+    assert metrics.STAGE_STALLED.value(stage="scan") == 1
 
 
 # ------------------------------------------------------------------ operators see it (commit 3)

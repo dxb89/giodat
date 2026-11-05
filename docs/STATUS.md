@@ -119,6 +119,10 @@ version); there is no "unlimited" value.
   `uploads-artifacts` bucket it would only read clean files. Touches the API's dedupe copy, index, deleter and existing
   artifacts (move, or read both during a transition).
 - **A git remote**, so CI runs (see "Unverified").
+- **Pending uploads during an outage** (found reviewing the outage work, DESIGN_LOG 23): `Finalizer.finalize`
+  checks `expires_at` before the storage, so an upload whose storage event was lost while Kafka was down can
+  still end `expired` once its time is up, though its bytes arrived. Pending uploads aren't covered by the
+  outage flag (no stage owns them). Decide whether a lost event past its deadline should still verify.
 - **Outages fail waiting files (decision needed: changes invariant 2's promise):** the reconciler counts attempts
   while a stage's dependency is down, as if messages were lost (`finalizer.py` `progressed_past`; pinned by
   `test_reconciler_never_fails_files_waiting_in_a_backlog`), so an outage over ~`STUCK_AFTER_S` x

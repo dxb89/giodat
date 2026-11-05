@@ -14,26 +14,33 @@ import logging
 import time
 from typing import Callable, Mapping
 
+from .config import Settings
 from .ports import StageHealthRepo
 
 log = logging.getLogger(__name__)
 
 Ping = Callable[[float], None]  # raises when the dependency isn't reachable (the readiness checks' shape)
 
-# A flag counts only while refreshed this recently: if every worker of a stage is gone, nobody
-# refreshes it, and counting resumes (a dead worker is the reconciler's main case).
-STALE_AFTER_S = 300
 PING_TIMEOUT_S = 2.0
+
+
+def stale_after_s(settings: Settings) -> float:
+    """A flag counts only while refreshed this recently. During an outage a waiting file's message
+    is re-sent (and fails, refreshing the flag) at least once per STUCK_AFTER_S, so twice that always
+    outlasts the quiet gap after its retry tiers. If every worker of a stage is gone, nobody refreshes
+    it, and counting resumes (a dead worker is the reconciler's main case)."""
+    return 2 * settings.stuck_after_s
 
 
 class OutageWatch:
     """One stage worker's view: `failing()` after a transient failure, `ok()` after a success."""
 
-    def __init__(self, stage: str, repo: StageHealthRepo, pings: Mapping[str, Ping],
+    def __init__(self, stage: str, repo: StageHealthRepo, pings: Mapping[str, Ping], stale_after: float,
                  clock: Callable[[], float] = time.time):
         self.stage = stage
         self.repo = repo
         self.pings = dict(pings)
+        self.stale_after = stale_after
         self.clock = clock
         self.raised = False  # this worker set the flag: only then does a success clear it
 
@@ -43,7 +50,7 @@ class OutageWatch:
             return  # every dependency answers: the message's own problem
         try:
             now = self.clock()
-            self.repo.mark_stage_down(self.stage, now, fresh_after=now - STALE_AFTER_S)
+            self.repo.mark_stage_down(self.stage, now, fresh_after=now - self.stale_after)
             self.raised = True
             log.warning("stage %s: %s not answering; not counting attempts meanwhile",
                         self.stage, ", ".join(down))

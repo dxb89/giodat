@@ -386,4 +386,15 @@ A direction, not a rule: nothing changes until the work starts (YAGNI). Open dec
 - **Cost, accepted:** during an outage, waiting files hold quota and show as processing for as long
   as it lasts.
 
+## 24. The outage flag's freshness follows STUCK_AFTER_S (2026-11-05, changes 23)
+
+- **Changed:** 23's fixed 5-minute freshness window becomes `2 x STUCK_AFTER_S` (30 min by default).
+- **Why (code review):** during an outage only failing messages refresh the flag. A waiting file's
+  message fails when the reconciler re-sends it, through its retry tiers, then dead-letters; the next
+  re-send comes `STUCK_AFTER_S` after the last. With short tiers or a long `STUCK_AFTER_S` that quiet gap
+  outlasted 5 minutes: the flag went stale mid-outage, counting resumed and files failed. Re-sends come at
+  least once per `STUCK_AFTER_S`, so twice that always outlasts the gap; no new setting.
+- **Cost:** if every worker of a stage dies, counting resumes after 30 minutes instead of 5 (it only
+  delays failing files that are truly stuck).
+
 ## Known gaps (see docs/STATUS.md)

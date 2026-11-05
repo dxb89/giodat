@@ -15,7 +15,7 @@ from .config import Settings
 from .domain import STAGE_OF, FileRecord, FileStatus, ReasonCode, ValidationError, parse_object_key
 from .ending import end_version
 from .messages import stage_message, uploaded_message
-from .outage import STALE_AFTER_S, Ping, answers
+from .outage import Ping, answers, stale_after_s
 from .ports import FileRepo, ObjectInfo, ObjectStore, OutboxMessage, Publisher, Repo
 
 if TYPE_CHECKING:  # for annotations only
@@ -142,13 +142,18 @@ class Reconciler:
         self.kafka_ping = kafka_ping
 
     def _stage_down(self, status: FileStatus, now: float) -> bool:
-        return self.repo.stage_down_since(STAGE_OF[status], now - STALE_AFTER_S) is not None
+        return self.repo.stage_down_since(STAGE_OF[status], now - stale_after_s(self.s)) is not None
+
+    def _kafka_down(self) -> bool:
+        return self.kafka_ping is not None and not answers(self.kafka_ping)
 
     def count_dead_letter(self, status: FileStatus, payload: dict) -> None:
         """A stage gave up on this file's message (DLQ): one failed attempt. Files only
         waiting in a backlog never get here, so they're never failed for it; nor during
-        an outage of the stage's dependencies."""
-        if self._stage_down(status, self.clock()):
+        an outage (the stage's dependencies, or Kafka)."""
+        if self._stage_down(status, self.clock()) or self._kafka_down():
+            log.warning("not counting a dead letter for %s: %s is in an outage",
+                        payload.get("file_id"), STAGE_OF[status])
             return
         rec = self.repo.get(payload["file_id"], payload.get("version"))
         if rec is not None and not rec.deleted and rec.status == status:
@@ -165,7 +170,11 @@ class Reconciler:
         now = self.clock()
         for rec in self.repo.list_stale(FileStatus.PENDING, now - self.s.reconcile_after_s, limit):
             counts["checked"] += 1
-            after = self.finalizer.finalize(rec.file_id, rec.version)
+            try:
+                after = self.finalizer.finalize(rec.file_id, rec.version)
+            except Exception:  # noqa: BLE001 - e.g. storage down: the stages below must still be walked
+                log.warning("couldn't finalize %s v%s; next round", rec.file_id, rec.version, exc_info=True)
+                continue
             if after is None:
                 continue
             if after.status == FileStatus.UPLOADED:
@@ -175,13 +184,15 @@ class Reconciler:
             elif after.status == FileStatus.REJECTED:
                 counts["rejected"] += 1
 
-        kafka_down = self.kafka_ping is not None and not answers(self.kafka_ping)
+        kafka_down: Optional[bool] = None  # pinged once, and only if some file waits
         for status, topic in self._stage_topics().items():
             stale = self.repo.list_stale(status, now - self.s.stuck_after_s, limit)
             busy = bool(stale) and self.repo.progressed_past(status, now - self.s.stuck_after_s)
             stage_down = self._stage_down(status, now)
             metrics.STAGE_OUTAGE.set(1 if stage_down else 0, stage=STAGE_OF[status])  # long-lived: StageOutageLong
-            outage = bool(stale) and (kafka_down or stage_down)
+            if stale and kafka_down is None:
+                kafka_down = self._kafka_down()
+            outage = bool(stale) and (bool(kafka_down) or stage_down)
             # files wait and nothing moved: an outage, a dead worker or lost messages (the StageStalled alert)
             metrics.STAGE_STALLED.set(1 if stale and not busy else 0, stage=STAGE_OF[status])
             for rec in stale:
@@ -204,6 +215,8 @@ class Reconciler:
                 if self.repo.transition(rec.file_id, [status], status, outbox=[msg], version=rec.version,
                                         attempts=rec.attempts + (1 if counted else 0), updated_at=now):
                     counts["requeued"] += 1
+        if counts["outage"]:
+            log.warning("%d file(s) wait out an outage: not counted, not failed", counts["outage"])
         for action in ("finalized", "expired", "rejected", "requeued", "backlog", "outage", "failed"):
             if counts[action]:
                 metrics.RECONCILER_ACTIONS.inc(counts[action], action=action)

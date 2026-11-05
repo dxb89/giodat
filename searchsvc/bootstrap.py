@@ -10,7 +10,7 @@ from .config import Settings
 from .domain import STAGE_INPUT
 from .finalizer import Finalizer, Housekeeper, OutboxRelay, Reconciler
 from .identity import IdentityService
-from .outage import OutageWatch, Ping
+from .outage import OutageWatch, Ping, stale_after_s
 from .pipeline import ExtractStage, IndexStage, ScanStage
 from .search import SearchService
 from .sharing import ShareService
@@ -169,7 +169,8 @@ class Container:
         if name in STAGE_INPUT:  # pipeline stages: a dead letter counts as a failed attempt
             status = STAGE_INPUT[name]
             kw["on_dead_letter"] = lambda value: self.reconciler.count_dead_letter(status, value)
-            kw["watch"] = OutageWatch(name, self.repo, self._stage_pings(name))
+            kw["watch"] = OutageWatch(name, self.repo, self._stage_pings(name),
+                                      stale_after=stale_after_s(self.settings))
         else:
             kw["watch"] = None  # deleter, acl: their failures never fail a file
         kw.update(overrides)
