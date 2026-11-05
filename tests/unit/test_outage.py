@@ -16,14 +16,21 @@ def up(timeout):
 
 # ------------------------------------------------------------------ the flag (both repositories)
 def test_an_outage_flag_keeps_its_start_and_is_fresh_while_refreshed(c):
-    c.repo.mark_stage_down("scan", now=100.0)
-    c.repo.mark_stage_down("scan", now=160.0)  # still down: refreshed, the start stays
+    c.repo.mark_stage_down("scan", now=100.0, fresh_after=0.0)
+    c.repo.mark_stage_down("scan", now=160.0, fresh_after=0.0)  # still down: refreshed, the start stays
     assert c.repo.stage_down_since("scan", fresh_after=150.0) == 100.0
     assert c.repo.stage_down_since("scan", fresh_after=161.0) is None  # nobody refreshed it since
     assert c.repo.stage_down_since("index", fresh_after=0.0) is None
     c.repo.clear_stage_down("scan")
     assert c.repo.stage_down_since("scan", fresh_after=0.0) is None
     c.repo.clear_stage_down("scan")  # clearing twice is fine
+
+
+def test_a_stale_flag_left_behind_starts_a_new_outage_afresh(c):
+    # a dead worker's flag nobody cleared: the next outage begins now, not back then
+    c.repo.mark_stage_down("scan", now=100.0, fresh_after=0.0)
+    c.repo.mark_stage_down("scan", now=1000.0, fresh_after=700.0)  # last seen at 100: stale by now
+    assert c.repo.stage_down_since("scan", fresh_after=700.0) == 1000.0
 
 
 # ------------------------------------------------------------------ the watch
@@ -51,7 +58,7 @@ def test_a_success_clears_the_flag_this_worker_raised(c):
 
 def test_a_success_writes_nothing_unless_this_worker_raised_the_flag(c):
     # normal traffic costs no database writes; another worker's flag goes stale on its own
-    c.repo.mark_stage_down("scan", now=1000.0)
+    c.repo.mark_stage_down("scan", now=1000.0, fresh_after=0.0)
     calls = []
     real = c.repo.clear_stage_down
     c.repo.clear_stage_down = lambda stage: (calls.append(stage), real(stage))
@@ -60,11 +67,13 @@ def test_a_success_writes_nothing_unless_this_worker_raised_the_flag(c):
 
 
 def test_a_broken_flag_store_never_breaks_message_handling(c):
-    def boom(stage, now):
+    def boom(stage, now, fresh_after):
         raise RuntimeError("database away")
 
     c.repo.mark_stage_down = boom
-    watch(c, {"clamav": down}).failing()  # logged, not raised
+    w = watch(c, {"clamav": down})
+    w.failing()  # logged, not raised
+    assert not w.raised  # nothing was set, so a later success has nothing of its own to clear
 
 
 def test_the_freshness_window_is_five_minutes():
@@ -93,11 +102,34 @@ def test_the_stage_runner_reports_success_and_transient_failure(c, raises, expec
             raise raises
 
     rec = Recorder()
-    runner = c.stage_runner("scan", consumer=MemoryConsumer(c.bus, []), quick_retries=0,
-                            sleep=lambda s: None, watch=rec)
+    runner = c.stage_runner("scan", consumer=MemoryConsumer(c.bus, []), quick_retries=2,
+                            sleep=lambda s: None, watch=rec)  # failing() once per message, not per retry
     runner.handler = handler
     runner.process(Message(topic=c.settings.topics.uploaded, key="f", value={"file_id": "f"}))
     assert rec.events == expected
+
+
+@pytest.mark.parametrize("raises,outcome", [(None, "ok"), (ConnectionError("blip"), "retry")])
+def test_a_broken_watch_never_changes_what_happens_to_the_message(c, raises, outcome):
+    # the watch is advice: a success stays a success, a failure still gets its retry
+    from searchsvc.adapters.memory import MemoryConsumer
+    from searchsvc.ports import Message
+
+    class Broken:
+        def ok(self):
+            raise RuntimeError("watch broke")
+
+        def failing(self):
+            raise RuntimeError("watch broke")
+
+    def handler(value):
+        if raises:
+            raise raises
+
+    runner = c.stage_runner("scan", consumer=MemoryConsumer(c.bus, []), quick_retries=0,
+                            sleep=lambda s: None, watch=Broken())
+    runner.handler = handler
+    assert runner.process(Message(topic=c.settings.topics.uploaded, key="f", value={"file_id": "f"})) == outcome
 
 
 def test_a_permanent_error_is_not_an_outage(c):
@@ -120,6 +152,16 @@ def test_a_permanent_error_is_not_an_outage(c):
                                         ("index", {"storage", "elasticsearch"})])
 def test_each_pipeline_stage_watches_its_own_dependencies(c, stage, deps):
     assert set(c.stage_runner(stage).watch.pings) == deps
+
+
+@pytest.mark.parametrize("stage,bucket", [("scan", "untrusted_bucket"), ("extract", "clean_bucket"),
+                                          ("index", "clean_bucket")])
+def test_each_stage_pings_storage_on_the_bucket_it_reads(c, stage, bucket):
+    # its storage key reaches only its own buckets: a ping elsewhere would always "fail"
+    asked = []
+    c.store.ping = lambda timeout, b: asked.append(b)
+    c.stage_runner(stage).watch.pings["storage"](1.0)
+    assert asked == [getattr(c.settings, bucket)]
 
 
 def test_the_deleter_and_the_acl_worker_watch_nothing(c):
@@ -154,7 +196,7 @@ def test_a_long_outage_never_fails_a_waiting_file(c, alice):
     rec = stuck_scan_file(c, alice)
     sent = len(c.repo.fetch_outbox())
     rounds(c, rec.updated_at, c.settings.max_stage_attempts + 5,
-           flag=lambda now: c.repo.mark_stage_down("scan", now - 10))  # ClamAV down all along
+           flag=lambda now: c.repo.mark_stage_down("scan", now - 10, fresh_after=0.0))  # ClamAV down all along
     after = c.repo.get(rec.file_id)
     assert after.status == FileStatus.UPLOADED and after.attempts == 0
     assert len(c.repo.fetch_outbox()) > sent  # still re-sent each round, in case it really was lost
@@ -166,7 +208,7 @@ def test_a_file_already_at_its_limit_doesnt_fail_during_an_outage_either(c, alic
     rec = stuck_scan_file(c, alice)
     c.repo.transition(rec.file_id, [FileStatus.UPLOADED], FileStatus.UPLOADED, version=rec.version,
                       attempts=c.settings.max_stage_attempts)
-    rounds(c, rec.updated_at, 3, flag=lambda now: c.repo.mark_stage_down("scan", now - 10))
+    rounds(c, rec.updated_at, 3, flag=lambda now: c.repo.mark_stage_down("scan", now - 10, fresh_after=0.0))
     assert c.repo.get(rec.file_id).status == FileStatus.UPLOADED
 
 
@@ -175,7 +217,7 @@ def test_counting_resumes_when_nobody_refreshes_the_flag(c, alice):
     from searchsvc.domain import FileStatus
 
     rec = stuck_scan_file(c, alice)
-    c.repo.mark_stage_down("scan", rec.updated_at)  # once, then never refreshed
+    c.repo.mark_stage_down("scan", rec.updated_at, fresh_after=0.0)  # once, then never refreshed
     rounds(c, rec.updated_at, c.settings.max_stage_attempts + 1)
     assert c.repo.get(rec.file_id).status == FileStatus.FAILED
 
@@ -185,7 +227,7 @@ def test_an_outage_of_one_stage_doesnt_pause_the_others(c, alice):
 
     rec = stuck_scan_file(c, alice)
     rounds(c, rec.updated_at, c.settings.max_stage_attempts + 1,
-           flag=lambda now: c.repo.mark_stage_down("index", now - 10))  # index down, scan stuck
+           flag=lambda now: c.repo.mark_stage_down("index", now - 10, fresh_after=0.0))  # index down, scan stuck
     assert c.repo.get(rec.file_id).status == FileStatus.FAILED
 
 
@@ -204,7 +246,7 @@ def test_a_dead_letter_during_an_outage_doesnt_count(c, alice):
 
     rec = stuck_scan_file(c, alice)
     c.reconciler.clock = lambda: rec.updated_at + 1
-    c.repo.mark_stage_down("scan", rec.updated_at)
+    c.repo.mark_stage_down("scan", rec.updated_at, fresh_after=0.0)
     c.reconciler.count_dead_letter(FileStatus.UPLOADED, {"file_id": rec.file_id, "version": rec.version})
     assert c.repo.get(rec.file_id).attempts == 0
     c.repo.clear_stage_down("scan")

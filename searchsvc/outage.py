@@ -42,7 +42,8 @@ class OutageWatch:
         if not down:
             return  # every dependency answers: the message's own problem
         try:
-            self.repo.mark_stage_down(self.stage, self.clock())
+            now = self.clock()
+            self.repo.mark_stage_down(self.stage, now, fresh_after=now - STALE_AFTER_S)
             self.raised = True
             log.warning("stage %s: %s not answering; not counting attempts meanwhile",
                         self.stage, ", ".join(down))

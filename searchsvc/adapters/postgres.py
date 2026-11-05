@@ -104,10 +104,12 @@ class PostgresRepo:
             conn.execute("SELECT 1").fetchone()
 
     # ---------------------------------------------------------------- stage outages
-    def mark_stage_down(self, stage: str, now: float) -> None:
+    def mark_stage_down(self, stage: str, now: float, fresh_after: float) -> None:
         with self.pool.connection() as conn:
             conn.execute("INSERT INTO stage_outages (stage, down_since, seen_at) VALUES (%s, %s, %s) "
-                         "ON CONFLICT (stage) DO UPDATE SET seen_at = EXCLUDED.seen_at", (stage, now, now))
+                         "ON CONFLICT (stage) DO UPDATE SET seen_at = EXCLUDED.seen_at, down_since = CASE "
+                         "WHEN stage_outages.seen_at > %s THEN stage_outages.down_since "
+                         "ELSE EXCLUDED.down_since END", (stage, now, now, fresh_after))
 
     def clear_stage_down(self, stage: str) -> None:
         with self.pool.connection() as conn:

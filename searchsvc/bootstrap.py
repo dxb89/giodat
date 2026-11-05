@@ -10,7 +10,7 @@ from .config import Settings
 from .domain import STAGE_INPUT
 from .finalizer import Finalizer, Housekeeper, OutboxRelay, Reconciler
 from .identity import IdentityService
-from .outage import OutageWatch
+from .outage import OutageWatch, Ping
 from .pipeline import ExtractStage, IndexStage, ScanStage
 from .search import SearchService
 from .sharing import ShareService
@@ -175,7 +175,7 @@ class Container:
         kw.update(overrides)
         return StageRunner(name, consumer, handler, self.bus, s.topics.dlq, **kw)
 
-    def _stage_pings(self, name: str) -> dict:
+    def _stage_pings(self, name: str) -> dict[str, Ping]:
         """What a stage depends on, pinged when a message fails transiently. Storage is pinged on the
         bucket the stage reads (its key reaches only its buckets). The embedder isn't a dependency
         that stalls: without it files are indexed keyword-only."""

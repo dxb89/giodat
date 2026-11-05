@@ -54,12 +54,17 @@ class S3ObjectStore:
         # content never runs with your app's cookies or origin
         self.download_presigner = boto3.client(
             "s3", endpoint_url=download_endpoint or public_endpoint, **common)
+        # pings run inside message handling (outage checks) and readiness: short limits, one try,
+        # not the main client's 30 s x 5 retries (invariant 2: nothing slow in a handler)
+        ping_cfg = cfg.merge(Config(connect_timeout=2, read_timeout=2,
+                                    retries={"total_max_attempts": 1, "mode": "standard"}))
+        self.ping_client = boto3.client("s3", endpoint_url=endpoint, **{**common, "config": ping_cfg})
         from botocore.exceptions import ClientError
         self._ClientError = ClientError
 
     def ping(self, timeout: float, bucket: str) -> None:
-        """Readiness: storage answers for the upload bucket (client timeouts apply)."""
-        self.client.head_bucket(Bucket=bucket)
+        """Does storage answer for `bucket`? At most a few seconds (its own client's limits)."""
+        self.ping_client.head_bucket(Bucket=bucket)
 
     def _code(self, exc: Any) -> str:
         return str(exc.response.get("Error", {}).get("Code", ""))

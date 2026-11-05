@@ -208,9 +208,10 @@ class MemoryRepo:
             raise ConnectionError(f"{type(self).__name__} is down")
 
     # ---------------------------------------------------------------- stage outages
-    def mark_stage_down(self, stage: str, now: float) -> None:
+    def mark_stage_down(self, stage: str, now: float, fresh_after: float) -> None:
         with self.lock:
-            since = self.stage_outages.get(stage, (now, now))[0]
+            row = self.stage_outages.get(stage)
+            since = row[0] if row and row[1] > fresh_after else now
             self.stage_outages[stage] = (since, now)
 
     def clear_stage_down(self, stage: str) -> None:

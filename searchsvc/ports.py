@@ -240,8 +240,9 @@ class AuditRepo(Protocol):
 class StageHealthRepo(Protocol):
     """Outage flags, one per pipeline stage: "a dependency of this stage is down since T"."""
 
-    def mark_stage_down(self, stage: str, now: float) -> None:
-        """Set or refresh the flag; a refresh keeps the earliest start."""
+    def mark_stage_down(self, stage: str, now: float, fresh_after: float) -> None:
+        """Set or refresh the flag. A refresh keeps the start of the current outage; a flag last
+        seen at or before `fresh_after` (stale, left behind) starts a new one at `now`."""
         ...
 
     def clear_stage_down(self, stage: str) -> None: ...
@@ -323,6 +324,10 @@ class ScanResult:
 class Scanner(Protocol):
     def scan(self, chunks: Iterable[bytes]) -> ScanResult: ...
 
+    def ping(self, timeout: float) -> None:
+        """Raises when the scanner doesn't answer (outage checks)."""
+        ...
+
 
 @dataclass
 class ExtractResult:
@@ -332,6 +337,10 @@ class ExtractResult:
 
 
 class Extractor(Protocol):
+    def ping(self, timeout: float) -> None:
+        """Raises when the extractor isn't there (outage checks)."""
+        ...
+
     def extract(self, data: bytes, mime: str, max_pages: Optional[int] = None) -> ExtractResult:
         """Past `max_pages`, returns the count without extracting (a long PDF would run out the timeout)."""
         ...

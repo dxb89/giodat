@@ -99,9 +99,6 @@ class StageRunner:
             calls += 1
             try:
                 self.handler(value)
-                if self.watch is not None:
-                    self.watch.ok()
-                return "ok"
             except PermanentError as exc:
                 self._dead_letter(msg, value, exc, meta, calls)
                 return "dlq"
@@ -110,8 +107,18 @@ class StageRunner:
                 if quick < self.quick_retries:
                     metrics.STAGE_RETRIES.inc(stage=self.name, kind="quick")
                     self.sleep(self.quick_backoff_s * (2 ** quick))
+            else:
+                if self.watch is not None:
+                    try:
+                        self.watch.ok()
+                    except Exception:  # noqa: BLE001 - the message succeeded; a watch never changes that
+                        log.warning("%s: watch.ok failed", self.name, exc_info=True)
+                return "ok"
         if self.watch is not None:
-            self.watch.failing()  # is a dependency down? (pings; at most once per failed message)
+            try:
+                self.watch.failing()  # is a dependency down? (pings; at most once per failed message)
+            except Exception:  # noqa: BLE001 - the retry below must happen whatever the watch does
+                log.warning("%s: watch.failing failed", self.name, exc_info=True)
         return self._schedule_retry(msg, value, error, meta, calls)
 
     def _schedule_retry(self, msg: Message, value: dict, error: BaseException, meta: dict, calls: int) -> str:

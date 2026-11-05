@@ -61,8 +61,19 @@ def test_clamd_found():
     assert not result.clean and result.signature == "Eicar-Signature"
 
 
+def test_the_storage_ping_is_bounded_whatever_the_main_clients_limits():
+    # stage workers ping storage inside message handling (invariant 2: nothing slow there);
+    # the main client waits up to 30 s and retries 5 times, the ping client doesn't
+    from searchsvc.adapters.s3 import S3ObjectStore
+
+    store = S3ObjectStore("http://127.0.0.1:9", "http://127.0.0.1:9", "key", "secret", "us-east-1")
+    cfg = store.ping_client.meta.config
+    assert (cfg.connect_timeout, cfg.read_timeout) == (2, 2)
+    assert cfg.retries["total_max_attempts"] == 1
+
+
 def test_clamd_ping_answers_pong_and_fails_when_clamd_is_away():
-    # the outage watch asks clamd itself whether it's up (GLOSSARY-free: an ops check)
+    # the scan stage's outage check asks clamd itself whether it's up
     srv = socket.socket()
     srv.bind(("127.0.0.1", 0))
     srv.listen(1)
