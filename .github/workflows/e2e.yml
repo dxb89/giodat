@@ -17,14 +17,14 @@ jobs:
     runs-on: vm-host
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: astral-sh/setup-uv@v5
-        with:
-          version: "0.11.32"
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
+      # no marketplace actions: fetching them from GitHub hangs or breaks on this network, and the VM has the tools
+      - name: Check out (from this Gitea)
+        run: |
+          git init -q .
+          git fetch -q --depth 50 "${{ github.server_url }}/${{ github.repository }}.git" "${{ github.ref }}"
+          git checkout -q "${{ github.sha }}"
+      - name: Tools on the VM
+        run: uv --version && node --version && docker compose version --short
 
       - name: Start the stack
         run: docker compose up -d --build
@@ -60,25 +60,12 @@ jobs:
         env:
           CI: "true"
 
-      - name: Upload Playwright report (traces, videos, screenshots)
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v3  # Gitea's artifact server speaks v3
-        with:
-          name: playwright-report
-          path: apps/web/playwright-report/
-          retention-days: 14
-
       - name: Stack logs on failure
         if: failure()
-        run: docker compose logs --no-color --timestamps > stack-logs.txt
-      - uses: actions/upload-artifact@v3
-        if: failure()
-        with:
-          name: stack-logs
-          path: stack-logs.txt
+        run: docker compose logs --no-color --timestamps --tail 200
 
       # the stack ran from this job's checkout, which the runner deletes: stop it rather than leave containers
       # mounting files that are gone (volumes and the loaded model stay)
       - name: Leave the dev stack stopped
         if: always()
-        run: docker compose down
+        run: docker compose -p giodat-dev down  # by project name: works even if the checkout failed
