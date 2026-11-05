@@ -115,8 +115,9 @@ version); there is no "unlimited" value.
 - **A git remote**, so CI runs (see "Unverified").
 - **Rename to Giodat, stateful names** (DESIGN_LOG 26), once, when the platform goes public: the Postgres role
   and login (`searchsvc_app`, `searchsvc`: a new migration), Kafka group ids `searchsvc-*` (offsets: drain first) and
-  the alert rules that match them, the dev JWT issuer/audience, the OIDC client ids and access-token audience, the migration lock key, the
-  browser's IndexedDB name and auth message/channel (open tabs), the compose project (follows the directory).
+  the alert rules that match them, the dev JWT issuer/audience, the OIDC client ids and access-token audience, the
+  migration lock key, the browser's IndexedDB name and auth message/channel (open tabs), the compose project
+  (follows the directory).
 
 ### Deferred until load shows a need
 

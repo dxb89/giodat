@@ -1,6 +1,10 @@
-"""Static checks on the deploy config (compose files, seaweedfs/s3.json, alert rules): each service gets only the
-credentials it needs (design review #1), so a compromised worker can't mint tokens,
-use the LLM key, or read buckets it has no business in; shared values agree; kept names stay kept (DESIGN_LOG 26)."""
+"""Checks on the deploy config (compose files, seaweedfs/s3.json, the ES mapping, lifecycle and alert rules):
+- each service gets only the credentials it needs (design review #1), so a compromised worker can't mint tokens,
+  use the LLM key, or read buckets it has no business in; the extractor that opens hostile files is isolated;
+- the setup keeps its promises: the index init never touches a live alias, the quarantine expires;
+- values two places share agree (embedding model, sandbox limits, upload limit, dev tokens, retry topics, the lag
+  alert's groups);
+- the names kept until the public rename stay kept, in the config and in the workers' wiring (DESIGN_LOG 26)."""
 import json
 from pathlib import Path
 
