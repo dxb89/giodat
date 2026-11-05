@@ -34,7 +34,7 @@ Two facts make most recoveries simple, and one makes long outages dangerous:
 | `OutboxBacklog` | events aren't reaching Kafka | [Kafka](#kafka-down-or-its-data-lost) |
 | `PipelineDeadLetters`, `FilesFailingAfterRetries` | messages gave up | [Dead letters](#dead-letters-and-failed-files) |
 | `PipelineRetryStorm`, `StageSlow`, `ConsumerLagHigh` | a stage fails or can't keep up | [A stage is stuck or slow](#a-stage-is-stuck-or-slow) |
-| `WorkerDown` | a worker isn't scraped for 5 min: its stage stops (the reconciler: no stall alerts either) | `sudo docker compose ps`, its logs, restart it |
+| `WorkerDown` | a worker isn't scraped for 5 min: its work stops (the reconciler: no stall alerts either) | `sudo docker compose ps`, its logs, restart it |
 | `StageStalled` | files wait at a stage and none got through for `STUCK_AFTER_S` + 5 min | [A stage is stuck or slow](#a-stage-is-stuck-or-slow); files wait, they don't fail |
 | `StageOutageLong` | a stage has reported a dependency down for over an hour | fix the dependency; if it works, the stage's ping is wrong (logs: "not answering") |
 | `StorageEventsLost` | storage notifications missing; the reconciler covers it | check `s3-event-adapter` / bucket notifications |

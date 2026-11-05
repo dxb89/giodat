@@ -373,7 +373,7 @@ def test_an_outage_flag_is_reported_even_when_nothing_waits(c):
 
 # ------------------------------------------------------------------ users see it (commit 4)
 def test_a_file_waiting_past_stuck_after_s_is_reported_delayed(c, alice):
-    # GLOSSARY-agreed wording lives in the web apps; the API only says `delayed: true`
+    # the wording lives in packages/shared (DELAYED_MESSAGE); the API only says `delayed: true`
     rec = stuck_scan_file(c, alice)
     c.uploads.clock = lambda: rec.created_at + c.settings.stuck_after_s + 1
     assert c.uploads.status(alice, rec.file_id)["delayed"] is True
@@ -392,12 +392,16 @@ def test_only_files_in_processing_are_ever_delayed(c, alice):
     # a pending upload is the user's own (still sending); a ready or failed one isn't waiting
     from helpers import drain, init_body, upload
 
+    from searchsvc.adapters.memory import EICAR
+
     pending = c.uploads.init_upload(alice, init_body("p.txt", b"still being sent"), None)
     ready = upload(c, alice, "r.txt", b"done and indexed")
+    failed = upload(c, alice, "f.txt", b"bad " + EICAR)
     drain(c)
+    assert c.repo.get(failed["file_id"]).status.value == "rejected"
     c.uploads.clock = lambda: 10 ** 12  # far in the future
-    assert c.uploads.status(alice, pending["file_id"])["delayed"] is False
-    assert c.uploads.status(alice, ready["file_id"])["delayed"] is False
+    for fid in (pending["file_id"], ready["file_id"], failed["file_id"]):
+        assert c.uploads.status(alice, fid)["delayed"] is False
 
 
 # ------------------------------------------------------------------ code-review follow-up of commit 3
@@ -430,6 +434,20 @@ def test_a_remembered_stall_clears_when_the_stage_moves_again(c, alice):
     other = upload(c, alice, "moving.txt", b"the scan stage works again")
     c.scan_stage.clock = lambda: now + 5
     c.scan_stage.handle({"file_id": other["file_id"]})
+    c.reconciler.clock = lambda: now + 15
+    c.reconciler.run_once()
+    assert metrics.STAGE_STALLED.value(stage="scan") == 0
+
+
+def test_a_remembered_stall_clears_when_nothing_waits_any_more(c, alice):
+    from searchsvc import metrics
+
+    rec = stuck_scan_file(c, alice)
+    now = rec.updated_at + c.settings.stuck_after_s + 1
+    c.reconciler.clock = lambda: now
+    c.reconciler.run_once()
+    assert metrics.STAGE_STALLED.value(stage="scan") == 1
+    c.uploads.delete(alice, rec.file_id)  # the only waiting file goes: nothing waits at the scan stage
     c.reconciler.clock = lambda: now + 15
     c.reconciler.run_once()
     assert metrics.STAGE_STALLED.value(stage="scan") == 0

@@ -141,7 +141,9 @@ class Reconciler:
         self.clock = clock
         self.kafka_ping = kafka_ping
         # stages seen stalled, remembered across rounds: a re-sent file isn't "stale" again for
-        # STUCK_AFTER_S, but the stall goes on until something moves past the stage or nothing waits
+        # STUCK_AFTER_S, but the stall goes on until something moves past the stage or nothing waits.
+        # In memory: a restarted reconciler sees the stall again within STUCK_AFTER_S, so StageStalled
+        # may page that much later after a restart (WorkerDown covers the reconciler's own death).
         self._stalled: dict[str, bool] = {}
 
     def _stage_down(self, status: FileStatus, now: float) -> bool:

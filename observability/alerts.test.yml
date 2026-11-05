@@ -100,4 +100,4 @@ tests:
         exp_alerts:
           - exp_labels: {severity: page, job: workers, instance: "worker-reconciler:9100"}
             exp_annotations:
-              summary: "worker-reconciler:9100 is down: its stage stops (and if it's the reconciler, so do the stall alerts and the pipeline's safety net)"
+              summary: "worker-reconciler:9100 is down: its work stops (and if it's the reconciler, so do the stall alerts and the pipeline's safety net)"

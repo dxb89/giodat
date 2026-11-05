@@ -127,6 +127,11 @@ version); there is no "unlimited" value.
   checks `expires_at` before the storage, so an upload whose storage event was lost while Kafka was down can
   still end `expired` once its time is up, though its bytes arrived. Pending uploads aren't covered by the
   outage flag (no stage owns them). Decide whether a lost event past its deadline should still verify.
+
+### Deferred until load shows a need
+
+From the design review 2026-11-02 (`docs/DESIGN_REVIEW_2026-11.md`; items 1, 2, 3, 5 and 8 are done):
+
 - 4: partition the audit log. 6: PgBouncer / a read replica. 7: shared identity invalidation, a Redis refresh
   cache (it would also remove the need for sticky sessions, see "Unverified": OIDC), purge as a job.
 - 9, smaller points: distributed tracing (OpenTelemetry; trace ids exist in logs and messages only); sharing
