@@ -140,9 +140,24 @@ class Reconciler:
         self.finalizer = finalizer
         self.clock = clock
         self.kafka_ping = kafka_ping
+        # stages seen stalled, remembered across rounds: a re-sent file isn't "stale" again for
+        # STUCK_AFTER_S, but the stall goes on until something moves past the stage or nothing waits
+        self._stalled: dict[str, bool] = {}
 
     def _stage_down(self, status: FileStatus, now: float) -> bool:
         return self.repo.stage_down_since(STAGE_OF[status], now - stale_after_s(self.s)) is not None
+
+    def _stall(self, status: FileStatus, now: float, stale: list, busy: bool) -> bool:
+        stage = STAGE_OF[status]
+        if stale:
+            stalled = not busy
+        elif self._stalled.get(stage):  # remembered: still stalled while files wait and nothing moves
+            stalled = bool(self.repo.list_stale(status, now, 1)) and \
+                not self.repo.progressed_past(status, now - self.s.stuck_after_s)
+        else:
+            stalled = False
+        self._stalled[stage] = stalled
+        return stalled
 
     def _kafka_down(self) -> bool:
         return self.kafka_ping is not None and not answers(self.kafka_ping)
@@ -166,13 +181,14 @@ class Reconciler:
 
     def run_once(self, limit: int = 500) -> dict[str, int]:
         counts = {"checked": 0, "finalized": 0, "expired": 0, "rejected": 0,
-                  "stuck": 0, "backlog": 0, "outage": 0, "requeued": 0, "failed": 0}
+                  "stuck": 0, "backlog": 0, "outage": 0, "requeued": 0, "failed": 0, "finalize_error": 0}
         now = self.clock()
         for rec in self.repo.list_stale(FileStatus.PENDING, now - self.s.reconcile_after_s, limit):
             counts["checked"] += 1
             try:
                 after = self.finalizer.finalize(rec.file_id, rec.version)
             except Exception:  # noqa: BLE001 - e.g. storage down: the stages below must still be walked
+                counts["finalize_error"] += 1
                 log.warning("couldn't finalize %s v%s; next round", rec.file_id, rec.version, exc_info=True)
                 continue
             if after is None:
@@ -194,7 +210,7 @@ class Reconciler:
                 kafka_down = self._kafka_down()
             outage = bool(stale) and (bool(kafka_down) or stage_down)
             # files wait and nothing moved: an outage, a dead worker or lost messages (the StageStalled alert)
-            metrics.STAGE_STALLED.set(1 if stale and not busy else 0, stage=STAGE_OF[status])
+            metrics.STAGE_STALLED.set(1 if self._stall(status, now, stale, busy) else 0, stage=STAGE_OF[status])
             for rec in stale:
                 counts["stuck"] += 1
                 if outage:
@@ -217,7 +233,8 @@ class Reconciler:
                     counts["requeued"] += 1
         if counts["outage"]:
             log.warning("%d file(s) wait out an outage: not counted, not failed", counts["outage"])
-        for action in ("finalized", "expired", "rejected", "requeued", "backlog", "outage", "failed"):
+        for action in ("finalized", "expired", "rejected", "requeued", "backlog", "outage", "failed",
+                       "finalize_error"):
             if counts[action]:
                 metrics.RECONCILER_ACTIONS.inc(counts[action], action=action)
         return counts

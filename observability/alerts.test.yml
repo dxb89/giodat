@@ -63,7 +63,7 @@ tests:
         exp_alerts:
           - exp_labels: {severity: page, stage: scan}
             exp_annotations:
-              summary: "Files wait at the scan stage and none got through for 20m: a dependency down, its workers gone or messages lost. Files wait it out (they don't fail during an outage); see the runbook"
+              summary: "Files wait at the scan stage and none got through for STUCK_AFTER_S + 5m: a dependency down, its workers gone or messages lost. Files wait it out (they don't fail during an outage); see the runbook"
 
   - interval: 5m
     input_series:
@@ -83,3 +83,21 @@ tests:
           - exp_labels: {severity: ticket, stage: extract}
             exp_annotations:
               summary: "The extract stage has reported a dependency down for over an hour: waiting files don't fail meanwhile. Fix the dependency, or check the stage's pings if it works"
+
+  - interval: 1m
+    input_series:
+      # the reconciler dies and stays down; the scan worker blips for 2 minutes
+      - series: 'up{job="workers", instance="worker-reconciler:9100"}'
+        values: '1 1 0x15'
+      - series: 'up{job="workers", instance="worker-scan:9100"}'
+        values: '1 0 0 1x14'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: WorkerDown
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: WorkerDown
+        exp_alerts:
+          - exp_labels: {severity: page, job: workers, instance: "worker-reconciler:9100"}
+            exp_annotations:
+              summary: "worker-reconciler:9100 is down: its stage stops (and if it's the reconciler, so do the stall alerts and the pipeline's safety net)"

@@ -26,8 +26,9 @@ PING_TIMEOUT_S = 2.0
 
 def stale_after_s(settings: Settings) -> float:
     """A flag counts only while refreshed this recently. During an outage a waiting file's message
-    is re-sent (and fails, refreshing the flag) at least once per STUCK_AFTER_S, so twice that always
-    outlasts the quiet gap after its retry tiers. If every worker of a stage is gone, nobody refreshes
+    is re-sent (and fails, refreshing the flag) once per STUCK_AFTER_S plus the reconciler's interval,
+    so twice STUCK_AFTER_S outlasts the quiet gap after its retry tiers while the interval stays below
+    STUCK_AFTER_S (compose: 15 s against 900 s). If every worker of a stage is gone, nobody refreshes
     it, and counting resumes (a dead worker is the reconciler's main case)."""
     return 2 * settings.stuck_after_s
 

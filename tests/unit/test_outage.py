@@ -398,3 +398,52 @@ def test_only_files_in_processing_are_ever_delayed(c, alice):
     c.uploads.clock = lambda: 10 ** 12  # far in the future
     assert c.uploads.status(alice, pending["file_id"])["delayed"] is False
     assert c.uploads.status(alice, ready["file_id"])["delayed"] is False
+
+
+# ------------------------------------------------------------------ code-review follow-up of commit 3
+def test_a_stall_is_reported_round_after_round_while_it_lasts(c, alice):
+    # each round re-sends the stuck file (updated_at = now), so it isn't "stale" again for
+    # STUCK_AFTER_S: the stall must be remembered across rounds, or StageStalled never fires
+    from searchsvc import metrics
+
+    rec = stuck_scan_file(c, alice)
+    seen = []
+    now = rec.updated_at + c.settings.stuck_after_s + 1
+    for _ in range(4):
+        c.reconciler.clock = lambda now=now: now
+        c.reconciler.run_once()
+        seen.append(metrics.STAGE_STALLED.value(stage="scan"))
+        now += 15  # compose runs it every 15 s
+    assert seen == [1, 1, 1, 1]
+
+
+def test_a_remembered_stall_clears_when_the_stage_moves_again(c, alice):
+    from helpers import upload
+
+    from searchsvc import metrics
+
+    rec = stuck_scan_file(c, alice)
+    now = rec.updated_at + c.settings.stuck_after_s + 1
+    c.reconciler.clock = lambda: now
+    c.reconciler.run_once()
+    assert metrics.STAGE_STALLED.value(stage="scan") == 1
+    other = upload(c, alice, "moving.txt", b"the scan stage works again")
+    c.scan_stage.clock = lambda: now + 5
+    c.scan_stage.handle({"file_id": other["file_id"]})
+    c.reconciler.clock = lambda: now + 15
+    c.reconciler.run_once()
+    assert metrics.STAGE_STALLED.value(stage="scan") == 0
+
+
+def test_a_failed_finalize_is_counted(c, alice):
+    # Conventions: every skipped step counts (and logs)
+    from helpers import init_body
+
+    from searchsvc import metrics
+
+    before = metrics.RECONCILER_ACTIONS.value(action="finalize_error")
+    resp = c.uploads.init_upload(alice, init_body("pending.txt", b"never completed"), None)
+    c.finalizer.finalize = lambda file_id, version=None: (_ for _ in ()).throw(ConnectionError("storage down"))
+    c.reconciler.clock = lambda: c.repo.get(resp["file_id"]).created_at + c.settings.reconcile_after_s + 1
+    assert c.reconciler.run_once()["finalize_error"] == 1
+    assert metrics.RECONCILER_ACTIONS.value(action="finalize_error") == before + 1
