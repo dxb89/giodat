@@ -22,6 +22,9 @@ PACKAGE_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(_
 class LocalExtractor:
     """In-process extraction. Only call this inside the sandbox in production."""
 
+    def ping(self, timeout: float) -> None:
+        return None  # in-process: always there
+
     def extract(self, data: bytes, mime: str, max_pages: Optional[int] = None) -> ExtractResult:
         try:
             if mime == MIME_PDF:
@@ -148,6 +151,8 @@ def extractor_server(socket_path: str, max_timeout_s: int, mem_bytes: int,
     class Handler(socketserver.StreamRequestHandler):
         def handle(self) -> None:
             header, data = self.rfile.readline(), self.rfile.read()
+            if not header.strip():
+                return  # a probe (a worker's outage ping): connected and closed, nothing to run
             req = json.loads(header)
             timeout = max(1, min(max_timeout_s, math.ceil(req.pop("timeout_s", max_timeout_s))))
             out: dict
@@ -177,6 +182,14 @@ class _Sandbox:
         self.timeout_s = timeout_s
         self.mem_bytes = mem_bytes
         self.socket_path = socket_path
+
+    def ping(self, timeout: float) -> None:
+        """Is the `extractor` service there? Connecting proves it (an empty request is a probe);
+        a local subprocess sandbox is always there."""
+        if self.socket_path:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                sock.settimeout(timeout)
+                sock.connect(self.socket_path)
 
     def _run(self, request: dict, data: bytes, timeout_s: int) -> Any:
         if not self.socket_path:

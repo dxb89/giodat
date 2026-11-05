@@ -237,7 +237,21 @@ class AuditRepo(Protocol):
     def purge_audit(self, created_before: float) -> int: ...
 
 
-class Repo(FileRepo, DirectoryRepo, AdminRepo, AuditRepo, Protocol):
+class StageHealthRepo(Protocol):
+    """Outage flags, one per pipeline stage: "a dependency of this stage is down since T"."""
+
+    def mark_stage_down(self, stage: str, now: float) -> None:
+        """Set or refresh the flag; a refresh keeps the earliest start."""
+        ...
+
+    def clear_stage_down(self, stage: str) -> None: ...
+
+    def stage_down_since(self, stage: str, fresh_after: float) -> Optional[float]:
+        """When the outage began, if the flag was refreshed after `fresh_after`; else None."""
+        ...
+
+
+class Repo(FileRepo, DirectoryRepo, AdminRepo, AuditRepo, StageHealthRepo, Protocol):
     """Everything MemoryRepo and PostgresRepo implement, for services that use several parts."""
 
 

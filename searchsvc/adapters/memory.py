@@ -201,10 +201,26 @@ class MemoryRepo:
         self.audit: list = []
         self._audit_ids = itertools.count(1)
         self.usage: dict = {}
+        self.stage_outages: dict[str, tuple[float, float]] = {}  # stage -> (down_since, seen_at)
 
     def ping(self, timeout: float) -> None:
         if getattr(self, "down", False):  # tests flip this to simulate an outage
             raise ConnectionError(f"{type(self).__name__} is down")
+
+    # ---------------------------------------------------------------- stage outages
+    def mark_stage_down(self, stage: str, now: float) -> None:
+        with self.lock:
+            since = self.stage_outages.get(stage, (now, now))[0]
+            self.stage_outages[stage] = (since, now)
+
+    def clear_stage_down(self, stage: str) -> None:
+        with self.lock:
+            self.stage_outages.pop(stage, None)
+
+    def stage_down_since(self, stage: str, fresh_after: float) -> Optional[float]:
+        with self.lock:
+            row = self.stage_outages.get(stage)
+            return row[0] if row and row[1] > fresh_after else None
 
     # ---------------------------------------------------------------- admin queries
     def list_accounts(self, tenant_id: str, *, status: Optional[str] = None, q: Optional[str] = None,
@@ -770,6 +786,10 @@ class FakeScanner:
 
     def __init__(self) -> None:
         self.calls = 0
+
+    def ping(self, timeout: float) -> None:
+        if getattr(self, "down", False):  # tests flip this to simulate an outage
+            raise ConnectionError("scanner is down")
 
     def scan(self, chunks: Iterable[bytes]) -> ScanResult:
         self.calls += 1

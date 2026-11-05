@@ -16,6 +16,14 @@ class ClamdScanner:
         self.port = port
         self.timeout = timeout
 
+    def ping(self, timeout: float) -> None:
+        """Is clamd up? (its PING command; raises when it doesn't answer PONG)"""
+        with socket.create_connection((self.host, self.port), timeout=timeout) as sock:
+            sock.sendall(b"zPING\0")
+            reply = sock.recv(64)
+        if reply.rstrip(b"\0").strip() != b"PONG":
+            raise ConnectionError(f"clamd answered {reply[:20]!r} to PING")
+
     def scan(self, chunks: Iterable[bytes]) -> ScanResult:
         with socket.create_connection((self.host, self.port), timeout=self.timeout) as sock:
             sock.sendall(b"zINSTREAM\0")

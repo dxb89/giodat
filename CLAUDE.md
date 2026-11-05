@@ -59,7 +59,8 @@ behaviour. Then run the unit + integration suite, `make lint` and `make typechec
   reindex, extractor, migrate, token, admin). Composition: `bootstrap.py` (`Container`; `Container(settings,
   memory=True)` for tests; `stage_runner(name)` / `retrier()` build workers).
 - Services: `uploads.py` (files, versions, cancel, listing, activity), `access.py` (the file-access policy),
-  `ending.py` (ending a version: the transition plus its cleanup),
+  `ending.py` (ending a version: the transition plus its cleanup), `outage.py` (a stage's workers report a
+  dependency down, so an outage isn't counted as lost messages),
   `finalizer.py` (verification, reconciler, outbox relay, housekeeping), `pipeline.py` (scan / extract / index / acl /
   delete stages), `search.py` (filters, facets, RRF, access re-check), `embedding_check.py`, `ask.py` (RAG, citations,
   LLM cap), `sharing.py`, `identity.py`, `audit.py`, `admin.py` (`AdminService`, `TenantAdmin`, `PlatformAdmin`),

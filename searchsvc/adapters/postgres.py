@@ -103,6 +103,22 @@ class PostgresRepo:
         with self.pool.connection(timeout=timeout) as conn:
             conn.execute("SELECT 1").fetchone()
 
+    # ---------------------------------------------------------------- stage outages
+    def mark_stage_down(self, stage: str, now: float) -> None:
+        with self.pool.connection() as conn:
+            conn.execute("INSERT INTO stage_outages (stage, down_since, seen_at) VALUES (%s, %s, %s) "
+                         "ON CONFLICT (stage) DO UPDATE SET seen_at = EXCLUDED.seen_at", (stage, now, now))
+
+    def clear_stage_down(self, stage: str) -> None:
+        with self.pool.connection() as conn:
+            conn.execute("DELETE FROM stage_outages WHERE stage = %s", (stage,))
+
+    def stage_down_since(self, stage: str, fresh_after: float) -> Optional[float]:
+        with self.pool.connection() as conn:
+            row = conn.execute("SELECT down_since FROM stage_outages WHERE stage = %s AND seen_at > %s",
+                               (stage, fresh_after)).fetchone()
+        return row[0] if row else None
+
     def close(self) -> None:
         self.pool.close()
 

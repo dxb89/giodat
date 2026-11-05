@@ -10,6 +10,7 @@ from .config import Settings
 from .domain import FileStatus
 from .finalizer import Finalizer, Housekeeper, OutboxRelay, Reconciler
 from .identity import IdentityService
+from .outage import OutageWatch
 from .pipeline import ExtractStage, IndexStage, ScanStage
 from .search import SearchService
 from .sharing import ShareService
@@ -168,11 +169,24 @@ class Container:
         if name in self.STAGE_INPUT:  # pipeline stages: a dead letter counts as a failed attempt
             status = self.STAGE_INPUT[name]
             kw["on_dead_letter"] = lambda value: self.reconciler.count_dead_letter(status, value)
+            kw["watch"] = OutageWatch(name, self.repo, self._stage_pings(name))
+        else:
+            kw["watch"] = None  # deleter, acl: their failures never fail a file
         kw.update(overrides)
         return StageRunner(name, consumer, handler, self.bus, s.topics.dlq, **kw)
 
     # the status a stage's input files are in
     STAGE_INPUT = {"scan": FileStatus.UPLOADED, "extract": FileStatus.SCANNED, "index": FileStatus.EXTRACTED}
+
+    def _stage_pings(self, name: str) -> dict:
+        """What a stage depends on, pinged when a message fails transiently. Storage is pinged on the
+        bucket the stage reads (its key reaches only its buckets). The embedder isn't a dependency
+        that stalls: without it files are indexed keyword-only."""
+        s = self.settings
+        bucket = s.untrusted_bucket if name == "scan" else s.clean_bucket
+        own = {"scan": ("clamav", self.scanner.ping), "extract": ("extractor", self.extractor.ping),
+               "index": ("elasticsearch", self.index.ping)}[name]
+        return {"storage": lambda timeout: self.store.ping(timeout, bucket), own[0]: own[1]}
 
     def retrier(self, consumer: Optional[Consumer] = None, **overrides: Any):
         """Sends messages from the retry tier topics back to their stage when due."""

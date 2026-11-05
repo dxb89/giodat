@@ -61,6 +61,28 @@ def test_clamd_found():
     assert not result.clean and result.signature == "Eicar-Signature"
 
 
+def test_clamd_ping_answers_pong_and_fails_when_clamd_is_away():
+    # the outage watch asks clamd itself whether it's up (GLOSSARY-free: an ops check)
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    port = srv.getsockname()[1]
+    seen = []
+
+    def serve():
+        conn, _ = srv.accept()
+        with conn:
+            seen.append(conn.recv(16))
+            conn.sendall(b"PONG\0")
+
+    threading.Thread(target=serve, daemon=True).start()
+    ClamdScanner("127.0.0.1", port).ping(2.0)
+    assert seen == [b"zPING\0"]
+    srv.close()
+    with pytest.raises(OSError):
+        ClamdScanner("127.0.0.1", port).ping(0.5)  # nothing listens there now
+
+
 def test_clamd_errors():
     # a size refusal is the same on every retry: a verdict about the file, not an outage
     result = parse_reply("INSTREAM size limit exceeded. ERROR")
@@ -134,6 +156,15 @@ def extractor_socket():
         yield path
         server.shutdown()
         server.server_close()
+
+
+def test_extractor_ping_reaches_the_service_without_disturbing_it(extractor_socket):
+    sandbox = SandboxedExtractor(timeout_s=30, socket_path=extractor_socket)
+    sandbox.ping(2.0)
+    res = sandbox.extract(make_docx(["still serving"]), MIME_DOCX)  # an empty probe left it working
+    assert "still serving" in " ".join(res.pages)
+    with pytest.raises(OSError):
+        SandboxedExtractor(timeout_s=30, socket_path=extractor_socket + ".gone").ping(0.5)
 
 
 def test_extractor_service_roundtrip(extractor_socket):

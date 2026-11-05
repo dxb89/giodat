@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 import time
 import traceback
-from typing import Any, Callable, Iterable, Optional, Sequence
+from typing import Any, Callable, Iterable, Optional, Protocol, Sequence
 
 from . import metrics
 from .config import RetryTier
@@ -24,6 +24,14 @@ def _file_id(value: Any) -> Optional[str]:
 # Retry bookkeeping travels inside the message value under this key; the
 # runner strips it before calling the handler.
 RETRY_KEY = "_retry"
+
+
+class StageWatch(Protocol):
+    """What a stage runner reports (mechanism here; `outage.OutageWatch` decides what it means)."""
+
+    def ok(self) -> None: ...
+
+    def failing(self) -> None: ...
 
 
 class StageRunner:
@@ -50,9 +58,11 @@ class StageRunner:
                  publisher: Publisher, dlq_topic: str, retry_tiers: Sequence[RetryTier] = (),
                  quick_retries: int = 2, quick_backoff_s: float = 0.2,
                  sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.time,
-                 on_dead_letter: Optional[Callable[[dict], None]] = None):
+                 on_dead_letter: Optional[Callable[[dict], None]] = None,
+                 watch: Optional[StageWatch] = None):
         self.name = name
         self.on_dead_letter = on_dead_letter
+        self.watch = watch  # told about successes and transient failures (outage detection)
         self.consumer = consumer
         self.handler = handler
         self.publisher = publisher
@@ -89,6 +99,8 @@ class StageRunner:
             calls += 1
             try:
                 self.handler(value)
+                if self.watch is not None:
+                    self.watch.ok()
                 return "ok"
             except PermanentError as exc:
                 self._dead_letter(msg, value, exc, meta, calls)
@@ -98,6 +110,8 @@ class StageRunner:
                 if quick < self.quick_retries:
                     metrics.STAGE_RETRIES.inc(stage=self.name, kind="quick")
                     self.sleep(self.quick_backoff_s * (2 ** quick))
+        if self.watch is not None:
+            self.watch.failing()  # is a dependency down? (pings; at most once per failed message)
         return self._schedule_retry(msg, value, error, meta, calls)
 
     def _schedule_retry(self, msg: Message, value: dict, error: BaseException, meta: dict, calls: int) -> str:
