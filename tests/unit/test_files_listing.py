@@ -31,6 +31,10 @@ def names(page):
     return [f["filename"] for f in page["files"]]
 
 
+def by_status(c, status):
+    return names(c.uploads.list_files(ALICE, scope="mine", status=status, sort="name"))
+
+
 # ------------------------------------------------------------------ listing
 def test_scopes(c):
     setup(c)
@@ -59,14 +63,17 @@ def test_a_file_with_a_current_version_stays_ready_while_a_new_one_is_processing
     assert by_status(c, "processing") == ["a-pending.txt"]  # only files with nothing usable yet
 
 
-@pytest.mark.parametrize("outcome", [FileStatus.REJECTED, FileStatus.FAILED, FileStatus.EXPIRED])
-def test_a_file_with_a_current_version_stays_ready_after_a_new_one_ended(c, outcome):
+@pytest.mark.parametrize("outcome,code", [(FileStatus.REJECTED, ReasonCode.MALWARE),
+                                          (FileStatus.FAILED, ReasonCode.STUCK),
+                                          (FileStatus.EXPIRED, ReasonCode.EXPIRED)],
+                         ids=["rejected", "failed", "expired"])
+def test_a_file_with_a_current_version_stays_ready_after_a_new_one_ended(c, outcome, code):
     # ... and the row still shows the newer version's state (the web app shows "v2 failed")
     setup(c)
     fid = c.uploads.list_files(ALICE, scope="mine", status="ready")["files"][0]["file_id"]
     resp = c.uploads.new_version(ALICE, fid, init_body("b-ready.txt", b"a second version"), None, None)
     end_version(c.repo, c.settings, c.repo.get(fid, resp["version"]), [FileStatus.PENDING], outcome,
-                reason="test", reason_code="test", now=1.0)
+                reason="test", reason_code=code, now=1.0)
     row = next(f for f in c.uploads.list_files(ALICE, scope="mine")["files"] if f["file_id"] == fid)
     assert (row["version"], row["status"], row["current_version"]) == (2, outcome.value, 1)
     assert by_status(c, "ready") == ["b-ready.txt"]
@@ -79,15 +86,11 @@ def test_a_file_with_nothing_usable_is_failed_even_after_its_last_version_was_ca
     setup(c)
     fid = c.uploads.init_upload(ALICE, init_body("e-broken.txt", b"never made it"), None)["file_id"]
     end_version(c.repo, c.settings, c.repo.get(fid, 1), [FileStatus.PENDING], FileStatus.FAILED,
-                reason="test", reason_code="test", now=1.0)
+                reason="test", reason_code=ReasonCode.STUCK, now=1.0)
     c.uploads.new_version(ALICE, fid, init_body("e-broken.txt", b"another try"), None, None)
     c.uploads.cancel(ALICE, fid)
     assert c.repo.get(fid).status == FileStatus.DELETED and c.repo.get(fid).current_version is None
     assert by_status(c, "failed") == ["c-virus.txt", "e-broken.txt"]
-
-
-def by_status(c, status):
-    return names(c.uploads.list_files(ALICE, scope="mine", status=status, sort="name"))
 
 
 def test_sort_search_and_pagination(c):
