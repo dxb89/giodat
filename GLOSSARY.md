@@ -7,7 +7,7 @@ the code, `CLAUDE.md` and `docs/`.
 
 ### Tenant
 
-A customer organisation using the service. Its users, files and quota are its
+A customer organisation using Giodat. Its users, files and quota are its
 own; nothing in one tenant is visible from another.
 
 _Avoid:_ "organisation" (except in text written for customers), "workspace",
@@ -25,7 +25,7 @@ A user who manages their own tenant: its users, its usage and its audit log.
 
 ### Operator
 
-A person who runs the service for all tenants. Their role is called
+A person who runs Giodat for all tenants. Their role is called
 platform admin.
 
 _Avoid:_ "platform admin" for the person, "staff" (the name of their sign-in
@@ -33,8 +33,7 @@ provider, not of the person).
 
 ### Quota
 
-The storage a tenant may use. Every version counts against it until it is
-rejected, failed, expired, deleted or pruned.
+The storage a tenant may use. Every version counts against it until it ends.
 
 ### Plan
 
@@ -61,7 +60,7 @@ Something a user uploaded, under one name, with all its versions. A file has
 exactly one owner. Files have no folders, and two files may share a name.
 
 _Avoid:_ "document" (except for a file's text, as search and ask see it),
-"upload" (the act of sending contents, not the thing kept).
+"upload" (the act of sending contents, not the thing kept), "asset".
 
 ### Version
 
@@ -112,9 +111,9 @@ Making an old version current again by adding it as a new version.
 
 ### End
 
-A version ends when it is rejected, failed, expired, deleted or pruned. An ended
-version's contents go with it, except content refused after checking, which is
-kept for inspection for 30 days, unless it is deleted first.
+A version ends when it is rejected, failed, expired, canceled, deleted or
+pruned. An ended version's contents go with it, except content refused after
+checking, which is kept for inspection for 30 days, unless it is deleted first.
 
 ### Processing
 
@@ -227,7 +226,7 @@ purged.
 
 ### Suspend
 
-An operator stops a whole tenant from using the service. Nothing is deleted.
+An operator stops a whole tenant from using Giodat. Nothing is deleted.
 
 ## Signing in
 
