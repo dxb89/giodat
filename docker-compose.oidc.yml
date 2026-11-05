@@ -22,7 +22,8 @@
 #
 # oidc/config.json gives every token aud = [client id, "searchsvc"] and azp = client id:
 # Auth.js requires its client id in an ID token's aud (and azp when there are several),
-# the API requires JWT_AUDIENCE (searchsvc) in the access token's.
+# the API requires JWT_AUDIENCE (searchsvc) in the access token's. The client ids and the audience are
+# registered at the IdP: they keep the old name until the platform goes public (DESIGN_LOG 26).
 x-issuer: &issuer http://oidc.localhost:8090/default
 x-staff-issuer: &staff-issuer http://oidc.localhost:8090/staff
 
@@ -65,7 +66,7 @@ services:
   web:
     environment:
       OIDC_ISSUER: *issuer
-      OIDC_CLIENT_ID: giodat-web
+      OIDC_CLIENT_ID: searchsvc-web
       OIDC_CLIENT_SECRET: mock-secret
       ALLOW_DEV_LOGIN: "false"
     depends_on:

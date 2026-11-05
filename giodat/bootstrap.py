@@ -19,6 +19,9 @@ from .uploads import UploadService
 if TYPE_CHECKING:  # for annotations only
     from .ports import Consumer
 
+# stateful: Kafka keeps each group's offsets (alerts.yml matches it too); renamed when public (DESIGN_LOG 26)
+GROUP_PREFIX = "searchsvc-"
+
 
 @dataclass
 class Container:
@@ -162,8 +165,7 @@ class Container:
         """Consumer worker for a pipeline stage, with the configured retry policy."""
         from .worker import StageRunner
         topic, handler = self.stage(name)
-        # the group ids are stateful names (Kafka keeps their offsets): renamed when public (DESIGN_LOG 26)
-        consumer = consumer or self.consumer(group_id=f"searchsvc-{name}", topics=[topic])
+        consumer = consumer or self.consumer(group_id=f"{GROUP_PREFIX}{name}", topics=[topic])
         s = self.settings
         kw: dict[str, Any] = {"retry_tiers": s.retry_tiers, "quick_retries": s.quick_retries,
                               "quick_backoff_s": s.quick_backoff_s}
@@ -191,7 +193,7 @@ class Container:
         """Sends messages from the retry tier topics back to their stage when due."""
         from .worker import RetryRelay
         s = self.settings
-        consumer = consumer or self.consumer(group_id="searchsvc-retrier", topics=[t.topic for t in s.retry_tiers])
+        consumer = consumer or self.consumer(group_id=f"{GROUP_PREFIX}retrier", topics=[t.topic for t in s.retry_tiers])
         return RetryRelay(consumer, self.bus, s.stage_topics, s.topics.dlq, **overrides)
 
     # ------------------------------------------------------------ services

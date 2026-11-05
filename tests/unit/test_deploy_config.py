@@ -106,3 +106,11 @@ def test_every_retry_tier_has_its_topic():
     created = COMPOSE["init-topics"]["command"][0].split()
     for tier in parse_retry_tiers(APP["worker-scan"]["RETRY_TIERS"]):
         assert tier.topic in created, tier.topic
+
+
+def test_the_consumer_lag_alert_watches_the_workers_consumer_groups():
+    # the alert matches group ids by name: a prefix it doesn't match leaves a stuck stage unalerted
+    from giodat.bootstrap import GROUP_PREFIX
+
+    rules = (ROOT / "observability/alerts.yml").read_text()
+    assert f'consumergroup=~"{GROUP_PREFIX}.*", consumergroup!="{GROUP_PREFIX}retrier"' in rules
