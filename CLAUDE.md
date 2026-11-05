@@ -370,6 +370,10 @@ number of security findings.
   a request just wrote uses `UploadService._reload` (404 if deleted meanwhile), not a bare `repo.get(...).x`.
 - Where a change is documented: behaviour or config → `README.md`; a design decision and why →
   `docs/DESIGN_LOG.md`; something verified or found open → `docs/STATUS.md`; a recovery path → `docs/RUNBOOK.md`.
+  A change to what a domain word means (a new status, outcome, role or permission) → check `GLOSSARY.md`; if an
+  entry no longer matches, propose the edit to the user and commit it with the change. Never add or change a term
+  without the user's agreement. A list there (like End's outcomes) is taken from the code that decides it, not
+  from memory.
 - Test names state the behaviour (`test_a_file_that_fails_every_time_ends_failed_even_during_a_backlog`), so a
   failure explains itself.
 - Commit messages say what changed, why, and a "Verified:" line with what actually ran (suites, stack tests, a
