@@ -8,7 +8,7 @@ import ast
 import sys
 from pathlib import Path
 
-PKG = Path(__file__).resolve().parents[2] / "searchsvc"
+PKG = Path(__file__).resolve().parents[2] / "giodat"
 DOMAIN = {"domain", "messages", "prompting"}
 SHARED = {"config", "obs", "metrics"}  # cross-cutting, dependency-free
 ENTRY = {"api", "__main__", "bootstrap", "migrate"}  # wiring, transport, tooling
@@ -31,10 +31,10 @@ def _imports() -> dict[str, set[str]]:
                 base = here[: len(here) - node.level + 1] if node.level else []
                 mod = ".".join(base + ([node.module] if node.module else []))
                 if node.level and not node.module:  # from . import metrics
-                    found |= {f"searchsvc.{'.'.join(base + [a.name])}".replace("searchsvc..", "searchsvc.")
+                    found |= {f"giodat.{'.'.join(base + [a.name])}".replace("giodat..", "giodat.")
                               for a in node.names}
                 else:
-                    found.add(f"searchsvc.{mod}" if node.level else mod)
+                    found.add(f"giodat.{mod}" if node.level else mod)
         graph[name] = found
     return graph
 
@@ -43,11 +43,11 @@ GRAPH = _imports()
 
 
 def internal(name: str) -> set[str]:
-    return {i.removeprefix("searchsvc.") for i in GRAPH[name] if i.startswith("searchsvc.")}
+    return {i.removeprefix("giodat.") for i in GRAPH[name] if i.startswith("giodat.")}
 
 
 def external(name: str) -> set[str]:
-    return {i.split(".")[0] for i in GRAPH[name] if not i.startswith("searchsvc") and i.split(".")[0] not in STD}
+    return {i.split(".")[0] for i in GRAPH[name] if not i.startswith("giodat") and i.split(".")[0] not in STD}
 
 
 def test_the_domain_is_pure():

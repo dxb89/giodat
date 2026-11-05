@@ -65,7 +65,7 @@ services:
   web:
     environment:
       OIDC_ISSUER: *issuer
-      OIDC_CLIENT_ID: searchsvc-web
+      OIDC_CLIENT_ID: giodat-web
       OIDC_CLIENT_SECRET: mock-secret
       ALLOW_DEV_LOGIN: "false"
     depends_on:

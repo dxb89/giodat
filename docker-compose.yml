@@ -284,11 +284,11 @@ services:
 
   # Applies pending migrations, then exits; everything else waits for it.
   # Volumes created by the old initdb setup: `docker compose run --rm migrate
-  # python -m searchsvc migrate --baseline 7` once (or `docker compose down -v`).
+  # python -m giodat migrate --baseline 7` once (or `docker compose down -v`).
   migrate:
     <<: *app
     restart: "no"
-    command: ["python", "-m", "searchsvc", "migrate"]
+    command: ["python", "-m", "giodat", "migrate"]
     environment:
       <<: *app-env
       DATABASE_URL: postgresql://postgres:dev@postgres:5432/search   # the schema owner
@@ -316,7 +316,7 @@ services:
 
   api:
     <<: *app
-    command: ["python", "-m", "searchsvc", "api", "--port", "8000"]
+    command: ["python", "-m", "giodat", "api", "--port", "8000"]
     environment: *api-env
     ports:
       - "8000:8000"
@@ -325,7 +325,7 @@ services:
   # operator routes). In production keep it off the public internet.
   api-internal:
     <<: *app
-    command: ["python", "-m", "searchsvc", "api", "--port", "8000"]
+    command: ["python", "-m", "giodat", "api", "--port", "8000"]
     environment:
       <<: *api-env
       PLATFORM_API_ENABLED: "true"
@@ -400,7 +400,7 @@ services:
 
   worker-finalizer:
     <<: *app
-    command: ["python", "-m", "searchsvc", "worker", "finalizer"]
+    command: ["python", "-m", "giodat", "worker", "finalizer"]
     environment:
       <<: *app-env
       S3_ACCESS_KEY: finalizer-key
@@ -408,15 +408,15 @@ services:
 
   worker-relay:
     <<: *app
-    command: ["python", "-m", "searchsvc", "relay"]
+    command: ["python", "-m", "giodat", "relay"]
 
   worker-retrier:
     <<: *app
-    command: ["python", "-m", "searchsvc", "retrier"]  # sends retry-tier messages back when due
+    command: ["python", "-m", "giodat", "retrier"]  # sends retry-tier messages back when due
 
   worker-reconciler:
     <<: *app
-    command: ["python", "-m", "searchsvc", "reconciler", "--interval", "15"]
+    command: ["python", "-m", "giodat", "reconciler", "--interval", "15"]
     environment:
       <<: *app-env
       S3_ACCESS_KEY: finalizer-key
@@ -424,11 +424,11 @@ services:
 
   worker-acl:
     <<: *app
-    command: ["python", "-m", "searchsvc", "worker", "acl"]
+    command: ["python", "-m", "giodat", "worker", "acl"]
 
   worker-housekeeping:
     <<: *app
-    command: ["python", "-m", "searchsvc", "housekeeping", "--interval", "3600"]
+    command: ["python", "-m", "giodat", "housekeeping", "--interval", "3600"]
     environment:
       <<: *app-env
       S3_ACCESS_KEY: finalizer-key
@@ -436,7 +436,7 @@ services:
 
   worker-scan:
     <<: *app
-    command: ["python", "-m", "searchsvc", "worker", "scan"]
+    command: ["python", "-m", "giodat", "worker", "scan"]
     environment:
       <<: *app-env
       S3_ACCESS_KEY: scan-key
@@ -448,7 +448,7 @@ services:
 
   worker-extract:
     <<: *app
-    command: ["python", "-m", "searchsvc", "worker", "extract"]
+    command: ["python", "-m", "giodat", "worker", "extract"]
     environment:
       <<: *app-env
       S3_ACCESS_KEY: extract-key
@@ -481,7 +481,7 @@ services:
   extractor:
     build: .
     restart: unless-stopped
-    command: ["python", "-m", "searchsvc", "extractor", "--socket", "/run/extract/extract.sock", "--concurrency", "1"]
+    command: ["python", "-m", "giodat", "extractor", "--socket", "/run/extract/extract.sock", "--concurrency", "1"]
     network_mode: none
     environment: *extract-limits  # limits only: no credentials
     read_only: true
@@ -498,7 +498,7 @@ services:
 
   worker-index:
     <<: *app
-    command: ["python", "-m", "searchsvc", "worker", "index"]
+    command: ["python", "-m", "giodat", "worker", "index"]
     environment:
       <<: *app-env
       S3_ACCESS_KEY: index-key
@@ -506,7 +506,7 @@ services:
 
   worker-deleter:
     <<: *app
-    command: ["python", "-m", "searchsvc", "worker", "deleter"]
+    command: ["python", "-m", "giodat", "worker", "deleter"]
     environment:
       <<: *app-env
       S3_ACCESS_KEY: deleter-key

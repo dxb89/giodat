@@ -3,11 +3,11 @@ from typing import cast
 
 import pytest
 
-from searchsvc.adapters.embedder import HashingEmbedder
-from searchsvc.adapters.memory import MemorySearchIndex
-from searchsvc.domain import User, ValidationError
-from searchsvc.ports import DirectoryRepo, Hit
-from searchsvc.search import SearchService, rrf, snippet
+from giodat.adapters.embedder import HashingEmbedder
+from giodat.adapters.memory import MemorySearchIndex
+from giodat.domain import User, ValidationError
+from giodat.ports import DirectoryRepo, Hit
+from giodat.search import SearchService, rrf, snippet
 
 ALICE = User("alice", "acme")
 
@@ -109,7 +109,7 @@ def test_cursor_pages_through_every_file_once(svc):
 def test_cursor_only_fits_its_own_search(svc):
     cursor = svc.search(ALICE, "kafka", k=1, mode="lexical")["next_cursor"]
     assert cursor
-    from searchsvc.search import SearchFilters
+    from giodat.search import SearchFilters
     for kwargs in ({"query": "other"}, {"k": 2}, {"mode": "hybrid"}, {"filters": SearchFilters.parse(scope="mine")}):
         args = {"query": "kafka", "k": 1, "mode": "lexical", **kwargs}
         with pytest.raises(ValidationError):
@@ -126,7 +126,7 @@ class BrokenEmbedder(HashingEmbedder):
 
 
 def test_a_failing_embedder_falls_back_to_keyword_search(svc):
-    from searchsvc import metrics
+    from giodat import metrics
 
     svc.embedder = BrokenEmbedder(64)
     before = metrics.SEARCH_VECTOR_SKIPPED.value(reason="embedder_error")
@@ -150,7 +150,7 @@ def test_the_query_is_embedded_as_a_query(svc):
 
 
 def test_vector_search_is_off_while_the_index_holds_another_models_vectors(svc):
-    from searchsvc.embedding_check import EmbeddingCheck
+    from giodat.embedding_check import EmbeddingCheck
 
     now = [0.0]
     svc.check = EmbeddingCheck(svc.index, svc.embedder, ttl_s=60, clock=lambda: now[0])

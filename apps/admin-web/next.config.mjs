@@ -13,7 +13,7 @@ const nextConfig = {
   output: "standalone", // small Docker image (see Dockerfile)
   // monorepo: trace files from the repo root and compile the shared TS package
   outputFileTracingRoot: path.join(path.dirname(fileURLToPath(import.meta.url)), "../../"),
-  transpilePackages: ["@searchsvc/shared"],
+  transpilePackages: ["@giodat/shared"],
   poweredByHeader: false,
   reactStrictMode: true,
   async headers() {

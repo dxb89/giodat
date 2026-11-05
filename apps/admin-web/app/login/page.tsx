@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 
 import { devLogin, ssoLogin } from "@/app/actions";
 import { auth, authProviders } from "@/auth";
-import { first, safeNextPath } from "@searchsvc/shared/format";
+import { first, safeNextPath } from "@giodat/shared/format";
 
 type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
 
@@ -14,7 +14,7 @@ export default async function LoginPage({ searchParams }: Props) {
 
   return (
     <main className="login">
-      <h1>searchsvc admin</h1>
+      <h1>Giodat admin</h1>
       {params.expired ? <p className="notice warn">Your session expired. Sign in again.</p> : null}
 
       {authProviders.oidc ? (

@@ -8,9 +8,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from pgfixture import pg_admin, pg_app_dsn, pg_dsn, pg_pool_repo, pg_repo, pg_truncate  # noqa: E402,F401
 
-from searchsvc.bootstrap import Container  # noqa: E402
-from searchsvc.config import Settings, parse_retry_tiers  # noqa: E402
-from searchsvc.domain import User  # noqa: E402
+from giodat.bootstrap import Container  # noqa: E402
+from giodat.config import Settings, parse_retry_tiers  # noqa: E402
+from giodat.domain import User  # noqa: E402
 
 
 @pytest.fixture
@@ -38,8 +38,8 @@ def settings():
 # Every test that uses `c` runs against each repository backend: the in-memory
 # reference implementation and the real Postgres adapter (via a temporary
 # database, see pgfixture.py), so the two can't drift apart.
-# SEARCHSVC_TEST_BACKENDS=memory runs only the fast variant.
-BACKENDS = [b.strip() for b in os.environ.get("SEARCHSVC_TEST_BACKENDS", "memory,postgres").split(",") if b.strip()]
+# GIODAT_TEST_BACKENDS=memory runs only the fast variant.
+BACKENDS = [b.strip() for b in os.environ.get("GIODAT_TEST_BACKENDS", "memory,postgres").split(",") if b.strip()]
 
 
 def pytest_configure(config):

@@ -4,10 +4,10 @@ from dataclasses import replace
 import pytest
 from helpers import make_docx, make_pdf, upload
 
-from searchsvc.adapters.memory import EICAR
-from searchsvc.domain import FileStatus, PermanentError
-from searchsvc.pipeline import chunk_pages
-from searchsvc.ports import ExtractResult
+from giodat.adapters.memory import EICAR
+from giodat.domain import FileStatus, PermanentError
+from giodat.pipeline import chunk_pages
+from giodat.ports import ExtractResult
 
 TEXT = " ".join(f"word{i}" for i in range(60))
 
@@ -306,8 +306,8 @@ def test_extract_skips_pages_whose_ocr_fails(c, alice):
 
 
 def test_index_stage_stops_the_worker_when_the_live_index_holds_another_models_vectors(c, alice):
-    from searchsvc.embedding_check import EmbeddingCheck
-    from searchsvc.pipeline import EmbeddingMismatch
+    from giodat.embedding_check import EmbeddingCheck
+    from giodat.pipeline import EmbeddingMismatch
 
     c.index_stage.check = EmbeddingCheck(c.index, c.embedder, ttl_s=0)  # re-read every message (a minute, live)
     rec = scanned(c, alice, "doc.txt", b"walrus migration notes")
@@ -326,7 +326,7 @@ def test_index_stage_stops_the_worker_when_the_live_index_holds_another_models_v
 def test_index_embeds_a_huge_file_only_within_its_budget(c, alice):
     # a 25 MB text file is ~16,000 chunks: ~40 min on a CPU embedding service. Past the budget
     # the rest is indexed keyword-only, so the file finishes instead of being redelivered forever
-    from searchsvc import metrics
+    from giodat import metrics
 
     now = [1000.0]
 
@@ -427,7 +427,7 @@ def test_reconciler_never_fails_files_waiting_in_a_backlog(c, alice):
 def test_a_file_that_fails_every_time_ends_failed_even_during_a_backlog(c, alice):
     # e.g. its bytes are gone (cancel raced verification) or ClamAV refuses it every time:
     # each round dead-letters it, and that counts, though the stage keeps moving other files
-    from searchsvc.adapters.memory import MemoryConsumer
+    from giodat.adapters.memory import MemoryConsumer
 
     rec = stuck_file(c, alice)
     c.store.delete(c.settings.untrusted_bucket, rec.object_key)
@@ -451,7 +451,7 @@ def test_a_file_that_fails_every_time_ends_failed_even_during_a_backlog(c, alice
 
 def test_a_file_the_scanner_refuses_as_too_large_is_rejected_at_once(c, alice):
     # MAX_FILE_BYTES above clamd's StreamMaxLength: a clear rejection, not retries until the DLQ
-    from searchsvc.ports import ScanResult
+    from giodat.ports import ScanResult
 
     rec = upload(c, alice, "big.txt", b"text the scanner won't take")
     c.scan_stage.scanner.scan = lambda chunks: ScanResult(clean=False, too_large=True)
@@ -500,7 +500,7 @@ def test_extract_rejects_a_pdf_over_max_pages_without_extracting_it(c, alice):
 def test_a_stage_whose_version_is_failed_meanwhile_leaves_nothing_behind(c, alice, stage):
     # the reconciler fails the version (and purges it) while a slow handler still runs: the
     # handler's status change then loses, and it must remove what it just wrote
-    from searchsvc.domain import ReasonCode
+    from giodat.domain import ReasonCode
 
     rec = upload(c, alice, "slow.txt", b"slow handler text words")
     if stage in ("extract", "index"):

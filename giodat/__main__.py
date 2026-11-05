@@ -1,17 +1,17 @@
 """CLI entry point.
 
-  python -m searchsvc api [--host 0.0.0.0 --port 8000]
-  python -m searchsvc worker {finalizer|scan|extract|index|deleter|acl}
-  python -m searchsvc relay
-  python -m searchsvc extractor --socket PATH   (the no-network extraction sandbox)
-  python -m searchsvc reindex --into chunks-v2 [--swap] [--shards N] [--route-by-tenant]
-  python -m searchsvc reconciler [--interval 60]
-  python -m searchsvc housekeeping [--interval 3600]
-  python -m searchsvc token --user alice --tenant acme [--email a@acme.com --name Alice]
-  python -m searchsvc admin tenant-suspend|tenant-activate <tenant_id>
-  python -m searchsvc admin tenant-update <tenant_id> [--quota-gb N] [--plan P] [--rate-multiplier X]
+  python -m giodat api [--host 0.0.0.0 --port 8000]
+  python -m giodat worker {finalizer|scan|extract|index|deleter|acl}
+  python -m giodat relay
+  python -m giodat extractor --socket PATH   (the no-network extraction sandbox)
+  python -m giodat reindex --into chunks-v2 [--swap] [--shards N] [--route-by-tenant]
+  python -m giodat reconciler [--interval 60]
+  python -m giodat housekeeping [--interval 3600]
+  python -m giodat token --user alice --tenant acme [--email a@acme.com --name Alice]
+  python -m giodat admin tenant-suspend|tenant-activate <tenant_id>
+  python -m giodat admin tenant-update <tenant_id> [--quota-gb N] [--plan P] [--rate-multiplier X]
                                                      [--name N] [--keep-versions N]
-  python -m searchsvc admin user-deactivate|user-activate|user-purge <user_id>
+  python -m giodat admin user-deactivate|user-activate|user-purge <user_id>
 """
 from __future__ import annotations
 
@@ -64,7 +64,7 @@ def mint_dev_token(settings: Settings, user: str, tenant: str, ttl: int = 3600,
 
 
 def main(argv: Optional[Sequence[str]] = None) -> None:
-    parser = argparse.ArgumentParser(prog="searchsvc")
+    parser = argparse.ArgumentParser(prog="giodat")
     sub = parser.add_subparsers(dest="cmd", required=True)
     api = sub.add_parser("api")
     api.add_argument("--host", default="0.0.0.0")

@@ -7,9 +7,9 @@ import { redirect } from "next/navigation";
 
 import { auth } from "@/auth";
 
-import { usableToken } from "@searchsvc/shared/auth";
-import { ApiError, forwardedClientIp, request, type RequestOptions } from "@searchsvc/shared/http";
-import { SESSION_EXPIRED } from "@searchsvc/shared/upload";
+import { usableToken } from "@giodat/shared/auth";
+import { ApiError, forwardedClientIp, request, type RequestOptions } from "@giodat/shared/http";
+import { SESSION_EXPIRED } from "@giodat/shared/upload";
 
 const API_URL = process.env.API_URL ?? "http://localhost:8000";
 

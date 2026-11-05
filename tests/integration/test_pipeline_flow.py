@@ -3,9 +3,9 @@ index -> search, with real extractors (in the sandbox) and in-memory infra."""
 import pytest
 from helpers import drain, init_body, make_docx, make_pdf, sha, upload
 
-from searchsvc.adapters.extractors import SandboxedExtractor
-from searchsvc.adapters.memory import EICAR
-from searchsvc.domain import FileStatus, User
+from giodat.adapters.extractors import SandboxedExtractor
+from giodat.adapters.memory import EICAR
+from giodat.domain import FileStatus, User
 
 ALICE = User("alice", "acme")
 
@@ -111,7 +111,7 @@ def test_lost_storage_event_recovered_by_reconciler(c):
 def test_collaboration_journey(c):
     """Owner uploads; editor ships v2; viewer searches & asks; owner restores v1;
     every step lands in the audit log."""
-    from searchsvc.domain import User
+    from giodat.domain import User
     alice = User("alice", "acme", email="alice@acme.com", name="Alice")
     bob = User("bob", "acme", email="bob@acme.com", name="Bob")
     carol = User("carol", "acme", email="carol@acme.com", name="Carol")

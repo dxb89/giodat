@@ -1,8 +1,8 @@
 import Link from "next/link";
 
-import { formatPct, quotaLevel, trend } from "@searchsvc/shared/format";
-import type { ApiError } from "@searchsvc/shared/http";
-import type { UsagePoint } from "@searchsvc/shared/types";
+import { formatPct, quotaLevel, trend } from "@giodat/shared/format";
+import type { ApiError } from "@giodat/shared/http";
+import type { UsagePoint } from "@giodat/shared/types";
 
 export function StatCard({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (

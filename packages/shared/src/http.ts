@@ -1,4 +1,4 @@
-// Framework-free HTTP core for the searchsvc API (unit-tested in http.test.ts).
+// Framework-free HTTP core for the Giodat API (unit-tested in http.test.ts).
 // lib/api.ts wraps it with the session token and Next.js redirects.
 
 export class ApiError extends Error {

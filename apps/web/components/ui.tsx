@@ -1,8 +1,8 @@
 import Link from "next/link";
 
-import { formatBytes, relativeTime } from "@searchsvc/shared/format";
-import type { ApiError } from "@searchsvc/shared/http";
-import type { FileItem } from "@searchsvc/shared/types";
+import { formatBytes, relativeTime } from "@giodat/shared/format";
+import type { ApiError } from "@giodat/shared/http";
+import type { FileItem } from "@giodat/shared/types";
 import { statusBadge, type Badge, type BadgeFile } from "@/lib/statusBadge";
 
 const TYPE_LABELS: Record<string, string> = {

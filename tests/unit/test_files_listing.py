@@ -2,9 +2,9 @@
 import pytest
 from helpers import drain, init_body, make_pdf, upload
 
-from searchsvc.adapters.memory import EICAR
-from searchsvc.domain import Conflict, FileStatus, Forbidden, NotFound, ReasonCode, User, ValidationError
-from searchsvc.ending import end_version
+from giodat.adapters.memory import EICAR
+from giodat.domain import Conflict, FileStatus, Forbidden, NotFound, ReasonCode, User, ValidationError
+from giodat.ending import end_version
 
 ALICE = User("alice", "acme", email="alice@acme.com")
 BOB = User("bob", "acme", email="bob@acme.com")

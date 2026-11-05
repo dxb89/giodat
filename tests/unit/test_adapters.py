@@ -10,11 +10,11 @@ import threading
 import pytest
 from helpers import make_docx, make_pdf
 
-from searchsvc.adapters.clamav import ClamdScanner, parse_reply
-from searchsvc.adapters.elastic import ElasticIndex, security_filter
-from searchsvc.adapters.embedder import HashingEmbedder
-from searchsvc.adapters.extractors import LocalExtractor, SandboxedExtractor, SandboxedOcr
-from searchsvc.domain import MIME_DOCX, MIME_PDF, MIME_TEXT, PermanentError
+from giodat.adapters.clamav import ClamdScanner, parse_reply
+from giodat.adapters.elastic import ElasticIndex, security_filter
+from giodat.adapters.embedder import HashingEmbedder
+from giodat.adapters.extractors import LocalExtractor, SandboxedExtractor, SandboxedOcr
+from giodat.domain import MIME_DOCX, MIME_PDF, MIME_TEXT, PermanentError
 
 
 # ------------------------------------------------------------------ clamav
@@ -64,7 +64,7 @@ def test_clamd_found():
 def test_the_storage_ping_is_bounded_whatever_the_main_clients_limits():
     # stage workers ping storage inside message handling (invariant 2: nothing slow there);
     # the main client waits up to 30 s and retries 5 times, the ping client doesn't
-    from searchsvc.adapters.s3 import S3ObjectStore
+    from giodat.adapters.s3 import S3ObjectStore
 
     store = S3ObjectStore("http://127.0.0.1:9", "http://127.0.0.1:9", "key", "secret", "us-east-1")
     cfg = store.ping_client.meta.config
@@ -157,7 +157,7 @@ def extractor_socket():
     """The `extractor` service on a Unix socket (a short path: AF_UNIX allows ~100 bytes)."""
     import tempfile
 
-    from searchsvc.adapters.extractors import extractor_server
+    from giodat.adapters.extractors import extractor_server
 
     with tempfile.TemporaryDirectory(dir="/tmp") as d:
         path = f"{d}/x.sock"
@@ -194,7 +194,7 @@ def test_extractor_service_runs_up_to_its_concurrency_and_sheds_the_rest(monkeyp
     import time
     from concurrent.futures import ThreadPoolExecutor
 
-    from searchsvc.adapters import extractors
+    from giodat.adapters import extractors
 
     def slow(request, data, timeout_s, mem_bytes):
         time.sleep(2.5)
@@ -240,7 +240,7 @@ def test_sandbox_timeout_kills_the_tools_it_started_too(tmp_path, monkeypatch):
     import os
     import time
 
-    from searchsvc.adapters import extractors
+    from giodat.adapters import extractors
 
     marker = tmp_path / "pid"
     child = ("import subprocess, sys, time; "
@@ -322,7 +322,7 @@ class FakeSession:
         return FakeResponse(self.reply)
 
 
-from searchsvc.ports import FacetBucket  # noqa: E402
+from giodat.ports import FacetBucket  # noqa: E402
 
 FILTERS = {"tenant_id": "acme", "principal": "alice"}
 
@@ -381,7 +381,7 @@ def test_full_object_sha256():
     import base64
     import hashlib
 
-    from searchsvc.adapters.s3 import full_object_sha256
+    from giodat.adapters.s3 import full_object_sha256
     digest = hashlib.sha256(b"abc").digest()
     b64 = base64.b64encode(digest).decode()
     assert full_object_sha256({"ChecksumSHA256": b64}) == digest.hex()
@@ -442,7 +442,7 @@ def test_es_set_acl_update_by_query():
 
 # ------------------------------------------------------------------ ES filters / facets / versions
 def test_es_query_filters_build_from_user_filters():
-    from searchsvc.adapters.elastic import query_filters
+    from giodat.adapters.elastic import query_filters
     f = query_filters({"tenant_id": "acme", "principal": "alice", "mime": ["application/pdf"],
                        "not_owner_id": "alice", "created_from": "2026-01-01T00:00:00+00:00"})
     assert f[:2] == security_filter({"tenant_id": "acme", "principal": "alice"})
@@ -558,7 +558,7 @@ class TeiSession:
 
 
 def test_http_embedder_prefixes_batches_and_checks_dims():
-    from searchsvc.adapters.embedder import HttpEmbedder
+    from giodat.adapters.embedder import HttpEmbedder
 
     s = TeiSession()
     e = HttpEmbedder("http://tei:80/", "intfloat/multilingual-e5-small", 4, "query: ", "passage: ",
@@ -575,7 +575,7 @@ def test_http_embedder_prefixes_batches_and_checks_dims():
 
 
 def test_http_embedder_readiness_checks_the_served_model():
-    from searchsvc.adapters.embedder import HttpEmbedder
+    from giodat.adapters.embedder import HttpEmbedder
 
     s = TeiSession()
     HttpEmbedder("http://tei", "intfloat/multilingual-e5-small", 4, session=s).ping(1)
@@ -605,7 +605,7 @@ def test_es_reports_the_model_its_vectors_came_from():
 def test_embedder_settings_are_validated():
     from dataclasses import replace
 
-    from searchsvc.config import Settings
+    from giodat.config import Settings
 
     with pytest.raises(ValueError, match="EMBEDDING_URL"):
         replace(Settings(), embedder="http")
@@ -614,7 +614,7 @@ def test_embedder_settings_are_validated():
 
 
 def test_embedder_settings_come_from_the_environment(monkeypatch):
-    from searchsvc.config import Settings
+    from giodat.config import Settings
 
     for k, v in {"EMBEDDER": "http", "EMBEDDING_URL": "http://tei", "EMBEDDING_DIMS": "768", "EMBEDDING_MODEL": "m",
                  "EMBEDDING_QUERY_PREFIX": "query: ", "EMBEDDING_QUERY_TIMEOUT_S": "1.5"}.items():
@@ -636,7 +636,7 @@ def test_a_pdf_over_max_pages_is_counted_not_extracted():
 
 
 def test_extractor_limits_come_from_the_environment(monkeypatch):
-    from searchsvc.config import Settings
+    from giodat.config import Settings
 
     monkeypatch.setenv("EXTRACT_TIMEOUT_S", "120")
     monkeypatch.setenv("OCR_BUDGET_S", "300")  # + EXTRACT_TIMEOUT_S must stay below STUCK_AFTER_S

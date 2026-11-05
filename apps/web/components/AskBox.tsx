@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState, useTransition } from "react";
 
 import { askQuestion } from "@/app/actions";
-import type { AskResponse } from "@searchsvc/shared/types";
+import type { AskResponse } from "@giodat/shared/types";
 
 /** Split "text [1] more [2]" into text and citation markers, rendered as
  *  plain text + links (never as HTML: answers derive from untrusted documents). */

@@ -1,11 +1,11 @@
 // Auth.js v5 for the end-user app. Production: OIDC against your IdP; its
-// access token is forwarded to the searchsvc API, which verifies it.
+// access token is forwarded to the Giodat API, which verifies it.
 // Development: a form that mints HS256 tokens with the API's dev secret.
 import NextAuth, { type NextAuthConfig } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 
-import { DEV_TOKEN_TTL_S, devLoginEnabled, mintDevToken } from "@searchsvc/shared/auth";
-import { refresherFromEnv, updateSessionToken } from "@searchsvc/shared/oidc";
+import { DEV_TOKEN_TTL_S, devLoginEnabled, mintDevToken } from "@giodat/shared/auth";
+import { refresherFromEnv, updateSessionToken } from "@giodat/shared/oidc";
 
 declare module "next-auth" {
   interface Session {

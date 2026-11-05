@@ -1,5 +1,5 @@
-// Response shapes of the searchsvc admin API.
-// Hand-written to match searchsvc/admin.py + usage.py; regenerate the full
+// Response shapes of the Giodat admin API.
+// Hand-written to match giodat/admin.py + usage.py; regenerate the full
 // contract with `npm run gen:api` (writes lib/openapi.d.ts from the API's OpenAPI schema).
 
 export type Tenant = {

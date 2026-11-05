@@ -1,7 +1,7 @@
 # Recovery runbook
 
 What to do when something breaks. Commands are for the compose stack (`sudo docker compose ...`);
-in production run the same `python -m searchsvc ...` commands as one-off jobs of the same image,
+in production run the same `python -m giodat ...` commands as one-off jobs of the same image,
 with the same environment as the named service.
 
 Two facts make most recoveries simple, and one makes long outages dangerous:
@@ -51,7 +51,7 @@ Kafka until the index is back (the index workers report the outage: nothing fail
 2. Stop the index writers and the reconciler (the rebuild can take hours, see above):
    `sudo docker compose stop worker-index worker-acl worker-deleter worker-reconciler`.
 3. Rebuild from Postgres + artifacts and point the `chunks` alias at it:
-   `sudo docker compose run --rm worker-index python -m searchsvc reindex --into chunks-v<N> --swap`
+   `sudo docker compose run --rm worker-index python -m giodat reindex --into chunks-v<N> --swap`
    (on an empty cluster there's no alias yet: `--swap` creates it). Add `--route-by-tenant --shards N`
    if the old index was routed (`ES_ROUTE_BY_TENANT=true`).
 4. Start them again: `sudo docker compose start worker-index worker-acl worker-deleter worker-reconciler`.
@@ -72,7 +72,7 @@ backups (the managed service's point-in-time recovery; compose has none: a lost 
 means starting over). After restoring to time T:
 
 1. Stop every app service first, so nothing writes to the old database meanwhile.
-2. `python -m searchsvc migrate --status` must show nothing pending or changed; `migrate` brings a
+2. `python -m giodat migrate --status` must show nothing pending or changed; `migrate` brings a
    restore from an older release up to date. Check the services' login still exists in the restored
    cluster (`searchsvc`, member of `searchsvc_app`; roles are per cluster, not per database).
 3. **Rebuild the search index** (previous section): it holds files and shares from after T that the
@@ -139,7 +139,7 @@ dependency, a config error), then:
 
 ## Embedding service down
 
-Search answers keyword-only (`searchsvc_search_vector_skipped_total{reason="embedder_error"}`),
+Search answers keyword-only (`giodat_search_vector_skipped_total{reason="embedder_error"}`),
 `/readyz` shows `embedder` not ok, indexing is retried. Restart it
 (`sudo docker compose restart embeddings`); it loads the model from its volume. If the volume was lost
 it downloads the model again (~470 MB, needs internet).

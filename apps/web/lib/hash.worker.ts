@@ -1,5 +1,5 @@
 /// <reference lib="webworker" />
-import { sha256Hex } from "@searchsvc/shared/upload";
+import { sha256Hex } from "@giodat/shared/upload";
 
 self.onmessage = async (e: MessageEvent<Blob>) => {
   try {

@@ -6,9 +6,9 @@ down:
 test:          # memory + Postgres backends (temporary Postgres: TEST_DATABASE_URL, local binaries or Docker)
 	uv run pytest tests/unit tests/integration
 test-fast:     # in-memory backend only
-	SEARCHSVC_TEST_BACKENDS=memory uv run pytest tests/unit tests/integration
+	GIODAT_TEST_BACKENDS=memory uv run pytest tests/unit tests/integration
 lint:          # ruff (rules in pyproject.toml); `uv run ruff check --fix ...` fixes import order etc.
-	uv run ruff check searchsvc tests adapter
+	uv run ruff check giodat tests adapter
 typecheck:     # ty (pre-1.0; version pinned by uv.lock)
 	uv run ty check
 check: lint typecheck test

@@ -1,9 +1,9 @@
 import { ActivityChart, StorageChart, TokensChart } from "@/components/UsageCharts";
 import { DaysPicker, ErrorNotice, QuotaBar, StatCard, TrendBadge } from "@/components/ui";
 import { tryApi } from "@/lib/api";
-import { formatBytes, formatNumber, parseDays } from "@searchsvc/shared/format";
-import { ApiError } from "@searchsvc/shared/http";
-import type { TenantDetail, UsageSeries } from "@searchsvc/shared/types";
+import { formatBytes, formatNumber, parseDays } from "@giodat/shared/format";
+import { ApiError } from "@giodat/shared/http";
+import type { TenantDetail, UsageSeries } from "@giodat/shared/types";
 
 type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
 

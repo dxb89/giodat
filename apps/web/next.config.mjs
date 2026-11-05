@@ -33,7 +33,7 @@ const securityHeaders = [
 const nextConfig = {
   output: "standalone",
   outputFileTracingRoot: path.join(path.dirname(fileURLToPath(import.meta.url)), "../../"),
-  transpilePackages: ["@searchsvc/shared"],
+  transpilePackages: ["@giodat/shared"],
   poweredByHeader: false,
   reactStrictMode: true,
   async headers() {

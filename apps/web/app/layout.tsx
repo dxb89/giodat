@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "searchsvc",
+  title: "Giodat",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

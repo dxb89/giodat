@@ -7,7 +7,7 @@ except a file's own activity, which its owner and editors can see.
 Write policy: reads that hand out data (downloads, search, ask) are
 fail-closed: if the event can't be written the request fails. Mutations are
 recorded after they commit, so a failed audit write is logged and counted
-(searchsvc_audit_write_errors_total) instead of misreporting a change that did
+(giodat_audit_write_errors_total) instead of misreporting a change that did
 happen.
 """
 from __future__ import annotations
@@ -26,9 +26,9 @@ if TYPE_CHECKING:  # for annotations only
 
 log = logging.getLogger(__name__)
 
-AUDIT_ERRORS = metrics.Counter("searchsvc_audit_write_errors_total", "Audit events that could not be written",
+AUDIT_ERRORS = metrics.Counter("giodat_audit_write_errors_total", "Audit events that could not be written",
                                ["action"])
-AUDIT_EVENTS = metrics.Counter("searchsvc_audit_events_total", "Audit events written", ["action"])
+AUDIT_EVENTS = metrics.Counter("giodat_audit_events_total", "Audit events written", ["action"])
 
 FAIL_CLOSED = {"file.download", "search", "ask"}
 MAX_PAGE = 200

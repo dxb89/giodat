@@ -4,8 +4,8 @@ import { revalidatePath } from "next/cache";
 
 import { signIn, signOut } from "@/auth";
 import { api } from "@/lib/api";
-import { gbToBytes, safeNextPath, text } from "@searchsvc/shared/format";
-import { ApiError } from "@searchsvc/shared/http";
+import { gbToBytes, safeNextPath, text } from "@giodat/shared/format";
+import { ApiError } from "@giodat/shared/http";
 
 export type ActionResult = { ok: boolean; message: string } | null;
 

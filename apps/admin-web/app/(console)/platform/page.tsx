@@ -3,9 +3,9 @@ import Link from "next/link";
 import { ActivityChart } from "@/components/UsageCharts";
 import { DaysPicker, ErrorNotice, QuotaBar, StatCard, StatusPill } from "@/components/ui";
 import { tryApi } from "@/lib/api";
-import { first, formatBytes, formatNumber, parseDays } from "@searchsvc/shared/format";
-import { ApiError } from "@searchsvc/shared/http";
-import type { Tenant, UsageSeries } from "@searchsvc/shared/types";
+import { first, formatBytes, formatNumber, parseDays } from "@giodat/shared/format";
+import { ApiError } from "@giodat/shared/http";
+import type { Tenant, UsageSeries } from "@giodat/shared/types";
 
 type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
 

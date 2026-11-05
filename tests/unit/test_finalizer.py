@@ -4,7 +4,7 @@ from urllib.parse import quote
 import pytest
 from helpers import init_body, upload
 
-from searchsvc.domain import FileStatus
+from giodat.domain import FileStatus
 
 DATA = b"some text content " * 5
 
@@ -15,7 +15,7 @@ def c(settings):
     verification is what stands between bad bytes and the pipeline."""
     from dataclasses import replace
 
-    from searchsvc.bootstrap import Container
+    from giodat.bootstrap import Container
     return Container(replace(settings, upload_method="put"), memory=True)
 
 

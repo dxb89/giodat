@@ -3,7 +3,7 @@
 import { useActionState } from "react";
 
 import { updateTenant, type ActionResult } from "@/app/actions";
-import type { Tenant } from "@searchsvc/shared/types";
+import type { Tenant } from "@giodat/shared/types";
 
 export function TenantForm({ tenant }: { tenant: Tenant }) {
   const [state, action, pending] = useActionState<ActionResult, FormData>(updateTenant, null);

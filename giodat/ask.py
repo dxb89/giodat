@@ -23,9 +23,9 @@ from .search import SearchFilters, SearchService, snippet
 if TYPE_CHECKING:  # for annotations only
     from .audit import AuditService
 
-ASK_REQUESTS = metrics.Counter("searchsvc_ask_requests_total", "Ask requests by outcome", ["outcome"])
-LLM_LATENCY = metrics.Histogram("searchsvc_llm_duration_seconds", "LLM call latency", ["backend"])
-LLM_TOKENS = metrics.Counter("searchsvc_llm_tokens_total", "LLM tokens used", ["backend", "kind"])
+ASK_REQUESTS = metrics.Counter("giodat_ask_requests_total", "Ask requests by outcome", ["outcome"])
+LLM_LATENCY = metrics.Histogram("giodat_llm_duration_seconds", "LLM call latency", ["backend"])
+LLM_TOKENS = metrics.Counter("giodat_llm_tokens_total", "LLM tokens used", ["backend", "kind"])
 
 MAX_QUESTION_CHARS = 1000
 _CITE = re.compile(r"\[(\d{1,3})\]")

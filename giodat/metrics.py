@@ -154,41 +154,41 @@ REGISTRY = Registry()
 CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
 
 # ------------------------------------------------------------------ the metrics
-HTTP_REQUESTS = Counter("searchsvc_http_requests_total", "HTTP requests", ["method", "route", "status"])
-HTTP_LATENCY = Histogram("searchsvc_http_request_duration_seconds", "HTTP request latency", ["method", "route"])
-STAGE_MESSAGES = Counter("searchsvc_stage_messages_total", "Pipeline messages by outcome", ["stage", "outcome"])
-STAGE_LATENCY = Histogram("searchsvc_stage_duration_seconds", "Pipeline handler latency", ["stage"])
-STAGE_RETRIES = Counter("searchsvc_stage_retries_total",
+HTTP_REQUESTS = Counter("giodat_http_requests_total", "HTTP requests", ["method", "route", "status"])
+HTTP_LATENCY = Histogram("giodat_http_request_duration_seconds", "HTTP request latency", ["method", "route"])
+STAGE_MESSAGES = Counter("giodat_stage_messages_total", "Pipeline messages by outcome", ["stage", "outcome"])
+STAGE_LATENCY = Histogram("giodat_stage_duration_seconds", "Pipeline handler latency", ["stage"])
+STAGE_RETRIES = Counter("giodat_stage_retries_total",
                         "Transient failures retried, by kind (quick = in-process; else the retry tier)",
                         ["stage", "kind"])
-MULTIPART_ABORTED = Counter("searchsvc_multipart_aborted_total",
+MULTIPART_ABORTED = Counter("giodat_multipart_aborted_total",
                             "Stale multipart uploads aborted by housekeeping (orphans)")
-DEPENDENCY_UP = Gauge("searchsvc_dependency_up", "1 if the last readiness check of a dependency passed",
+DEPENDENCY_UP = Gauge("giodat_dependency_up", "1 if the last readiness check of a dependency passed",
                       ["dependency"])
-RETRY_RELEASED = Counter("searchsvc_retry_released_total", "Messages the retrier sent back to their stage",
+RETRY_RELEASED = Counter("giodat_retry_released_total", "Messages the retrier sent back to their stage",
                          ["tier", "outcome"])
-RETRY_LATENESS = Histogram("searchsvc_retry_lateness_seconds",
+RETRY_LATENESS = Histogram("giodat_retry_lateness_seconds",
                            "How long after it was due a retry was sent back (retrier lag)", ["tier"],
                            buckets=(0.5, 1, 2, 5, 10, 30, 60, 120, 300, 600))
-OUTBOX_PUBLISHED = Counter("searchsvc_outbox_published_total", "Outbox rows published", [])
-OUTBOX_OLDEST_AGE = Gauge("searchsvc_outbox_oldest_unsent_seconds", "Age of the oldest unsent outbox row", [])
-RECONCILER_ACTIONS = Counter("searchsvc_reconciler_actions_total", "Reconciler outcomes", ["action"])
-STAGE_STALLED = Gauge("searchsvc_stage_stalled",
+OUTBOX_PUBLISHED = Counter("giodat_outbox_published_total", "Outbox rows published", [])
+OUTBOX_OLDEST_AGE = Gauge("giodat_outbox_oldest_unsent_seconds", "Age of the oldest unsent outbox row", [])
+RECONCILER_ACTIONS = Counter("giodat_reconciler_actions_total", "Reconciler outcomes", ["action"])
+STAGE_STALLED = Gauge("giodat_stage_stalled",
                       "1 while files wait at a pipeline stage and none passed it for STUCK_AFTER_S", ["stage"])
-STAGE_OUTAGE = Gauge("searchsvc_stage_outage",
+STAGE_OUTAGE = Gauge("giodat_stage_outage",
                      "1 while a stage's workers report a dependency down (attempts aren't counted)", ["stage"])
-FILE_TRANSITIONS = Counter("searchsvc_file_transitions_total", "File status changes", ["to"])
-RATELIMIT_REJECTED = Counter("searchsvc_ratelimit_rejected_total", "Requests rejected by the rate limiter",
+FILE_TRANSITIONS = Counter("giodat_file_transitions_total", "File status changes", ["to"])
+RATELIMIT_REJECTED = Counter("giodat_ratelimit_rejected_total", "Requests rejected by the rate limiter",
                              ["route", "scope"])
-RATELIMIT_ERRORS = Counter("searchsvc_ratelimit_backend_errors_total", "Rate limiter backend failures", [])
-SEARCH_FILTERED = Counter("searchsvc_search_results_filtered_total",
+RATELIMIT_ERRORS = Counter("giodat_ratelimit_backend_errors_total", "Rate limiter backend failures", [])
+SEARCH_FILTERED = Counter("giodat_search_results_filtered_total",
                           "Search hits dropped by the Postgres access check (index lag)", [])
-SEARCH_VECTOR_SKIPPED = Counter("searchsvc_search_vector_skipped_total",
+SEARCH_VECTOR_SKIPPED = Counter("giodat_search_vector_skipped_total",
                                 "Searches answered keyword-only (embedding failed, or the index's model differs)",
                                 ["reason"])
-INDEX_CHUNKS_UNEMBEDDED = Counter("searchsvc_index_chunks_unembedded_total",
+INDEX_CHUNKS_UNEMBEDDED = Counter("giodat_index_chunks_unembedded_total",
                                   "Chunks indexed without a vector: the file's embedding budget ran out", [])
-UPLOAD_REJECTED = Counter("searchsvc_upload_rejected_total", "Uploads rejected at completion", ["reason"])
+UPLOAD_REJECTED = Counter("giodat_upload_rejected_total", "Uploads rejected at completion", ["reason"])
 
 
 # ------------------------------------------------------------------ worker endpoint

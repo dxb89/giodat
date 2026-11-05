@@ -2,9 +2,9 @@ import Link from "next/link";
 
 import { FileTable } from "@/components/ui";
 import { tryApi } from "@/lib/api";
-import { first } from "@searchsvc/shared/format";
-import { ApiError } from "@searchsvc/shared/http";
-import type { FileItem } from "@searchsvc/shared/types";
+import { first } from "@giodat/shared/format";
+import { ApiError } from "@giodat/shared/http";
+import type { FileItem } from "@giodat/shared/types";
 
 import { ErrorNotice } from "./ui";
 

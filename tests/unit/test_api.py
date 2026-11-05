@@ -4,7 +4,7 @@ pytest.importorskip("fastapi")
 
 from helpers import AsgiClient, drain, init_body  # noqa: E402
 
-from searchsvc.api import create_app  # noqa: E402
+from giodat.api import create_app  # noqa: E402
 
 DATA = b"distributed search with kafka and elasticsearch " * 3
 ALICE = {"X-User-Id": "alice", "X-Tenant-Id": "acme"}
@@ -83,7 +83,7 @@ def test_auth_checked_before_body_validation(c):
 def app_with(settings, **changes):
     from dataclasses import replace
 
-    from searchsvc.bootstrap import Container
+    from giodat.bootstrap import Container
     c = Container(replace(settings, **changes), memory=True)
     return c, AsgiClient(create_app(c), headers=ALICE)
 
@@ -136,7 +136,7 @@ def test_dependency_timeouts_become_503(c, api):
 
 
 def test_is_overload_checks_cause_chain():
-    from searchsvc.api import is_overload
+    from giodat.api import is_overload
 
     class ReadTimeout(Exception):
         pass
@@ -154,14 +154,14 @@ def test_is_overload_checks_cause_chain():
 def tight_app(settings, **limits):
     from dataclasses import replace
 
-    from searchsvc.bootstrap import Container
-    from searchsvc.config import RateLimits
+    from giodat.bootstrap import Container
+    from giodat.config import RateLimits
     c = Container(replace(settings, rate_limits=RateLimits(**limits)), memory=True)
     return c, AsgiClient(create_app(c), headers=ALICE)
 
 
 def test_search_rate_limited_with_headers(settings):
-    from searchsvc.config import RateLimit
+    from giodat.config import RateLimit
     _, client = tight_app(settings, search_user=RateLimit(per_minute=60, burst=2))
     ok = client.get("/v1/search", params={"q": "x"})
     assert ok.status_code == 200
@@ -173,7 +173,7 @@ def test_search_rate_limited_with_headers(settings):
 
 
 def test_tenant_bucket_shared_across_users(settings):
-    from searchsvc.config import RateLimit
+    from giodat.config import RateLimit
     c, alice = tight_app(settings, upload_tenant=RateLimit(per_minute=60, burst=1))
     bob = AsgiClient(create_app(c), headers={"X-User-Id": "bob", "X-Tenant-Id": "acme"})
     assert alice.post("/v1/uploads", json_body=init_body("a.txt", DATA)).status_code == 201
@@ -181,7 +181,7 @@ def test_tenant_bucket_shared_across_users(settings):
 
 
 def test_rate_limits_are_per_route_group(settings):
-    from searchsvc.config import RateLimit
+    from giodat.config import RateLimit
     _, client = tight_app(settings, search_user=RateLimit(per_minute=60, burst=1))
     client.get("/v1/search", params={"q": "x"})
     assert client.get("/v1/search", params={"q": "x"}).status_code == 429
@@ -195,7 +195,7 @@ def test_jwt_mode_over_http(settings):
 
     import jwt as pyjwt
 
-    from searchsvc.bootstrap import Container
+    from giodat.bootstrap import Container
     secret = "x" * 40
     c = Container(replace(settings, auth_mode="jwt", jwt_secret=secret, jwt_algorithms="HS256"), memory=True)
     app = create_app(c)
@@ -218,7 +218,7 @@ def test_me_and_suspension(c, api):
     assert me["tenant"]["used_bytes"] == 0
     api.post("/v1/uploads", json_body=init_body("a.txt", DATA))  # reserves its size against the quota
     assert api.get("/v1/me").json()["tenant"]["used_bytes"] == len(DATA)
-    from searchsvc.domain import TenantStatus
+    from giodat.domain import TenantStatus
     c.admin.set_tenant_status("acme", TenantStatus.SUSPENDED)
     r = api.get("/v1/me")
     assert r.status_code == 403 and r.json()["error"] == "tenant_suspended"
@@ -333,7 +333,7 @@ def test_admin_routes_need_tenant_admin(c):
 def test_platform_routes_absent_unless_enabled(c, settings):
     from dataclasses import replace
 
-    from searchsvc.bootstrap import Container
+    from giodat.bootstrap import Container
     ops = {"X-User-Id": "ops", "X-Tenant-Id": "platform", "X-User-Roles": "platform_admin"}
     public = AsgiClient(create_app(c), headers=ops)
     assert public.get("/v1/platform/tenants").status_code == 404
@@ -385,7 +385,7 @@ def test_readyz_reports_dependencies_and_fails_only_on_required_ones(settings):
 
 
 def test_bad_token_flood_is_cut_off_before_verification(settings, monkeypatch):
-    from searchsvc.config import RateLimit, RateLimits
+    from giodat.config import RateLimit, RateLimits
     c, _ = app_with(settings, auth_mode="jwt", jwt_secret="s" * 32, jwt_algorithms="HS256",
                     rate_limits=RateLimits(ip_auth_fail=RateLimit(per_minute=1, burst=3)))
     verified = []
@@ -399,11 +399,11 @@ def test_bad_token_flood_is_cut_off_before_verification(settings, monkeypatch):
 
 
 def test_http_status_lives_in_the_api_layer():
-    from searchsvc import domain
-    from searchsvc.api import HTTP_STATUS, http_status
-    from searchsvc.auth import Unauthorized
-    from searchsvc.ports import Decision, LLMUnavailable
-    from searchsvc.ratelimit import RateLimited
+    from giodat import domain
+    from giodat.api import HTTP_STATUS, http_status
+    from giodat.auth import Unauthorized
+    from giodat.ports import Decision, LLMUnavailable
+    from giodat.ratelimit import RateLimited
 
     # every business error type has its own status (a new one must be added to HTTP_STATUS)
     assert set(domain.DomainError.__subclasses__()) <= set(HTTP_STATUS)
@@ -447,7 +447,7 @@ def _post_streamed(app, total: int, chunk: int, content_length: bool) -> tuple[i
 def test_an_oversized_body_is_refused_before_the_api_reads_it(c, content_length):
     # FastAPI reads a JSON body before any dependency (the token check) runs: without a limit anyone
     # could make the API buffer gigabytes. Declared or streamed, it stops at the limit.
-    from searchsvc.api import MAX_BODY_BYTES
+    from giodat.api import MAX_BODY_BYTES
 
     status, read = _post_streamed(create_app(c), total=64 * MAX_BODY_BYTES, chunk=64 * 1024,
                                   content_length=content_length)

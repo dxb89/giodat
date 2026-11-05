@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 from helpers import init_body
 
-from searchsvc.config import Settings
-from searchsvc.domain import User
+from giodat.config import Settings
+from giodat.domain import User
 
 ALICE = User("alice", "acme")
 BIG = b"m" * 1500  # over the test multipart threshold
@@ -60,7 +60,7 @@ def test_housekeeping_aborts_only_stale_multipart_uploads(c):
     recent = c.store.create_multipart(bucket, "uploads/recent", "text/plain")
     c.store.create_multipart("some-other-bucket", "x", "text/plain")  # not ours to touch
 
-    from searchsvc.finalizer import Housekeeper
+    from giodat.finalizer import Housekeeper
     hk = Housekeeper(c.settings, c.repo, clock=lambda: now, store=c.store)
     assert hk.abort_stale_multipart(now) == 1
     assert [u["upload_id"] for u in live_uploads(c)] == [recent]
@@ -74,7 +74,7 @@ def test_sweep_never_cuts_off_a_resumable_upload():
 
 
 def test_s3_listing_follows_pagination():
-    from searchsvc.adapters.s3 import S3ObjectStore
+    from giodat.adapters.s3 import S3ObjectStore
 
     t = dt.datetime(2026, 10, 1, tzinfo=dt.timezone.utc)
     pages = [

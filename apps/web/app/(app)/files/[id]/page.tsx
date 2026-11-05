@@ -5,10 +5,10 @@ import { ConfirmButton, DownloadButton, ShareForm } from "@/components/FileActio
 import { Uploader } from "@/components/Uploader";
 import { ErrorNotice, StatusBadge, typeLabel } from "@/components/ui";
 import { tryApi } from "@/lib/api";
-import { first, formatBytes, formatTime, relativeTime } from "@searchsvc/shared/format";
-import { ApiError } from "@searchsvc/shared/http";
-import type { AuditEvent, FileItem, FileVersion, ShareEntry } from "@searchsvc/shared/types";
-import { FAILED_SERVER, reasonMessage } from "@searchsvc/shared/upload";
+import { first, formatBytes, formatTime, relativeTime } from "@giodat/shared/format";
+import { ApiError } from "@giodat/shared/http";
+import type { AuditEvent, FileItem, FileVersion, ShareEntry } from "@giodat/shared/types";
+import { FAILED_SERVER, reasonMessage } from "@giodat/shared/upload";
 
 type Props = {
   params: Promise<{ id: string }>;

@@ -35,7 +35,7 @@ class EmbeddingCheck:
                 return self._problem
             problem = None if live == self.embedder.model else (
                 f"the search index holds {live} vectors, but the embedder is {self.embedder.model}: "
-                "vector search is off until `python -m searchsvc reindex --into <new> --swap`")
+                "vector search is off until `python -m giodat reindex --into <new> --swap`")
             if problem != self._problem:
                 (log.error if problem else log.info)(problem or "search index and embedder match again")
             self._problem = problem

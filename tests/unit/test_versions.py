@@ -2,7 +2,7 @@
 import pytest
 from helpers import drain, init_body, upload
 
-from searchsvc.domain import Conflict, FileStatus, Forbidden, NotFound, QuotaExceeded, User, ValidationError
+from giodat.domain import Conflict, FileStatus, Forbidden, NotFound, QuotaExceeded, User, ValidationError
 
 ALICE = User("alice", "acme", email="alice@acme.com", name="Alice")
 BOB = User("bob", "acme", email="bob@acme.com", name="Bob")  # editor
@@ -53,7 +53,7 @@ def test_new_version_swaps_search_only_when_indexed(c):
 
 
 def test_failed_new_version_keeps_current(c):
-    from searchsvc.adapters.memory import EICAR
+    from giodat.adapters.memory import EICAR
     fid = setup_file(c)
     put_version(c, ALICE, fid, b"infected " + EICAR)
     drain(c)

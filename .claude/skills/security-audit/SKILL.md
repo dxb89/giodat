@@ -1,6 +1,6 @@
 ---
 name: security-audit
-description: Full security audit of searchsvc, as CLAUDE.md "Security audits" defines it (every class, the whole repo, the dependency scan). Use for /security-audit, "full security audit", before a release, or when a lock file changed. Not for a single commit (CLAUDE.md's per-commit check covers that) or a code-quality audit (/ponytail-audit).
+description: Full security audit of Giodat, as CLAUDE.md "Security audits" defines it (every class, the whole repo, the dependency scan). Use for /security-audit, "full security audit", before a release, or when a lock file changed. Not for a single commit (CLAUDE.md's per-commit check covers that) or a code-quality audit (/ponytail-audit).
 ---
 
 The procedure lives in CLAUDE.md "Security audits": follow it, don't restate it here.

@@ -7,8 +7,8 @@ in the quarantine for inspection.
 import pytest
 from helpers import drain, init_body, upload
 
-from searchsvc.domain import FileRecord, FileStatus, ReasonCode
-from searchsvc.ending import end_file, end_version
+from giodat.domain import FileRecord, FileStatus, ReasonCode
+from giodat.ending import end_file, end_version
 
 DATA = b"contents that end in some way " * 3
 BUCKETS = ("untrusted_bucket", "clean_bucket", "quarantine_bucket")

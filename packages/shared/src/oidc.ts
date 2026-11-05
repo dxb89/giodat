@@ -116,8 +116,8 @@ export function refresherFromEnv(env: Env): ((refreshToken: string) => Promise<R
   // process. They must share in-flight refreshes, or two of them present the same rotating
   // refresh token and the IdP rejects the second (invalid_grant). Needs the middleware on
   // the Node.js runtime: the edge runtime has its own globalThis.
-  const g = globalThis as typeof globalThis & { __searchsvcRefreshes?: Map<string, Inflight> };
-  const all = (g.__searchsvcRefreshes ??= new Map<string, Inflight>());
+  const g = globalThis as typeof globalThis & { __giodatRefreshes?: Map<string, Inflight> };
+  const all = (g.__giodatRefreshes ??= new Map<string, Inflight>());
   const key = `${env.OIDC_ISSUER}|${env.OIDC_CLIENT_ID ?? ""}`;
   if (!all.has(key)) all.set(key, new Map());
   return createRefresher({ issuer: env.OIDC_ISSUER, clientId: env.OIDC_CLIENT_ID ?? "",

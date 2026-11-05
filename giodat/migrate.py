@@ -11,7 +11,7 @@ transaction, and recorded in `schema_migrations` with a checksum:
   initdb) are adopted with `--baseline N`: versions <= N are recorded as
   already applied, later ones run.
 
-Run: `python -m searchsvc migrate` (`--status`, `--check`, `--baseline N`).
+Run: `python -m giodat migrate` (`--status`, `--check`, `--baseline N`).
 Deploy order: migrate first, then roll out code. Migrations must stay
 backward compatible with the previous release (expand, then contract later).
 """
@@ -31,7 +31,7 @@ if TYPE_CHECKING:  # for annotations only
 log = logging.getLogger(__name__)
 
 DEFAULT_DIR = Path(__file__).resolve().parent.parent / "migrations"
-LOCK_KEY = 0x5EA2C5  # pg_advisory_lock key for "searchsvc migrations"
+LOCK_KEY = 0x5EA2C5  # advisory lock key, kept from "searchsvc": a new key would let old and new runners race
 _NAME = re.compile(r"^(\d{3,})_([a-z0-9_]+)\.sql$")
 NO_TRANSACTION = "-- migrate: no-transaction"
 
@@ -153,7 +153,7 @@ class Migrator:
                     raise MigrationError(
                         "this database has tables but no migration history (it was created by Postgres initdb "
                         "from migrations/). Record what it already has, then migrate: "
-                        "`python -m searchsvc migrate --baseline N`, N = the last migration that was in "
+                        "`python -m giodat migrate --baseline N`, N = the last migration that was in "
                         "migrations/ when the database was created (or recreate it: docker compose down -v).")
                 conn.execute(_CREATE)
                 applied = self._applied(conn)

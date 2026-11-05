@@ -2,7 +2,7 @@
 reported as "already uploaded" while it had no bytes, then expire)."""
 from helpers import drain, init_body, upload
 
-from searchsvc.domain import FileStatus, User
+from giodat.domain import FileStatus, User
 
 ALICE = User("alice", "acme", email="alice@acme.com")
 BOB = User("bob", "acme", email="bob@acme.com")

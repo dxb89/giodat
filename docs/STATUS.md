@@ -113,9 +113,10 @@ version); there is no "unlimited" value.
   `uploads-artifacts` bucket it would only read clean files. Touches the API's dedupe copy, index, deleter and existing
   artifacts (move, or read both during a transition).
 - **A git remote**, so CI runs (see "Unverified").
-- **Rename to Giodat, code layer** (DESIGN_LOG 26): the package `searchsvc` -> `giodat`, the CLI, `giodat_*`
-  metrics, `@giodat/shared`, docs. The stateful names (Postgres role, Kafka groups, compose project) wait until the
-  platform goes public.
+- **Rename to Giodat, stateful names** (DESIGN_LOG 26), once, when the platform goes public: the Postgres role
+  and login (`searchsvc_app`, `searchsvc`: a new migration), Kafka group ids `searchsvc-*` (offsets: drain first) and
+  the alert rules that match them, the dev JWT issuer/audience and OIDC client ids, the migration lock key, the
+  browser's IndexedDB name and auth message/channel (open tabs), the compose project (follows the directory).
 
 ### Deferred until load shows a need
 
@@ -142,6 +143,8 @@ From the design review 2026-11-02 (`docs/DESIGN_REVIEW_2026-11.md`; items 1, 2, 
 
 ## Security audits
 
+- Dependency scan (2026-11-05, the rename changed both locks' project names, no version): Python none; npm only
+  the known `postcss` 8.4.31 via Next 15 (`next` is listed through it), as on 2026-11-04.
 - 2026-11-04, full audit (all 12 classes, whole repo at `40376e3`, the running stack probed: the download proxy,
   both web apps, `/_next/image`, SeaweedFS): two medium and three low findings, all fixed. 1 (medium, anyone):
   the API buffered request bodies of any size before the token check (64 MiB read unauthenticated): now 413

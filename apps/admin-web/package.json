@@ -1,5 +1,5 @@
 {
-  "name": "searchsvc-admin-web",
+  "name": "giodat-admin-web",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -8,13 +8,13 @@
     "build": "next build",
     "start": "next start -p 3000",
     "typecheck": "tsc --noEmit && tsc --noEmit -p e2e/tsconfig.json",
-    "test": "npm test -w @searchsvc/shared",
+    "test": "npm test -w @giodat/shared",
     "gen:api": "openapi-typescript ${API_URL:-http://localhost:8001}/openapi.json -o lib/openapi.d.ts",
     "e2e": "playwright test --project=chromium",
     "e2e:all": "playwright test"
   },
   "dependencies": {
-    "@searchsvc/shared": "*",
+    "@giodat/shared": "*",
     "next": "^15.1.0",
     "next-auth": "5.0.0-beta.32",
     "react": "^19.0.0",

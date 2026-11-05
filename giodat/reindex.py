@@ -3,7 +3,7 @@
 Elasticsearch only holds what Postgres (which version of which file is current,
 its ACL) and the artifacts (`artifacts/<key>/chunks.json`) already say, so it can
 be rebuilt from them: for a new embedding model (vectors can't be mixed), tenant
-routing, a mapping fix, or a lost cluster. `python -m searchsvc reindex --into N`.
+routing, a mapping fix, or a lost cluster. `python -m giodat reindex --into N`.
 
 Procedure (README "Rebuilding the search index"): stop the index-writing workers,
 rebuild into a new index, check the count, move the alias, start the workers.

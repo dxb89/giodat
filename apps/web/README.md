@@ -2,7 +2,7 @@
 
 Next.js 15 (App Router) front end for uploading, browsing, sharing, searching
 and asking questions about documents. Port **3001**. Shares code with
-`apps/admin-web` via `@searchsvc/shared` (HTTP client, formatting, types and
+`apps/admin-web` via `@giodat/shared` (HTTP client, formatting, types and
 the framework-free upload engine).
 
 ## Run locally
@@ -13,7 +13,7 @@ cp apps/web/.env.example apps/web/.env.local
 npm run dev -w apps/web              # http://localhost:3001
 ```
 
-The API (`make up` or `python -m searchsvc api`) must be on `API_URL`. With
+The API (`make up` or `python -m giodat api`) must be on `API_URL`. With
 `ALLOW_DEV_LOGIN=true` the login page offers a dev form that mints a JWT signed
 with `DEV_JWT_SECRET` (must match the API's).
 

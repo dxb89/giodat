@@ -3,7 +3,7 @@ its own dependencies whether they're up, and records "stage S: dependency down" 
 isn't. The reconciler doesn't count attempts for a stage in an outage (STATUS: outages)."""
 import pytest
 
-from searchsvc.outage import OutageWatch, stale_after_s
+from giodat.outage import OutageWatch, stale_after_s
 
 
 def down(timeout):
@@ -80,7 +80,7 @@ def test_a_flag_refreshed_once_per_reconciler_round_stays_fresh(c, alice):
     # during an outage a waiting file's message fails (and refreshes the flag) when the reconciler
     # re-sends it, once per STUCK_AFTER_S, then dead-letters after the retry tiers; the window must
     # outlast that gap whatever the tiers are, or counting resumes mid-outage and files fail
-    from searchsvc.domain import FileStatus
+    from giodat.domain import FileStatus
 
     rec = stuck_scan_file(c, alice)
     now = rec.updated_at
@@ -110,8 +110,8 @@ class Recorder:
 
 @pytest.mark.parametrize("raises,expected", [(None, ["ok"]), (ConnectionError("blip"), ["failing"])])
 def test_the_stage_runner_reports_success_and_transient_failure(c, raises, expected):
-    from searchsvc.adapters.memory import MemoryConsumer
-    from searchsvc.ports import Message
+    from giodat.adapters.memory import MemoryConsumer
+    from giodat.ports import Message
 
     def handler(value):
         if raises:
@@ -128,8 +128,8 @@ def test_the_stage_runner_reports_success_and_transient_failure(c, raises, expec
 @pytest.mark.parametrize("raises,outcome", [(None, "ok"), (ConnectionError("blip"), "retry")])
 def test_a_broken_watch_never_changes_what_happens_to_the_message(c, raises, outcome):
     # the watch is advice: a success stays a success, a failure still gets its retry
-    from searchsvc.adapters.memory import MemoryConsumer
-    from searchsvc.ports import Message
+    from giodat.adapters.memory import MemoryConsumer
+    from giodat.ports import Message
 
     class Broken:
         def ok(self):
@@ -149,9 +149,9 @@ def test_a_broken_watch_never_changes_what_happens_to_the_message(c, raises, out
 
 
 def test_a_permanent_error_is_not_an_outage(c):
-    from searchsvc.adapters.memory import MemoryConsumer
-    from searchsvc.domain import PermanentError
-    from searchsvc.ports import Message
+    from giodat.adapters.memory import MemoryConsumer
+    from giodat.domain import PermanentError
+    from giodat.ports import Message
 
     def handler(value):
         raise PermanentError("this file is broken")
@@ -207,7 +207,7 @@ def rounds(c, start, n, flag=None):
 
 
 def test_a_long_outage_never_fails_a_waiting_file(c, alice):
-    from searchsvc.domain import FileStatus
+    from giodat.domain import FileStatus
 
     rec = stuck_scan_file(c, alice)
     sent = len(c.repo.fetch_outbox())
@@ -219,7 +219,7 @@ def test_a_long_outage_never_fails_a_waiting_file(c, alice):
 
 
 def test_a_file_already_at_its_limit_doesnt_fail_during_an_outage_either(c, alice):
-    from searchsvc.domain import FileStatus
+    from giodat.domain import FileStatus
 
     rec = stuck_scan_file(c, alice)
     c.repo.transition(rec.file_id, [FileStatus.UPLOADED], FileStatus.UPLOADED, version=rec.version,
@@ -230,7 +230,7 @@ def test_a_file_already_at_its_limit_doesnt_fail_during_an_outage_either(c, alic
 
 def test_counting_resumes_when_nobody_refreshes_the_flag(c, alice):
     # every scan worker is gone (nobody pings): that's the reconciler's main case, files must fail
-    from searchsvc.domain import FileStatus
+    from giodat.domain import FileStatus
 
     rec = stuck_scan_file(c, alice)
     c.repo.mark_stage_down("scan", rec.updated_at, fresh_after=0.0)  # once, then never refreshed
@@ -239,7 +239,7 @@ def test_counting_resumes_when_nobody_refreshes_the_flag(c, alice):
 
 
 def test_an_outage_of_one_stage_doesnt_pause_the_others(c, alice):
-    from searchsvc.domain import FileStatus
+    from giodat.domain import FileStatus
 
     rec = stuck_scan_file(c, alice)
     rounds(c, rec.updated_at, c.settings.max_stage_attempts + 1,
@@ -248,7 +248,7 @@ def test_an_outage_of_one_stage_doesnt_pause_the_others(c, alice):
 
 
 def test_while_kafka_is_down_no_stage_counts(c, alice):
-    from searchsvc.domain import FileStatus
+    from giodat.domain import FileStatus
 
     rec = stuck_scan_file(c, alice)
     c.reconciler.kafka_ping = down
@@ -258,7 +258,7 @@ def test_while_kafka_is_down_no_stage_counts(c, alice):
 
 
 def test_a_dead_letter_during_an_outage_doesnt_count(c, alice):
-    from searchsvc.domain import FileStatus
+    from giodat.domain import FileStatus
 
     rec = stuck_scan_file(c, alice)
     c.reconciler.clock = lambda: rec.updated_at + 1
@@ -271,7 +271,7 @@ def test_a_dead_letter_during_an_outage_doesnt_count(c, alice):
 
 
 def test_a_dead_letter_while_kafka_is_down_doesnt_count(c, alice):
-    from searchsvc.domain import FileStatus
+    from giodat.domain import FileStatus
 
     rec = stuck_scan_file(c, alice)
     c.reconciler.kafka_ping = down
@@ -283,11 +283,11 @@ def test_skipped_counting_is_logged_as_a_warning(c, alice, caplog):
     # Conventions: every skipped step counts and logs at warning level
     import logging
 
-    from searchsvc.domain import FileStatus
+    from giodat.domain import FileStatus
 
     rec = stuck_scan_file(c, alice)
     c.repo.mark_stage_down("scan", rec.updated_at, fresh_after=0.0)
-    with caplog.at_level(logging.WARNING, logger="searchsvc.finalizer"):
+    with caplog.at_level(logging.WARNING, logger="giodat.finalizer"):
         c.reconciler.clock = lambda: rec.updated_at + 1
         c.reconciler.count_dead_letter(FileStatus.UPLOADED, {"file_id": rec.file_id, "version": rec.version})
         c.reconciler.clock = lambda: rec.updated_at + c.settings.stuck_after_s + 1
@@ -309,7 +309,7 @@ def test_a_storage_outage_doesnt_stop_the_round_or_its_stall_report(c, alice):
     # stages, or StageStalled never fires during exactly that outage
     from helpers import init_body
 
-    from searchsvc import metrics
+    from giodat import metrics
 
     rec = stuck_scan_file(c, alice)
     c.uploads.init_upload(alice, init_body("pending.txt", b"never completed"), None)
@@ -321,7 +321,7 @@ def test_a_storage_outage_doesnt_stop_the_round_or_its_stall_report(c, alice):
 
 # ------------------------------------------------------------------ operators see it (commit 3)
 def test_a_stage_with_files_waiting_and_nothing_moving_is_reported_stalled(c, alice):
-    from searchsvc import metrics
+    from giodat import metrics
 
     rec = stuck_scan_file(c, alice)
     c.reconciler.clock = lambda: rec.updated_at + c.settings.stuck_after_s + 1
@@ -333,7 +333,7 @@ def test_a_stage_with_files_waiting_and_nothing_moving_is_reported_stalled(c, al
 def test_a_stage_working_through_a_backlog_is_not_stalled(c, alice):
     from helpers import upload
 
-    from searchsvc import metrics
+    from giodat import metrics
 
     rec = stuck_scan_file(c, alice)
     now = rec.updated_at + c.settings.stuck_after_s + 1
@@ -346,7 +346,7 @@ def test_a_stage_working_through_a_backlog_is_not_stalled(c, alice):
 
 
 def test_a_stall_clears_once_nothing_waits(c, alice):
-    from searchsvc import metrics
+    from giodat import metrics
 
     rec = stuck_scan_file(c, alice)
     c.reconciler.clock = lambda: rec.updated_at + c.settings.stuck_after_s + 1
@@ -359,7 +359,7 @@ def test_a_stall_clears_once_nothing_waits(c, alice):
 def test_an_outage_flag_is_reported_even_when_nothing_waits(c):
     # a ping that always fails (misconfigured) would keep the flag up while the stage works:
     # operators must see a long-lived flag, not only stalls (the StageOutageLong alert)
-    from searchsvc import metrics
+    from giodat import metrics
 
     c.reconciler.clock = lambda: 5000.0
     c.repo.mark_stage_down("extract", 4990.0, fresh_after=0.0)
@@ -392,7 +392,7 @@ def test_only_files_in_processing_are_ever_delayed(c, alice):
     # a pending upload is the user's own (still sending); a ready or failed one isn't waiting
     from helpers import drain, init_body, upload
 
-    from searchsvc.adapters.memory import EICAR
+    from giodat.adapters.memory import EICAR
 
     pending = c.uploads.init_upload(alice, init_body("p.txt", b"still being sent"), None)
     ready = upload(c, alice, "r.txt", b"done and indexed")
@@ -408,7 +408,7 @@ def test_only_files_in_processing_are_ever_delayed(c, alice):
 def test_a_stall_is_reported_round_after_round_while_it_lasts(c, alice):
     # each round re-sends the stuck file (updated_at = now), so it isn't "stale" again for
     # STUCK_AFTER_S: the stall must be remembered across rounds, or StageStalled never fires
-    from searchsvc import metrics
+    from giodat import metrics
 
     rec = stuck_scan_file(c, alice)
     seen = []
@@ -424,7 +424,7 @@ def test_a_stall_is_reported_round_after_round_while_it_lasts(c, alice):
 def test_a_remembered_stall_clears_when_the_stage_moves_again(c, alice):
     from helpers import upload
 
-    from searchsvc import metrics
+    from giodat import metrics
 
     rec = stuck_scan_file(c, alice)
     now = rec.updated_at + c.settings.stuck_after_s + 1
@@ -440,7 +440,7 @@ def test_a_remembered_stall_clears_when_the_stage_moves_again(c, alice):
 
 
 def test_a_remembered_stall_clears_when_nothing_waits_any_more(c, alice):
-    from searchsvc import metrics
+    from giodat import metrics
 
     rec = stuck_scan_file(c, alice)
     now = rec.updated_at + c.settings.stuck_after_s + 1
@@ -457,7 +457,7 @@ def test_a_failed_finalize_is_counted(c, alice):
     # Conventions: every skipped step counts (and logs)
     from helpers import init_body
 
-    from searchsvc import metrics
+    from giodat import metrics
 
     before = metrics.RECONCILER_ACTIONS.value(action="finalize_error")
     resp = c.uploads.init_upload(alice, init_body("pending.txt", b"never completed"), None)

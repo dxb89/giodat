@@ -300,6 +300,59 @@ wheels = [
 ]
 
 [[package]]
+name = "giodat"
+version = "1.0.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "boto3" },
+    { name = "confluent-kafka" },
+    { name = "fastapi" },
+    { name = "pdf2image" },
+    { name = "psycopg", extra = ["binary", "pool"] },
+    { name = "pyjwt", extra = ["crypto"] },
+    { name = "pypdf" },
+    { name = "pytesseract" },
+    { name = "python-docx" },
+    { name = "redis" },
+    { name = "requests" },
+    { name = "uvicorn", extra = ["standard"] },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+    { name = "pyyaml" },
+    { name = "ruff" },
+    { name = "testcontainers" },
+    { name = "ty" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "boto3", specifier = ">=1.34" },
+    { name = "confluent-kafka", specifier = ">=2.4" },
+    { name = "fastapi", specifier = ">=0.110" },
+    { name = "pdf2image", specifier = ">=1.17" },
+    { name = "psycopg", extras = ["binary", "pool"], specifier = ">=3.1" },
+    { name = "pyjwt", extras = ["crypto"], specifier = ">=2.8" },
+    { name = "pypdf", specifier = ">=4.0" },
+    { name = "pytesseract", specifier = ">=0.3.10" },
+    { name = "python-docx", specifier = ">=1.1" },
+    { name = "redis", specifier = ">=5.0" },
+    { name = "requests", specifier = ">=2.31" },
+    { name = "uvicorn", extras = ["standard"], specifier = ">=0.29" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pytest", specifier = ">=8.0" },
+    { name = "pyyaml", specifier = ">=6.0" },
+    { name = "ruff", specifier = ">=0.17" },
+    { name = "testcontainers", extras = ["postgres"], specifier = ">=4.8" },
+    { name = "ty", specifier = ">=0.0.95" },
+]
+
+[[package]]
 name = "h11"
 version = "0.16.0"
 source = { registry = "https://pypi.org/simple" }
@@ -790,59 +843,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/49/c5/0a5ce655109cb96b8dfad36908a4e108d15f5dc2eff8fbc3146c4312e704/s3transfer-0.19.3.tar.gz", hash = "sha256:8326acc3d056d7f7b8a37110c7d2aea41f67e83f6ae79cd3b5fbcca34c726406", size = 166087, upload-time = "2026-10-19T19:19:49.751Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/e2/a4/88f9e10498759121060b8050a1554753dfc04df39bbbcc7aad9ecc8d9440/s3transfer-0.19.3-py3-none-any.whl", hash = "sha256:24eb7535804306355e31c952a90022bf5b2f9d760f9a11062c7493a217c08553", size = 90252, upload-time = "2026-10-19T19:19:48.309Z" },
-]
-
-[[package]]
-name = "searchsvc"
-version = "1.0.0"
-source = { virtual = "." }
-dependencies = [
-    { name = "boto3" },
-    { name = "confluent-kafka" },
-    { name = "fastapi" },
-    { name = "pdf2image" },
-    { name = "psycopg", extra = ["binary", "pool"] },
-    { name = "pyjwt", extra = ["crypto"] },
-    { name = "pypdf" },
-    { name = "pytesseract" },
-    { name = "python-docx" },
-    { name = "redis" },
-    { name = "requests" },
-    { name = "uvicorn", extra = ["standard"] },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "pytest" },
-    { name = "pyyaml" },
-    { name = "ruff" },
-    { name = "testcontainers" },
-    { name = "ty" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "boto3", specifier = ">=1.34" },
-    { name = "confluent-kafka", specifier = ">=2.4" },
-    { name = "fastapi", specifier = ">=0.110" },
-    { name = "pdf2image", specifier = ">=1.17" },
-    { name = "psycopg", extras = ["binary", "pool"], specifier = ">=3.1" },
-    { name = "pyjwt", extras = ["crypto"], specifier = ">=2.8" },
-    { name = "pypdf", specifier = ">=4.0" },
-    { name = "pytesseract", specifier = ">=0.3.10" },
-    { name = "python-docx", specifier = ">=1.1" },
-    { name = "redis", specifier = ">=5.0" },
-    { name = "requests", specifier = ">=2.31" },
-    { name = "uvicorn", extras = ["standard"], specifier = ">=0.29" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "pytest", specifier = ">=8.0" },
-    { name = "pyyaml", specifier = ">=6.0" },
-    { name = "ruff", specifier = ">=0.17" },
-    { name = "testcontainers", extras = ["postgres"], specifier = ">=4.8" },
-    { name = "ty", specifier = ">=0.0.95" },
 ]
 
 [[package]]

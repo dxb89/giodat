@@ -1,6 +1,6 @@
 # Glossary
 
-Domain language for searchsvc. Definitions only: how things are built lives in
+Domain language for Giodat. Definitions only: how things are built lives in
 the code, `CLAUDE.md` and `docs/`.
 
 ## People and tenants

@@ -7,10 +7,10 @@ from concurrent.futures import ThreadPoolExecutor
 from helpers import drain, upload
 from test_audit_facets_ask import ALICE, BOB, corpus
 
-from searchsvc.adapters.memory import MemorySearchIndex
-from searchsvc.domain import User
-from searchsvc.obs import current_trace_id, trace
-from searchsvc.search import SearchFilters, SearchService
+from giodat.adapters.memory import MemorySearchIndex
+from giodat.domain import User
+from giodat.obs import current_trace_id, trace
+from giodat.search import SearchFilters, SearchService
 
 
 def facet_counts(res):

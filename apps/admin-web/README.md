@@ -1,4 +1,4 @@
-# searchsvc admin console (Next.js)
+# Giodat admin console (Next.js)
 
 Web UI for tenant admins (usage, users, audit log) and platform operators
 (all tenants: plans, quotas, rate limits, retention, suspension, usage).

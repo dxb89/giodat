@@ -7,7 +7,7 @@
 3. testcontainers + Docker: a postgres:16 container.
 
 Without any of them the Postgres variants of the tests are skipped, unless
-SEARCHSVC_REQUIRE_POSTGRES=1 (CI), where that's an error.
+GIODAT_REQUIRE_POSTGRES=1 (CI), where that's an error.
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from urllib.parse import urlparse, urlunparse
 
 import pytest
 
-REQUIRED = os.environ.get("SEARCHSVC_REQUIRE_POSTGRES") == "1"
+REQUIRED = os.environ.get("GIODAT_REQUIRE_POSTGRES") == "1"
 
 
 def unavailable(reason: str):
@@ -52,7 +52,7 @@ def _pg_bin(name: str):
 def _from_url(url: str):
     import psycopg
     from psycopg import sql
-    db = f"searchsvc_test_{uuid.uuid4().hex[:10]}"
+    db = f"giodat_test_{uuid.uuid4().hex[:10]}"
     with psycopg.connect(url, autocommit=True) as admin:
         admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(db)))
     try:
@@ -107,13 +107,13 @@ def pg_dsn(tmp_path_factory):
     if gen is None:
         unavailable("set TEST_DATABASE_URL, install Postgres binaries, or install testcontainers + Docker")
     dsn = next(gen)
-    from searchsvc.migrate import Migrator, connect_factory, discover
+    from giodat.migrate import Migrator, connect_factory, discover
     Migrator(connect_factory(dsn), discover()).migrate()  # the real migrations, via the real tool
     yield dsn
     gen.close()
 
 
-APP_USER, APP_PASSWORD = "searchsvc_test_app", "test-app"
+APP_USER, APP_PASSWORD = "giodat_test_app", "test-app"
 
 
 @pytest.fixture(scope="session")
@@ -131,7 +131,7 @@ def pg_app_dsn(pg_dsn):
 
 @pytest.fixture(scope="session")
 def pg_pool_repo(pg_app_dsn):
-    from searchsvc.adapters.postgres import PostgresRepo
+    from giodat.adapters.postgres import PostgresRepo
     repo = PostgresRepo(pg_app_dsn, max_size=8, pool_timeout_s=10, statement_timeout_ms=10_000)
     yield repo
     repo.close()

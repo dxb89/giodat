@@ -1,7 +1,7 @@
 import pytest
 from helpers import make_docx, make_pdf
 
-from searchsvc.domain import (
+from giodat.domain import (
     MIME_DOCX,
     MIME_MARKDOWN,
     MIME_PDF,

@@ -1,4 +1,4 @@
-# searchsvc: file upload → ingestion pipeline → hybrid search
+# Giodat: file upload → ingestion pipeline → hybrid search
 
 Local-dev implementation of the design: direct-to-storage uploads, verified completion with a transactional outbox, scan → extract → index workers on Kafka, and BM25 + kNN search in Elasticsearch.
 
@@ -51,15 +51,15 @@ The full map, with the rules for each part, is in `CLAUDE.md` ("Layout", "Layere
 
 | Path | What |
 |---|---|
-| `searchsvc/api.py`, `searchsvc/__main__.py` | the HTTP API (OpenAPI at `/docs` when enabled) and the CLI (api, workers, reindex, migrate, admin, ...) |
-| `searchsvc/bootstrap.py` | wires services to adapters (`Container`; memory adapters for tests) |
-| `searchsvc/uploads.py`, `access.py`, `sharing.py` | files and versions (upload, complete, cancel, download, restore, delete), the access policy, sharing |
-| `searchsvc/finalizer.py`, `pipeline.py`, `worker.py` | verification, reconciler, outbox relay, housekeeping; the scan / extract / index / delete stages; the worker loop with retries and the dead-letter queue |
-| `searchsvc/search.py`, `ask.py`, `reindex.py` | hybrid search (RRF, facets, access re-check), answers with citations, rebuilding the index |
-| `searchsvc/identity.py`, `auth.py`, `ratelimit.py`, `audit.py`, `admin.py`, `usage.py` | tenants and users, tokens, rate limits, the audit log, admin actions, daily usage |
-| `searchsvc/ports.py`, `searchsvc/adapters/` | the interfaces, and their implementations: Postgres, S3, Kafka, Elasticsearch, ClamAV, Redis, the extraction sandbox, embeddings, LLMs, in-memory fakes |
-| `searchsvc/domain.py`, `messages.py`, `prompting.py`, `config.py` | models and validation, event shapes, LLM prompts, settings |
-| `migrations/` | versioned schema migrations, applied by `python -m searchsvc migrate` (compose's `migrate` service runs it first) |
+| `giodat/api.py`, `giodat/__main__.py` | the HTTP API (OpenAPI at `/docs` when enabled) and the CLI (api, workers, reindex, migrate, admin, ...) |
+| `giodat/bootstrap.py` | wires services to adapters (`Container`; memory adapters for tests) |
+| `giodat/uploads.py`, `access.py`, `sharing.py` | files and versions (upload, complete, cancel, download, restore, delete), the access policy, sharing |
+| `giodat/finalizer.py`, `pipeline.py`, `worker.py` | verification, reconciler, outbox relay, housekeeping; the scan / extract / index / delete stages; the worker loop with retries and the dead-letter queue |
+| `giodat/search.py`, `ask.py`, `reindex.py` | hybrid search (RRF, facets, access re-check), answers with citations, rebuilding the index |
+| `giodat/identity.py`, `auth.py`, `ratelimit.py`, `audit.py`, `admin.py`, `usage.py` | tenants and users, tokens, rate limits, the audit log, admin actions, daily usage |
+| `giodat/ports.py`, `giodat/adapters/` | the interfaces, and their implementations: Postgres, S3, Kafka, Elasticsearch, ClamAV, Redis, the extraction sandbox, embeddings, LLMs, in-memory fakes |
+| `giodat/domain.py`, `messages.py`, `prompting.py`, `config.py` | models and validation, event shapes, LLM prompts, settings |
+| `migrations/` | versioned schema migrations, applied by `python -m giodat migrate` (compose's `migrate` service runs it first) |
 | `tests/unit`, `tests/integration` | service tests on the in-memory and the Postgres repository (the Postgres side needs a database, see "Tests"), plus static checks of compose, layering and Python/TypeScript agreement |
 | `tests/e2e` | against the compose stack; `search_quality.py` is `make search-eval` |
 | `packages/shared` | TypeScript shared by the web apps: API client, formatting, types, the upload engine, sign-in helpers (dev tokens, OIDC refresh) |
@@ -81,7 +81,7 @@ open http://localhost:3001          # user app: dev login, upload, search, ask
 
 ### Migrations
 
-The schema lives in `migrations/NNN_name.sql`, and `python -m searchsvc migrate` applies it. In compose, the one-shot `migrate` service runs first and everything else waits for it.
+The schema lives in `migrations/NNN_name.sql`, and `python -m giodat migrate` applies it. In compose, the one-shot `migrate` service runs first and everything else waits for it.
 
 - **One transaction per file:** a migration applies completely or not at all. Each is recorded in `schema_migrations` with a checksum.
 - **Safe to start many at once:** an advisory lock makes concurrent runs queue rather than collide.
@@ -89,7 +89,7 @@ The schema lives in `migrations/NNN_name.sql`, and `python -m searchsvc migrate`
 - **No transaction when you need it:** `-- migrate: no-transaction` as the first line, for `CREATE INDEX CONCURRENTLY`.
 - **`--status` / `--check`:** list the state, or exit 1 if anything is pending (use it as a deploy gate).
 - **Deploy order:** migrate, then roll out code. So migrations must work with the release that's already running (add columns now, drop old ones in a later release).
-- **Databases created by the old setup** (schema applied by Postgres initdb): adopt them once with `docker compose run --rm migrate python -m searchsvc migrate --baseline 7`, or recreate with `docker compose down -v`.
+- **Databases created by the old setup** (schema applied by Postgres initdb): adopt them once with `docker compose run --rm migrate python -m giodat migrate --baseline 7`, or recreate with `docker compose down -v`.
 
 ### Credentials per service
 
@@ -133,7 +133,7 @@ Request bodies are JSON only (file bytes go to storage directly) and at most 1 M
 - **503 only when a required dependency is down.** `READY_REQUIRED` defaults to `postgres`, because nothing works without it.
 - **Other failures give 200 with `"status": "degraded"`**, so the instance stays in rotation. Elasticsearch, Kafka, storage and Redis are shared by every instance. If they made instances unready, an Elasticsearch outage would take down uploads and downloads too, instead of only search.
 - The response has names, `ok`, `required` and timings only. Error details go to the logs, not to callers.
-- The `searchsvc_dependency_up{dependency}` metric tracks each dependency.
+- The `giodat_dependency_up{dependency}` metric tracks each dependency.
 
 ### Auth
 
@@ -143,7 +143,7 @@ Request bodies are JSON only (file bytes go to storage directly) and at most 1 M
 - **Compose:** HS256 with a dev secret. Mint a token with:
 
 ```bash
-TOKEN=$(docker compose exec -T api python -m searchsvc token --user alice --tenant acme)
+TOKEN=$(docker compose exec -T api python -m giodat token --user alice --tenant acme)
 ```
 
 - **Email:** a token's `email` is used only with `email_verified: true` (sharing finds people by email, so an unverified address could receive files meant for someone else). If your IdP doesn't send the claim at all (e.g. Microsoft Entra ID), set `JWT_REQUIRE_EMAIL_VERIFIED=false`; an explicit `email_verified: false` is never trusted.
@@ -173,10 +173,10 @@ There are three tables: `tenants`, `users` and `file_shares` (`migrations/003_*`
 Admin CLI (run inside any app container, e.g. `docker compose exec api ...`):
 
 ```bash
-python -m searchsvc admin tenant-update acme --quota-gb 50 --plan pro --rate-multiplier 5
-python -m searchsvc admin tenant-suspend acme        # / tenant-activate
-python -m searchsvc admin user-deactivate <user_id>  # / user-activate
-python -m searchsvc admin user-purge <user_id>       # deactivate + delete owned files + revoke received shares
+python -m giodat admin tenant-update acme --quota-gb 50 --plan pro --rate-multiplier 5
+python -m giodat admin tenant-suspend acme        # / tenant-activate
+python -m giodat admin user-deactivate <user_id>  # / user-activate
+python -m giodat admin user-purge <user_id>       # deactivate + delete owned files + revoke received shares
 ```
 
 ### Versions
@@ -253,7 +253,7 @@ The slow steps of one search run in parallel on a bounded pool (`SEARCH_PARALLEL
   - Citations pointing at sources that weren't sent are stripped.
   - `answer` is plain text: render it as text, never as HTML.
 - **Backends:** `LLM_BACKEND=anthropic` (Claude via the Messages API; set `ANTHROPIC_API_KEY`, optionally `ANTHROPIC_MODEL`), or `extractive` (default without a key; quotes the best-matching source sentences with citations, no LLM).
-- **Cost control:** its own rate-limit group (`ask`: 10/min per user, 300/min per tenant by default). Upstream overload or timeouts return `503 llm_unavailable`. At most `ASK_MAX_CONCURRENT` LLM calls run per API process (default: a quarter of `API_THREADS`, at most 16, so 16 with the default 64 threads); beyond that, `/v1/ask` answers `503 llm_unavailable` ("busy") at once. Each call holds an API thread for up to `LLM_TIMEOUT_S` (30 s), so without the cap a slow LLM would take every thread (`API_THREADS`, 64) and stall uploads, search and downloads. Set explicitly, it must stay below `API_THREADS` (checked at startup). Metrics: `searchsvc_ask_requests_total`, `searchsvc_llm_duration_seconds`, `searchsvc_llm_tokens_total`.
+- **Cost control:** its own rate-limit group (`ask`: 10/min per user, 300/min per tenant by default). Upstream overload or timeouts return `503 llm_unavailable`. At most `ASK_MAX_CONCURRENT` LLM calls run per API process (default: a quarter of `API_THREADS`, at most 16, so 16 with the default 64 threads); beyond that, `/v1/ask` answers `503 llm_unavailable` ("busy") at once. Each call holds an API thread for up to `LLM_TIMEOUT_S` (30 s), so without the cap a slow LLM would take every thread (`API_THREADS`, 64) and stall uploads, search and downloads. Set explicitly, it must stay below `API_THREADS` (checked at startup). Metrics: `giodat_ask_requests_total`, `giodat_llm_duration_seconds`, `giodat_llm_tokens_total`.
 
 ### Audit log
 
@@ -262,7 +262,7 @@ The slow steps of one search run in parallel on a bounded pool (`SEARCH_PARALLEL
 - **Recorded:** uploads and new versions, restores, downloads, version and file deletes, share grants and revocations, searches and questions (`AUDIT_RECORD_SEARCHES=false` to stop), and admin CLI actions (actor `system`).
 - **`GET /v1/audit`** (filters: `file_id`, `actor`, `action`, `since`, `until`; cursor-paginated) needs the tenant admin role: `"roles": ["tenant_admin"]` in the token (`JWT_ADMIN_ROLE`).
 - **`GET /v1/files/{id}/activity`** shows one file's events to its owner and editors.
-- **Write policy:** downloads, searches and questions **fail closed**: no audit row, no data. Mutations are recorded after they commit; a failed audit write there is logged and counted (`searchsvc_audit_write_errors_total`) rather than reporting a change that did happen as failed.
+- **Write policy:** downloads, searches and questions **fail closed**: no audit row, no data. Mutations are recorded after they commit; a failed audit write there is logged and counted (`giodat_audit_write_errors_total`) rather than reporting a change that did happen as failed.
 
 ### Files, batch status, cancel
 
@@ -381,8 +381,8 @@ uv sync
 TEST_DATABASE_URL=postgresql://postgres:dev@localhost:5432/postgres uv run pytest tests/unit tests/integration
                                            # memory + Postgres (the compose DB; its own temp database each run)
 make lint                                  # ruff: pyflakes, pycodestyle, bugbear, import order (pyproject.toml)
-make typecheck                             # ty over searchsvc, tests, adapter (CI runs both)
-SEARCHSVC_TEST_BACKENDS=memory uv run pytest tests/unit tests/integration   # memory only: fast, not enough for repository changes
+make typecheck                             # ty over giodat, tests, adapter (CI runs both)
+GIODAT_TEST_BACKENDS=memory uv run pytest tests/unit tests/integration   # memory only: fast, not enough for repository changes
 docker compose up -d --build
 make e2e                                   # = E2E_API_URL=http://localhost:8000 uv run pytest tests/e2e -m e2e
 make web-e2e                               # Playwright: the web app in a real browser
@@ -404,13 +404,13 @@ cd apps/web && sudo env "PATH=$PATH" npx playwright install-deps chromium
 2. Local Postgres binaries: a throwaway cluster.
 3. `testcontainers` with Docker: a `postgres:16` container.
 
-With none of them available, the Postgres variants are skipped. CI sets `SEARCHSVC_REQUIRE_POSTGRES=1` so they can't be.
+With none of them available, the Postgres variants are skipped. CI sets `GIODAT_REQUIRE_POSTGRES=1` so they can't be.
 
 **Browser tests** (`apps/web/e2e`, see its README) drive the web app through the whole stack. They cover upload → ready → search → download → ask → delete, rejections, malware, duplicates, retry and cancel, versions and conflicts, and sharing between two users. CI (`.github/workflows/e2e.yml`) runs both e2e suites on every PR and keeps Playwright traces and videos of failures.
 
 ## Configuration reference
 
-Every setting is an environment variable read by `Settings.from_env()` (`searchsvc/config.py`); `tests/unit/test_docs.py`
+Every setting is an environment variable read by `Settings.from_env()` (`giodat/config.py`); `tests/unit/test_docs.py`
 fails if one isn't documented here. Settings with their own section (embeddings, rate limits, timeouts and capacity,
 self-healing) are described there; this table lists the rest. Defaults are for running outside compose; compose sets
 its own values in `docker-compose.yml`.
@@ -472,7 +472,7 @@ its own values in `docker-compose.yml`.
 
 ## Search access check
 
-The index is eventually consistent: deletes and share revocations reach Elasticsearch through workers. Every search therefore re-checks its candidate files against Postgres in one query (indexed, same tenant, owned by or shared with the caller) before returning anything. `searchsvc_search_results_filtered_total` counts how often the index was behind.
+The index is eventually consistent: deletes and share revocations reach Elasticsearch through workers. Every search therefore re-checks its candidate files against Postgres in one query (indexed, same tenant, owned by or shared with the caller) before returning anything. `giodat_search_results_filtered_total` counts how often the index was behind.
 
 ## Elasticsearch routing by tenant
 
@@ -498,9 +498,9 @@ Search embeds the query (API) and every chunk (`worker-index`, `reindex`) with o
 | `EMBED_BUDGET_S` | 600 | per file (compose: 180, ~1,200 chunks on CPU). Chunks past it are indexed without a vector: keyword search finds them, vector search doesn't. With `EMBEDDING_TIMEOUT_S` it must stay below `STUCK_AFTER_S` and Kafka's 900 s poll interval (checked at startup), or a huge file would be handed out again and start over, forever |
 
 - **One model per index.** Each index records the model its vectors came from (indexes from before this have none and count as `hashing`). While the live index's model differs from `EMBEDDING_MODEL`, search answers keyword-only and logs why, `/readyz` reports `embedder` not ok, and the index worker stops (at startup, and at the next message if the index changes under it: the message is left in Kafka, not retried or failed). Rebuild the index with the new model (next section); the API notices the swap within a minute, no restart needed.
-- **Load:** the service runs one batch at a time on CPU, so a query waits for the batch in progress. Measured on 6 cores: a batch of 8 chunks takes ~1.1 s (32 took 5.5 s, which made queries wait ~5.3 s while indexing), a query alone ~30 ms. Hence small document batches and the short query limit. That's ~7 chunks/s for all indexing together (a 300-page PDF: ~1.5 min; a 1,000-file folder of ~20 chunks each: ~45 min until all are searchable; a reindex of 100k chunks: ~4 h). More index workers don't help; more CPU or the service's GPU image does (same model: no reindex). Watch `searchsvc_index_chunks_unembedded_total`: above zero, files are hitting `EMBED_BUDGET_S`.
+- **Load:** the service runs one batch at a time on CPU, so a query waits for the batch in progress. Measured on 6 cores: a batch of 8 chunks takes ~1.1 s (32 took 5.5 s, which made queries wait ~5.3 s while indexing), a query alone ~30 ms. Hence small document batches and the short query limit. That's ~7 chunks/s for all indexing together (a 300-page PDF: ~1.5 min; a 1,000-file folder of ~20 chunks each: ~45 min until all are searchable; a reindex of 100k chunks: ~4 h). More index workers don't help; more CPU or the service's GPU image does (same model: no reindex). Watch `giodat_index_chunks_unembedded_total`: above zero, files are hitting `EMBED_BUDGET_S`.
 - **The model it serves:** `/readyz` reports `embedder` not ok if the service's own `model_id` (`GET /info`) isn't `EMBEDDING_MODEL`.
-- **The service down:** search answers from the keyword half alone (`searchsvc_search_vector_skipped_total{reason="embedder_error"}`); indexing is retried (retry tiers, then the reconciler).
+- **The service down:** search answers from the keyword half alone (`giodat_search_vector_skipped_total{reason="embedder_error"}`); indexing is retried (retry tiers, then the reconciler).
 - **Switching models:** stop the index workers, set the new model on every app container (and the `embeddings` service), rebuild with `--swap`, start the workers.
 
 **Measuring search quality:** `make search-eval` uploads a fixed corpus (12 short documents, English and German) into a fresh tenant and runs 22 queries with known answers per mode. Run it before and after changing the model, chunking or fusion. Baseline (2026-11-03, `multilingual-e5-small`):
@@ -516,11 +516,11 @@ The corpus is small (near the ceiling for paraphrases), so it catches regression
 
 ## Rebuilding the search index
 
-Elasticsearch only holds what Postgres and the artifacts (`artifacts/<key>/chunks.json`) already say, so `python -m searchsvc reindex` rebuilds it from them: for a new embedding model (old and new vectors can't be mixed), tenant routing, a mapping fix, or a lost cluster. It writes every live file's current version into a new index, re-embedded with the configured embedder (`EMBEDDER`, `EMBEDDING_DIMS`), checks the new index's count, and with `--swap` moves the `chunks` alias to it in one atomic step.
+Elasticsearch only holds what Postgres and the artifacts (`artifacts/<key>/chunks.json`) already say, so `python -m giodat reindex` rebuilds it from them: for a new embedding model (old and new vectors can't be mixed), tenant routing, a mapping fix, or a lost cluster. It writes every live file's current version into a new index, re-embedded with the configured embedder (`EMBEDDER`, `EMBEDDING_DIMS`), checks the new index's count, and with `--swap` moves the `chunks` alias to it in one atomic step.
 
 1. Stop the workers that write to the index (`worker-index`, `worker-acl`, `worker-deleter`). Their messages wait in Kafka, and search keeps answering from the old index.
 2. Rebuild, from a container with the index worker's access (database, read on the clean bucket, Elasticsearch):
-   `docker compose run --rm worker-index python -m searchsvc reindex --into chunks-v2 --swap`
+   `docker compose run --rm worker-index python -m giodat reindex --into chunks-v2 --swap`
    Options: `--shards N`, `--route-by-tenant` / `--no-route-by-tenant` (default: `ES_ROUTE_BY_TENANT`), `--mapping FILE` (default `es/chunks-index.json`). Without `--swap` it only builds and checks; run it again with `--swap` to switch.
 3. If you changed the embedder or routing, set it on every app container. Start the workers again: their queued messages are idempotent and read the current state from Postgres.
 4. Once search looks right, delete the old index (the report lists it under `left`).
@@ -534,7 +534,7 @@ New uploads aren't searchable between steps 1 and 3. It refuses to switch when t
 - **Metrics (Prometheus):**
   - Every process, the API included, serves `/metrics` on `METRICS_PORT` (9100), an internal port that isn't published. The API's public port has no `/metrics` unless `METRICS_ON_API_PORT=true`. Compose runs Prometheus at http://localhost:9090 with the alert rules from `observability/alerts.yml`.
   - HTTP metrics: requests and latency by route template.
-  - Pipeline: per-stage outcomes (ok/dlq), latency and retries, outbox publish rate and oldest-unsent age, reconciler actions (`outage`: files left waiting out an outage), and per stage `searchsvc_stage_stalled` (files wait, none got through for `STUCK_AFTER_S`) and `searchsvc_stage_outage` (its workers report a dependency down).
+  - Pipeline: per-stage outcomes (ok/dlq), latency and retries, outbox publish rate and oldest-unsent age, reconciler actions (`outage`: files left waiting out an outage), and per stage `giodat_stage_stalled` (files wait, none got through for `STUCK_AFTER_S`) and `giodat_stage_outage` (its workers report a dependency down).
   - Also: file status transitions, upload rejections, rate-limit rejections and backend errors, and the search access-check drops.
 - **Alerts:** outbox backlog, dead letters, files failing after retries, lost storage events, 5xx rate, search p99, rate limiter down, slow stages, consumer lag, a worker down (`WorkerDown`, pages), a stalled stage (`StageStalled`, pages), an outage flag up for over an hour (`StageOutageLong`). The rules have unit tests: `make alerts-test` (`observability/alerts.test.yml`, also in CI). Prometheus reads the rules at start: after changing them, `docker compose restart prometheus`.
 - **Logs:** JSON lines (`LOG_FORMAT=json`) with a `trace_id`.
@@ -548,11 +548,11 @@ Don't expose port 9100 publicly.
 - **Reconciler** (`worker-reconciler`):
   - `pending` uploads with a lost storage event are finalized, or expired after `PENDING_TTL_S`.
   - Files stuck in `uploaded`, `scanned` or `extracted` for `STUCK_AFTER_S` (message lost or dead-lettered) get their stage message re-published, up to `MAX_STAGE_ATTEMPTS` times. After that they're marked `failed` with a reason, so users are never left waiting.
-  - A file can also wait that long simply because it's queued behind a backlog (a folder drop, CPU-bound embedding at ~7 chunks/s). While the stage keeps moving other files on (some file left that status within `STUCK_AFTER_S`), the reconciler still re-publishes waiting files (in case one really was lost; behind the original it's a no-op) but doesn't count it, so a backlog never fails files. What does count, backlog or not: each time a stage dead-letters the file's message (it failed through every retry tier). So a file that fails every time ends `failed` after `MAX_STAGE_ATTEMPTS`, and a stage that has stopped moving (dead worker) runs its files into the same limit. Metric: `searchsvc_reconciler_actions_total{action="backlog"}`.
+  - A file can also wait that long simply because it's queued behind a backlog (a folder drop, CPU-bound embedding at ~7 chunks/s). While the stage keeps moving other files on (some file left that status within `STUCK_AFTER_S`), the reconciler still re-publishes waiting files (in case one really was lost; behind the original it's a no-op) but doesn't count it, so a backlog never fails files. What does count, backlog or not: each time a stage dead-letters the file's message (it failed through every retry tier). So a file that fails every time ends `failed` after `MAX_STAGE_ATTEMPTS`, and a stage that has stopped moving (dead worker) runs its files into the same limit. Metric: `giodat_reconciler_actions_total{action="backlog"}`.
 - **Retries without blocking** (`worker-retrier`): when a stage handler fails with a transient error, it gets `QUICK_RETRIES` (2) immediate retries, about half a second in total. After that, the message moves to a delayed retry topic and the offset is committed, so the rest of the partition keeps flowing. The tiers are `RETRY_TIERS`, default `30s,2m,10m`, giving topics `files.retry.30s`, `files.retry.2m` and `files.retry.10m`. The retrier sends each message back to its stage when due. It pauses a partition instead of sleeping, so a long tier never holds up a short one. After the last tier the message goes to `files.dlq`, and the reconciler takes over as before.
   - The tiers must add up to less than `STUCK_AFTER_S`, which is checked at startup. Otherwise the reconciler would start a second retry chain for the same file.
   - Retries can reach a stage after newer messages for the same file. That's safe because every handler re-reads the file's state first.
-  - Metrics: `searchsvc_stage_retries_total{kind}`, `searchsvc_retry_released_total` and `searchsvc_retry_lateness_seconds`. Alerts: `PipelineRetryStorm` and `RetrierLagging`.
+  - Metrics: `giodat_stage_retries_total{kind}`, `giodat_retry_released_total` and `giodat_retry_lateness_seconds`. Alerts: `PipelineRetryStorm` and `RetrierLagging`.
 - **Outbox relay:** claims rows with `FOR UPDATE SKIP LOCKED`, so several relays can run safely. Rows are marked sent only after Kafka acks.
 - **Housekeeping** (`worker-housekeeping`, hourly): deletes sent outbox rows older than 7 days and expires idempotency keys after 24 h. It also aborts multipart uploads older than `MULTIPART_MAX_AGE_S` (26 h; must be longer than `PENDING_TTL_S`). These are orphans, for example when the database write failed right after the upload was created. Each job runs on its own (one failing is logged and skipped, the rest still run), and the outbox and audit purges delete in batches of 10,000 rows, so a large backlog (e.g. after lowering `AUDIT_RETENTION_S`) never hits the statement timeout.
 - **Abandoned multipart uploads**:

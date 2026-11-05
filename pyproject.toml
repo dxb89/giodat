@@ -2,7 +2,7 @@
 # exact versions (with hashes) every build installs. Change a range, then run
 # `make lock`. Renovate proposes updates to both.
 [project]
-name = "searchsvc"
+name = "giodat"
 version = "1.0.0"
 description = "File upload, ingestion pipeline and hybrid search"
 requires-python = ">=3.14,<3.15"
@@ -42,16 +42,16 @@ target-version = "py314"
 select = ["E", "W", "F", "B", "I", "ANN001", "ANN201", "ANN202", "ANN204"]
 
 [tool.ruff.lint.per-file-ignores]
-# annotations are required in searchsvc/ (function boundaries); tests and the dev-only adapter image are exempt
+# annotations are required in giodat/ (function boundaries); tests and the dev-only adapter image are exempt
 "tests/**" = ["ANN"]
 "adapter/**" = ["ANN"]
 # FastAPI turns a route's return annotation into its response model (validation, and an error for
 # routes that sometimes return a JSONResponse); the services they call carry the return types
-"searchsvc/api.py" = ["ANN202"]
+"giodat/api.py" = ["ANN202"]
 # the composition root returns whichever adapter is configured (tests use memory-only methods on them);
 # the services those values are passed to have typed parameters, which is where they're checked
-"searchsvc/bootstrap.py" = ["ANN201"]
-"searchsvc/prompting.py" = ["E501"]  # the LLM system prompt: its lines are content, not code
+"giodat/bootstrap.py" = ["ANN201"]
+"giodat/prompting.py" = ["E501"]  # the LLM system prompt: its lines are content, not code
 
 [tool.ruff.lint.flake8-annotations]
 mypy-init-return = true  # __init__ needs no "-> None" when its parameters are annotated
@@ -59,13 +59,13 @@ mypy-init-return = true  # __init__ needs no "-> None" when its parameters are a
 [tool.ruff.lint.flake8-bugbear]
 # FastAPI declares parameters with these in defaults (rate_limit builds a dependency); evaluated once on purpose
 extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Path", "fastapi.Header", "fastapi.Body",
-                          "searchsvc.api.rate_limit"]
+                          "giodat.api.rate_limit"]
 
 [tool.ty.environment]
 python-version = "3.14"
 
 [tool.ty.src]
-include = ["searchsvc", "tests", "adapter"]
+include = ["giodat", "tests", "adapter"]
 
 [tool.ty.analysis]
 # filer_pb2: adapter/, generated from filer.proto when its image is built

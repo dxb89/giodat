@@ -2,8 +2,8 @@ import type { ReactNode } from "react";
 
 import { ErrorNotice } from "@/components/ui";
 import { tryApi } from "@/lib/api";
-import { ApiError } from "@searchsvc/shared/http";
-import type { Me } from "@searchsvc/shared/types";
+import { ApiError } from "@giodat/shared/http";
+import type { Me } from "@giodat/shared/types";
 
 // The tenant console's API has no platform routes (they'd 404), and /v1/me says so:
 // show why instead of an HTTP error. The API still refuses on its own either way.

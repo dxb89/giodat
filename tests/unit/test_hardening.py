@@ -8,9 +8,9 @@ import urllib.request
 import pytest
 from helpers import drain, init_body, upload
 
-from searchsvc import metrics
-from searchsvc.domain import FileStatus, QuotaExceeded, User
-from searchsvc.obs import JsonFormatter, clean_trace_id, current_trace_id, stamp, trace
+from giodat import metrics
+from giodat.domain import FileStatus, QuotaExceeded, User
+from giodat.obs import JsonFormatter, clean_trace_id, current_trace_id, stamp, trace
 
 ALICE = User("alice", "acme", email="alice@acme.com")
 BOB = User("bob", "acme", email="bob@acme.com")
@@ -80,7 +80,7 @@ def test_counter_reserves_and_releases(c):
 
 
 def test_counter_released_on_rejection(c):
-    from searchsvc.adapters.memory import EICAR
+    from giodat.adapters.memory import EICAR
     c.identity.resolve(ALICE)
     rec = upload(c, ALICE, "v.txt", b"x " + EICAR)
     assert c.repo.reserved_bytes("acme") > 0
@@ -110,7 +110,7 @@ def test_counter_is_race_free_under_concurrency(c):
 
 
 def test_create_requires_tenant_row(c):
-    from searchsvc.domain import FileRecord
+    from giodat.domain import FileRecord
     with pytest.raises(ValueError, match="tenant"):
         c.repo.create(FileRecord("a" * 32, "u", "ghost", "a.txt", "text/plain", 1, "a" * 64))
 
@@ -121,12 +121,12 @@ def test_metrics_exposition_format():
     metrics.STAGE_MESSAGES.inc(stage="unit", outcome="ok")
     metrics.STAGE_LATENCY.observe(0.03, stage="unit")
     text = metrics.REGISTRY.render()
-    assert 'searchsvc_stage_messages_total{stage="unit",outcome="ok"}' in text
-    assert '# TYPE searchsvc_stage_duration_seconds histogram' in text
-    assert 'searchsvc_stage_duration_seconds_bucket{stage="unit",le="0.025"} 0' in text
-    assert 'searchsvc_stage_duration_seconds_bucket{stage="unit",le="0.05"} 1' in text
-    assert 'searchsvc_stage_duration_seconds_bucket{stage="unit",le="+Inf"} 1' in text
-    assert 'searchsvc_stage_duration_seconds_count{stage="unit"} 1' in text
+    assert 'giodat_stage_messages_total{stage="unit",outcome="ok"}' in text
+    assert '# TYPE giodat_stage_duration_seconds histogram' in text
+    assert 'giodat_stage_duration_seconds_bucket{stage="unit",le="0.025"} 0' in text
+    assert 'giodat_stage_duration_seconds_bucket{stage="unit",le="0.05"} 1' in text
+    assert 'giodat_stage_duration_seconds_bucket{stage="unit",le="+Inf"} 1' in text
+    assert 'giodat_stage_duration_seconds_count{stage="unit"} 1' in text
     assert reg_before != text
 
 
@@ -161,7 +161,7 @@ def test_worker_metrics_http_endpoint():
     assert server is not None
     try:
         body = urllib.request.urlopen(f"http://127.0.0.1:{port}/metrics", timeout=5).read().decode()
-        assert "# TYPE searchsvc_http_requests_total counter" in body or "searchsvc_" in body
+        assert "# TYPE giodat_http_requests_total counter" in body or "giodat_" in body
         assert urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=5).read() == b"ok\n"
     finally:
         server.shutdown()
@@ -213,9 +213,9 @@ def test_json_log_lines_carry_trace_and_fields():
 
 
 def test_ratelimit_rejections_are_counted():
-    from searchsvc.adapters.memory import MemoryRateLimiter
-    from searchsvc.config import RateLimit
-    from searchsvc.ratelimit import RateLimited, enforce
+    from giodat.adapters.memory import MemoryRateLimiter
+    from giodat.config import RateLimit
+    from giodat.ratelimit import RateLimited, enforce
     rl = MemoryRateLimiter()
     before = metrics.RATELIMIT_REJECTED.value(route="search", scope="user")
     lim = RateLimit(60, 1)

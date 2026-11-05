@@ -5,10 +5,10 @@ from pathlib import Path
 import pytest
 from helpers import drain, init_body, upload
 
-from searchsvc.adapters.elastic import ElasticIndex
-from searchsvc.adapters.memory import MemorySearchIndex
-from searchsvc.domain import User
-from searchsvc.reindex import Reindexer, ReindexError, index_body, rebuild
+from giodat.adapters.elastic import ElasticIndex
+from giodat.adapters.memory import MemorySearchIndex
+from giodat.domain import User
+from giodat.reindex import Reindexer, ReindexError, index_body, rebuild
 
 ALICE = User("alice", "acme", email="alice@acme.com")
 BOB = User("bob", "beta", email="bob@beta.com")

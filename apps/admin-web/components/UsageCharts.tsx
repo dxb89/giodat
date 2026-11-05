@@ -4,8 +4,8 @@ import {
   Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 
-import { formatBytes, formatNumber, shortDay } from "@searchsvc/shared/format";
-import type { UsagePoint } from "@searchsvc/shared/types";
+import { formatBytes, formatNumber, shortDay } from "@giodat/shared/format";
+import type { UsagePoint } from "@giodat/shared/types";
 
 const COLORS = { uploads: "#2f6fdb", downloads: "#1f9d74", searches: "#c4791a", asks: "#8a4fd6" };
 

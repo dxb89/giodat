@@ -4,10 +4,10 @@ import time
 
 import pytest
 
-from searchsvc.adapters.memory import MemoryRateLimiter
-from searchsvc.config import RateLimit, Settings
-from searchsvc.health import Readiness
-from searchsvc.ratelimit import IpGuard, _networks, client_ip, ip_bucket
+from giodat.adapters.memory import MemoryRateLimiter
+from giodat.config import RateLimit, Settings
+from giodat.health import Readiness
+from giodat.ratelimit import IpGuard, _networks, client_ip, ip_bucket
 
 
 # ------------------------------------------------------------------ readiness
@@ -157,7 +157,7 @@ def test_exempt_callers_are_not_limited():
 
 
 def test_fail_open_limiter_never_blocks():
-    from searchsvc.adapters.redis import RedisRateLimiter
+    from giodat.adapters.redis import RedisRateLimiter
 
     class DeadRedis:
         def eval(self, *a):
@@ -174,7 +174,7 @@ def test_the_ip_guard_has_its_own_threads(monkeypatch, c):
     import anyio
     from helpers import AsgiClient
 
-    from searchsvc.api import create_app
+    from giodat.api import create_app
 
     limiters = []
     real = anyio.to_thread.run_sync

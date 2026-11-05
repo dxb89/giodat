@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from searchsvc.migrate import DEFAULT_DIR, MigrationError, Migrator, connect_factory, discover
+from giodat.migrate import DEFAULT_DIR, MigrationError, Migrator, connect_factory, discover
 
 REAL = discover(DEFAULT_DIR)
 
@@ -211,7 +211,7 @@ def test_upgrade_moves_existing_files_into_versions(fresh_db, tmp_path):
     assert "filename" not in cols and "status" not in cols  # moved, not duplicated
 
     # and the adapter can work with the upgraded data
-    from searchsvc.adapters.postgres import PostgresRepo
+    from giodat.adapters.postgres import PostgresRepo
     repo = PostgresRepo(fresh_db, max_size=2)
     try:
         rec, deleted = repo.get("f-indexed"), repo.get("f-deleted")

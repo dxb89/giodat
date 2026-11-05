@@ -11,7 +11,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   return (
     <>
       <header className="topbar">
-        <Link href="/files" className="brand">searchsvc</Link>
+        <Link href="/files" className="brand">Giodat</Link>
         <nav>
           <Link href="/files">My files</Link>
           <Link href="/shared">Shared with me</Link>

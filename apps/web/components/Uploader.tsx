@@ -7,11 +7,11 @@ import { storageLimits } from "@/app/actions";
 import { SignInAgain } from "@/components/SignInAgain";
 import { filesFromDrop } from "@/lib/dropped";
 import { hashInWorker, uploadApi } from "@/lib/uploadClient";
-import { formatBytes } from "@searchsvc/shared/format";
+import { formatBytes } from "@giodat/shared/format";
 import {
   ACCEPT_ATTRIBUTE, IndexedDbResumeStore, MemoryResumeStore, UploadQueue, xhrTransport,
   type UploadItem, type UploadMode, type UploadState,
-} from "@searchsvc/shared/upload";
+} from "@giodat/shared/upload";
 
 const MAX_BYTES = Number(process.env.NEXT_PUBLIC_MAX_UPLOAD_BYTES ?? 104_857_600);
 /** States that mean the file list on the server has changed. */

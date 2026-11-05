@@ -28,14 +28,14 @@ jobs:
       - name: Install exactly what the lock file pins
         run: uv sync --frozen
       - name: Lint (ruff)
-        run: uv run ruff check searchsvc tests adapter
+        run: uv run ruff check giodat tests adapter
       - name: Type check (ty)
         run: uv run ty check
       - name: Tests (memory and Postgres backends, migrations on a real database)
         run: uv run pytest tests/unit tests/integration
         env:
           TEST_DATABASE_URL: postgresql://postgres:ci@localhost:5432/postgres
-          SEARCHSVC_REQUIRE_POSTGRES: "1"  # never silently skip the Postgres variants here
+          GIODAT_REQUIRE_POSTGRES: "1"  # never silently skip the Postgres variants here
 
   javascript:
     runs-on: ubuntu-latest

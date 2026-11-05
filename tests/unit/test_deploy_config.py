@@ -101,7 +101,7 @@ def test_the_web_apps_dev_login_signs_tokens_the_api_accepts():
 
 def test_every_retry_tier_has_its_topic():
     # a tier without its topic can't be published to: retries would fail instead of waiting
-    from searchsvc.config import parse_retry_tiers
+    from giodat.config import parse_retry_tiers
 
     created = COMPOSE["init-topics"]["command"][0].split()
     for tier in parse_retry_tiers(APP["worker-scan"]["RETRY_TIERS"]):

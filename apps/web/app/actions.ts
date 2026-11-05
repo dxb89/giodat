@@ -5,10 +5,10 @@ import { redirect } from "next/navigation";
 
 import { signIn, signOut } from "@/auth";
 import { api, apiForUploads } from "@/lib/api";
-import { safeNextPath, text } from "@searchsvc/shared/format";
-import { ApiError } from "@searchsvc/shared/http";
-import type { AskResponse } from "@searchsvc/shared/types";
-import type { ActionResult, FileBody, InitMeta } from "@searchsvc/shared/upload";
+import { safeNextPath, text } from "@giodat/shared/format";
+import { ApiError } from "@giodat/shared/http";
+import type { AskResponse } from "@giodat/shared/types";
+import type { ActionResult, FileBody, InitMeta } from "@giodat/shared/upload";
 
 // Server actions run on the Next.js server with the user's token; the
 // browser never sees it. Upload actions return ActionResult (not throw)

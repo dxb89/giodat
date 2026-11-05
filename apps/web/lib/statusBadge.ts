@@ -1,5 +1,5 @@
-import { FAILED_SERVER, processingLabel, reasonMessage } from "@searchsvc/shared/upload";
-import type { FileItem } from "@searchsvc/shared/types";
+import { FAILED_SERVER, processingLabel, reasonMessage } from "@giodat/shared/upload";
+import type { FileItem } from "@giodat/shared/types";
 
 export type BadgeFile = Pick<FileItem, "status" | "reason_code" | "reason" | "current_version" | "version" | "delayed">;
 export type Badge = { tone: "ok" | "error" | "busy"; text: string; title?: string };

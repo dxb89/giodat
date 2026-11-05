@@ -49,10 +49,10 @@ tests:
   - interval: 1m
     input_series:
       # the scan stage stalls (files wait, nothing passes) and stays stalled
-      - series: 'searchsvc_stage_stalled{stage="scan", instance="worker-reconciler:9100", job="workers"}'
+      - series: 'giodat_stage_stalled{stage="scan", instance="worker-reconciler:9100", job="workers"}'
         values: '1x20'
       # the index stage stalls for 3 minutes, then moves again: no alert
-      - series: 'searchsvc_stage_stalled{stage="index", instance="worker-reconciler:9100", job="workers"}'
+      - series: 'giodat_stage_stalled{stage="index", instance="worker-reconciler:9100", job="workers"}'
         values: '1 1 1 0x17'
     alert_rule_test:
       - eval_time: 3m            # not yet 5 minutes
@@ -68,10 +68,10 @@ tests:
   - interval: 5m
     input_series:
       # a flag up for 80 minutes (a long outage, or a ping that always fails)
-      - series: 'searchsvc_stage_outage{stage="extract", instance="worker-reconciler:9100", job="workers"}'
+      - series: 'giodat_stage_outage{stage="extract", instance="worker-reconciler:9100", job="workers"}'
         values: '1x16'
       # a short outage: 30 minutes, then clear
-      - series: 'searchsvc_stage_outage{stage="index", instance="worker-reconciler:9100", job="workers"}'
+      - series: 'giodat_stage_outage{stage="index", instance="worker-reconciler:9100", job="workers"}'
         values: '1 1 1 1 1 1 0x10'
     alert_rule_test:
       - eval_time: 30m

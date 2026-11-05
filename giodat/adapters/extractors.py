@@ -89,7 +89,7 @@ def _run_sandboxed(request: dict, data: bytes, timeout_s: int, mem_bytes: int) -
     where this runs: the `extractor` container (no network), see `extractor_server`.
     """
     code = ("import sys; sys.path.insert(0, %r); "
-            "from searchsvc.adapters.extract_child import main; main()" % PACKAGE_ROOT)
+            "from giodat.adapters.extract_child import main; main()" % PACKAGE_ROOT)
     proc = subprocess.Popen(
         [sys.executable, "-I", "-c", code],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,

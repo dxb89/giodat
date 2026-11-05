@@ -1,4 +1,4 @@
-# CLAUDE.md — searchsvc
+# CLAUDE.md — Giodat
 
 Multi-tenant document search: direct-to-storage uploads → ingestion pipeline (scan → extract → chunk → embed →
 index) → hybrid search, ask-your-documents, versioning, sharing, audit log. Python 3.14 (FastAPI) and TypeScript
@@ -24,7 +24,7 @@ TEST_DATABASE_URL=postgresql://postgres:dev@localhost:5432/postgres uv run pytes
                                              # memory + Postgres (the compose DB; its own temp database each run)
 make lint && make typecheck                  # ruff + ty; make check = both + tests
 make web-test                                # TypeScript: npm test + typecheck + lint, all workspaces
-SEARCHSVC_TEST_BACKENDS=memory uv run pytest tests/unit tests/integration   # fast, memory only: not enough for repo changes
+GIODAT_TEST_BACKENDS=memory uv run pytest tests/unit tests/integration   # fast, memory only: not enough for repo changes
 
 # the stack (Docker)
 make up                                      # build + start; the migrate service runs first. Rebuild after any code or
@@ -37,10 +37,10 @@ make down                                    # DESTRUCTIVE: removes all volumes 
 docker compose -f docker-compose.yml -f docker-compose.oidc.yml up -d   # SSO via a mock OIDC provider (dev login off)
 
 # tools
-python -m searchsvc migrate [--status|--check|--baseline N]   # schema migrations (make migrate)
-python -m searchsvc reindex --into chunks-vN [--swap]          # rebuild the search index (README)
-python -m searchsvc token --user alice --tenant acme --email a@acme.test   # dev JWT
-python -m searchsvc admin --help             # tenant/user admin (inside an app container)
+python -m giodat migrate [--status|--check|--baseline N]   # schema migrations (make migrate)
+python -m giodat reindex --into chunks-vN [--swap]          # rebuild the search index (README)
+python -m giodat token --user alice --tenant acme --email a@acme.test   # dev JWT
+python -m giodat admin --help             # tenant/user admin (inside an app container)
 make alerts-test                             # unit tests for the Prometheus alert rules
 npm run dev -w apps/web                      # user app on :3001 (admin console: -w apps/admin-web, :3000;
                                              # compose: tenant console :3000, operator :3002)
@@ -54,7 +54,7 @@ behaviour. Then run the unit + integration suite, `make lint` and `make typechec
 
 ## Layout
 
-**Python service** (`searchsvc/`, in the layers of "Layered architecture"):
+**Python service** (`giodat/`, in the layers of "Layered architecture"):
 - Entry points: `api.py` (FastAPI routes), `__main__.py` (CLI: api, workers, relay, reconciler, housekeeping,
   reindex, extractor, migrate, token, admin). Composition: `bootstrap.py` (`Container`; `Container(settings,
   memory=True)` for tests; `stage_runner(name)` / `retrier()` build workers).
@@ -81,7 +81,7 @@ behaviour. Then run the unit + integration suite, `make lint` and `make typechec
 `TEST_DATABASE_URL` → local binaries → testcontainers).
 
 **Web** (npm workspaces):
-- `packages/shared` (`@searchsvc/shared`: `./http`, `./format`, `./types`, `./upload`, `./oidc`, `./auth`),
+- `packages/shared` (`@giodat/shared`: `./http`, `./format`, `./types`, `./upload`, `./oidc`, `./auth`),
   framework-free and tested with `tsx --test`; `src/upload/` is the upload queue (`UploadQueue`, XHR transport,
   IndexedDB resume, reason messages).
 - `apps/web`: the user app (:3001): upload, files, sharing, versions, activity, search, ask; `app/actions.ts` = all
@@ -181,7 +181,7 @@ origin); `observability/` (Prometheus config + alert rules); `deploy/edge-nginx.
     through without a session; the queue parks items as `paused` and stops polling until
     `resumeAfterSignIn()`. Re-auth happens in a popup (`/login?expired=1&next=/signed-in` →
     `/signed-in` posts a message / BroadcastChannel) so the page and its in-memory files survive.
-    OIDC tokens are refreshed in both apps' jwt callback via `updateSessionToken` in `@searchsvc/shared/oidc` (one refresh per
+    OIDC tokens are refreshed in both apps' jwt callback via `updateSessionToken` in `@giodat/shared/oidc` (one refresh per
     refresh token per process, reused for 60 s: rotating tokens must never be presented twice). Both apps'
     `middleware.ts` run on the Node.js runtime so middleware and pages share that cache (`refresherFromEnv`
     keeps it on `globalThis`); on the edge runtime both would present the token and the IdP rejects one.
@@ -283,7 +283,7 @@ the answer to "Rulings" below.
 - 2026-11-03: **folder structure.** The core stays flat by layer (the Layout section and `test_layers.py` carry the
   structure). Features that extend an existing area (share links, groups, a reranker, retention, PII detection, API
   keys, metering) become modules in it. A new area with its own models, external systems and jobs (connectors,
-  webhooks, SCIM) becomes its own subpackage (`searchsvc/<area>/` with service, ports, adapters inside), created as
+  webhooks, SCIM) becomes its own subpackage (`giodat/<area>/` with service, ports, adapters inside), created as
   its own commit before the feature. Areas depend on the core, never the reverse, and talk to each other only through
   public service methods or events; extend `test_layers.py` to enforce it.
 
@@ -349,9 +349,9 @@ number of security findings.
   formatted by the same handler. Pipeline errors are
   `PermanentError` (mark failed / DLQ, no retry) vs anything else (retried). A new `ReasonCode` needs a message in
   `packages/shared/src/upload/errors.ts` (users read that, not `reason`; `test_ts_sync.py` checks).
-- Metrics: add to `searchsvc/metrics.py` (dependency-free Prometheus registry); label by route
+- Metrics: add to `giodat/metrics.py` (dependency-free Prometheus registry); label by route
   *template*, never by ids. Every fallback or skipped step counts and logs at warning level (e.g.
-  `searchsvc_search_vector_skipped_total`, `searchsvc_index_chunks_unembedded_total`, the reconciler's `backlog`).
+  `giodat_search_vector_skipped_total`, `giodat_index_chunks_unembedded_total`, the reconciler's `backlog`).
 - Logs: JSON via `obs.py`; pass structured fields with `extra=log_fields(...)`; trace ids propagate
   through outbox payloads automatically (`obs.stamp`).
 - Config: add to `Settings` + `Settings.from_env()` in `config.py`; document in README (its "Configuration
@@ -363,7 +363,7 @@ number of security findings.
   jsx-a11y). Untyped input (FormData, JWT claims, postMessage data) goes through `text()` / a type guard, never `String()`.
   `packages/shared` exports state their return types (`explicit-module-boundary-types`: the library's contract); app
   components and pages don't need them. `strict` already rejects untyped parameters, and `any` is banned.
-- Types: ty checks `searchsvc`, `tests`, `adapter` with no ignores. In `searchsvc/` every parameter and return type
+- Types: ty checks `giodat`, `tests`, `adapter` with no ignores. In `giodat/` every parameter and return type
   is annotated (ruff `ANN`; an untyped parameter is unchecked by ty): except FastAPI route handlers (a return
   annotation becomes the response model) and `bootstrap.py`'s return types (whichever adapter is configured).
   Optional collaborators (`audit`, `usage`, `directory`) are typed via `TYPE_CHECKING` imports. Dynamic SQL in `postgres.py` goes through `_q()` (built from constants only); re-reading a record
@@ -390,7 +390,7 @@ ask before testing at a new kind of seam: a new area or subpackage, an app's fir
   temporary database migrated with the real tool). Repository behaviour must use it: some files override `c` with a
   memory-only one (e.g. `test_finalizer.py`). Check that `[postgres]` shows in `-v` output. Locally, run with
   `TEST_DATABASE_URL` (see Commands) before calling a repository change done: without it the Postgres variants
-  skip (CI sets `SEARCHSVC_REQUIRE_POSTGRES=1`). Tests that inspect `MemoryRepo` internals are
+  skip (CI sets `GIODAT_REQUIRE_POSTGRES=1`). Tests that inspect `MemoryRepo` internals are
   `@pytest.mark.memory_only`; avoid adding more. Assert through the service's public methods where they show the
   result; through the port (`c.repo`) when the effect is only visible there (outbox messages, quota, statuses no
   service method returns).

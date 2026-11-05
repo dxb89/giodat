@@ -1,4 +1,4 @@
-// The slice of the searchsvc API the upload queue needs. The web app
+// The slice of the Giodat API the upload queue needs. The web app
 // implements it with server actions (tokens stay server-side); tests fake it.
 import { ApiError } from "../http.ts";
 

@@ -9,8 +9,8 @@ import json
 from typing import Optional
 from urllib.parse import urlencode
 
-from searchsvc.bootstrap import Container
-from searchsvc.domain import MIME_DOCX, MIME_PDF, MIME_TEXT, User
+from giodat.bootstrap import Container
+from giodat.domain import MIME_DOCX, MIME_PDF, MIME_TEXT, User
 
 
 def sha(data: bytes) -> str:

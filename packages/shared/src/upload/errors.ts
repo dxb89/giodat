@@ -1,5 +1,5 @@
 // User-facing messages for the API's machine-readable reason codes.
-// Keep in sync with searchsvc.domain.ReasonCode. Localise by swapping this map.
+// Keep in sync with giodat.domain.ReasonCode. Localise by swapping this map.
 
 export const REASON_MESSAGES: Record<string, string> = {
   malware: "This file was blocked because it contains malware.",

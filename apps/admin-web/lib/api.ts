@@ -7,8 +7,8 @@ import { redirect } from "next/navigation";
 
 import { auth } from "@/auth";
 
-import { usableToken } from "@searchsvc/shared/auth";
-import { ApiError, forwardedClientIp, request, type RequestOptions } from "@searchsvc/shared/http";
+import { usableToken } from "@giodat/shared/auth";
+import { ApiError, forwardedClientIp, request, type RequestOptions } from "@giodat/shared/http";
 
 const API_URL = process.env.API_URL ?? "http://localhost:8001";
 

@@ -2,9 +2,9 @@ import Link from "next/link";
 
 import { ErrorNotice } from "@/components/ui";
 import { tryApi } from "@/lib/api";
-import { first, formatTime } from "@searchsvc/shared/format";
-import { ApiError } from "@searchsvc/shared/http";
-import type { AuditEvent } from "@searchsvc/shared/types";
+import { first, formatTime } from "@giodat/shared/format";
+import { ApiError } from "@giodat/shared/http";
+import type { AuditEvent } from "@giodat/shared/types";
 
 type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
 

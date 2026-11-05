@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { DELAYED_MESSAGE } from "@searchsvc/shared/upload";
+import { DELAYED_MESSAGE } from "@giodat/shared/upload";
 
 import { statusBadge, type BadgeFile } from "./statusBadge.ts";
 

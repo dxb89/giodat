@@ -5,8 +5,8 @@ import pytest
 
 jwt = pytest.importorskip("jwt")
 
-from searchsvc.auth import DevHeaderAuthenticator, JwtAuthenticator, Unauthorized, build_authenticator  # noqa: E402
-from searchsvc.config import Settings  # noqa: E402
+from giodat.auth import DevHeaderAuthenticator, JwtAuthenticator, Unauthorized, build_authenticator  # noqa: E402
+from giodat.config import Settings  # noqa: E402
 
 SECRET = "test-secret-at-least-32-bytes-long!!"
 BASE = Settings(auth_mode="jwt", jwt_secret=SECRET, jwt_algorithms="HS256",

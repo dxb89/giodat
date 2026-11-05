@@ -1,12 +1,12 @@
 {
-  "name": "searchsvc-monorepo",
+  "name": "giodat-monorepo",
   "private": true,
   "workspaces": [
     "packages/*",
     "apps/*"
   ],
   "scripts": {
-    "test": "npm test -w @searchsvc/shared && npm test -w searchsvc-web",
+    "test": "npm test -w @giodat/shared && npm test -w giodat-web",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "build": "npm run build -w apps/admin-web && npm run build -w apps/web",
     "e2e": "npm run e2e -w apps/web",

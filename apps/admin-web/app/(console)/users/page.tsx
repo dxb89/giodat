@@ -4,9 +4,9 @@ import { setUserStatus } from "@/app/actions";
 import { PurgeForm } from "@/components/PurgeForm";
 import { ErrorNotice, StatusPill } from "@/components/ui";
 import { tryApi } from "@/lib/api";
-import { first, relativeTime } from "@searchsvc/shared/format";
-import { ApiError } from "@searchsvc/shared/http";
-import type { Account, Me } from "@searchsvc/shared/types";
+import { first, relativeTime } from "@giodat/shared/format";
+import { ApiError } from "@giodat/shared/http";
+import type { Account, Me } from "@giodat/shared/types";
 
 type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
 

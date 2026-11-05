@@ -33,7 +33,7 @@ export function SignInAgain({ waiting, onSignedIn }: { waiting: number; onSigned
   }, [onSignedIn]);
 
   const open = () => {
-    const w = window.open(REAUTH_URL, "searchsvc-signin", "popup,width=480,height=700");
+    const w = window.open(REAUTH_URL, "giodat-signin", "popup,width=480,height=700");
     if (!w) setBlocked(true);
   };
 

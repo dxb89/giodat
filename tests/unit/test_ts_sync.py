@@ -3,7 +3,7 @@ definition (CLAUDE.md "Design principles": keep both, test that they agree)."""
 import re
 from pathlib import Path
 
-from searchsvc.domain import ALLOWED_TYPES, ReasonCode
+from giodat.domain import ALLOWED_TYPES, ReasonCode
 
 UPLOAD = Path(__file__).resolve().parents[2] / "packages/shared/src/upload"
 

@@ -6,8 +6,8 @@ import { logout } from "@/app/actions";
 import { auth } from "@/auth";
 import { ErrorNotice } from "@/components/ui";
 import { tryApi } from "@/lib/api";
-import { ApiError } from "@searchsvc/shared/http";
-import type { Me } from "@searchsvc/shared/types";
+import { ApiError } from "@giodat/shared/http";
+import type { Me } from "@giodat/shared/types";
 
 export default async function ConsoleLayout({ children }: { children: ReactNode }) {
   const session = await auth();
@@ -28,7 +28,7 @@ export default async function ConsoleLayout({ children }: { children: ReactNode 
   return (
     <div className="shell">
       <aside className="sidebar">
-        <div className="brand">searchsvc</div>
+        <div className="brand">Giodat</div>
         <div className="tenant">{me.tenant.name || me.tenant.tenant_id}</div>
         <nav>
           {is_admin ? (

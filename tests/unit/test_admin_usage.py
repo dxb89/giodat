@@ -5,8 +5,8 @@ from datetime import date
 import pytest
 from helpers import drain, upload
 
-from searchsvc.domain import AccountStatus, Forbidden, NotFound, TenantStatus, User, ValidationError, day_bounds
-from searchsvc.usage import UsageService
+from giodat.domain import AccountStatus, Forbidden, NotFound, TenantStatus, User, ValidationError, day_bounds
+from giodat.usage import UsageService
 
 ADMIN = User("root", "acme", email="root@acme.com", roles=("tenant_admin",))
 ALICE = User("alice", "acme", email="alice@acme.com", name="Alice")
@@ -147,8 +147,8 @@ def test_rollup_is_idempotent_and_platform_sums(c):
 
 @pytest.mark.memory_only  # inspects MemoryRepo internals
 def test_snapshots_carry_forward_and_counters_dont():
-    from searchsvc.adapters.memory import MemoryRepo
-    from searchsvc.domain import AuditEvent, Tenant
+    from giodat.adapters.memory import MemoryRepo
+    from giodat.domain import AuditEvent, Tenant
     repo = MemoryRepo()
     repo.create_tenant(Tenant("acme", quota_bytes=100))
     d0 = date(2026, 10, 1)
@@ -164,8 +164,8 @@ def test_snapshots_carry_forward_and_counters_dont():
 
 
 def test_late_events_picked_up_by_rerolling_yesterday():
-    from searchsvc.adapters.memory import MemoryRepo
-    from searchsvc.domain import AuditEvent, Tenant
+    from giodat.adapters.memory import MemoryRepo
+    from giodat.domain import AuditEvent, Tenant
     repo = MemoryRepo()
     repo.create_tenant(Tenant("acme", quota_bytes=100))
     day1 = date(2026, 10, 1)
@@ -185,8 +185,8 @@ def test_series_validation(c, days):
 
 
 def test_llm_tokens_counted(c):
-    from searchsvc.ask import AskService
-    from searchsvc.ports import LLMResult
+    from giodat.ask import AskService
+    from giodat.ports import LLMResult
     idents(c)
     upload(c, ALICE, "a.txt", b"tokens are counted per tenant")
     drain(c)
@@ -204,7 +204,7 @@ def test_llm_tokens_counted(c):
 def test_both_repositories_count_audit_actions_by_the_one_rule(c):
     # domain.ACTION_COUNTERS is the only place that says which audit actions count;
     # the Postgres rollup builds its SQL from it, the memory repo reads it directly
-    from searchsvc.domain import ACTION_COUNTERS, COUNTERS, LLM_TOKENS_ACTION, AuditEvent, Tenant
+    from giodat.domain import ACTION_COUNTERS, COUNTERS, LLM_TOKENS_ACTION, AuditEvent, Tenant
     if c.repo.get_tenant("rule") is None:
         c.repo.create_tenant(Tenant("rule", quota_bytes=100))
     day = date(2026, 10, 1)
@@ -221,8 +221,8 @@ def test_both_repositories_count_audit_actions_by_the_one_rule(c):
 
 def test_purges_delete_a_backlog_in_batches(c):
     # one DELETE for a large backlog hits the statement timeout every run; batches always finish
-    from searchsvc.domain import AuditEvent
-    from searchsvc.ports import OutboxMessage
+    from giodat.domain import AuditEvent
+    from giodat.ports import OutboxMessage
 
     c.repo.PURGE_BATCH = 2  # Postgres batches; the memory repo has no statement timeout to dodge
     for i in range(5):

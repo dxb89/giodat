@@ -1,7 +1,7 @@
 import pytest
 from helpers import drain, upload
 
-from searchsvc.domain import (
+from giodat.domain import (
     AccountStatus,
     Conflict,
     FileStatus,
@@ -104,7 +104,7 @@ def test_email_change_to_a_taken_address_does_not_block_login(c):
 
 
 def test_rate_multiplier_scales_limits(c):
-    from searchsvc.config import RateLimit
+    from giodat.config import RateLimit
     c.identity.resolve(ALICE)
     c.admin.update_tenant("acme", rate_multiplier=5)
     ident = c.identity.resolve(ALICE)
@@ -114,7 +114,7 @@ def test_rate_multiplier_scales_limits(c):
 def test_per_tenant_quota(c):
     from helpers import init_body
 
-    from searchsvc.domain import QuotaExceeded
+    from giodat.domain import QuotaExceeded
     c.identity.resolve(ALICE)
     c.admin.update_tenant("acme", quota_bytes=100)
     with pytest.raises(QuotaExceeded):
@@ -245,7 +245,7 @@ def test_purge_user_deletes_owned_files_and_revokes_received_shares(c):
 
 # ------------------------------------------------------------------ download safety helpers
 def test_content_disposition_is_attachment_and_injection_safe():
-    from searchsvc.adapters.http_headers import content_disposition
+    from giodat.adapters.http_headers import content_disposition
     cd = content_disposition('evil"; filename="x.html\r\n.txt')
     assert cd.startswith("attachment; filename=\"")
     assert "\r" not in cd and "\n" not in cd and cd.count('"') == 2

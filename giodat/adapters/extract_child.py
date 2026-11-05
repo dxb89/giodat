@@ -13,8 +13,8 @@ def main() -> None:
     raw = sys.stdin.buffer.read()
     header, _, data = raw.partition(b"\n")
     try:
-        from searchsvc.adapters.extractors import LocalExtractor, TesseractOcr
-        from searchsvc.domain import PermanentError
+        from giodat.adapters.extractors import LocalExtractor, TesseractOcr
+        from giodat.domain import PermanentError
 
         req = json.loads(header)
         try:

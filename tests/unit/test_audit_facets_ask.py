@@ -3,12 +3,12 @@
 import pytest
 from helpers import drain, make_docx, make_pdf, upload
 
-from searchsvc.adapters.llm import AnthropicLLM, ExtractiveLLM
-from searchsvc.ask import AskService
-from searchsvc.domain import Forbidden, User, ValidationError
-from searchsvc.ports import LLMResult, LLMUnavailable
-from searchsvc.prompting import NO_ANSWER, build_prompt, fence
-from searchsvc.search import SearchFilters
+from giodat.adapters.llm import AnthropicLLM, ExtractiveLLM
+from giodat.ask import AskService
+from giodat.domain import Forbidden, User, ValidationError
+from giodat.ports import LLMResult, LLMUnavailable
+from giodat.prompting import NO_ANSWER, build_prompt, fence
+from giodat.search import SearchFilters
 
 ALICE = User("alice", "acme", email="alice@acme.com", name="Alice")
 BOB = User("bob", "acme", email="bob@acme.com", name="Bob")
@@ -36,7 +36,7 @@ def corpus(c):
 
 # ================================================================== audit
 def test_actions_are_audited_with_actor_file_and_trace(c):
-    from searchsvc.obs import trace
+    from giodat.obs import trace
     ids = corpus(c)
     with trace("req-audit-0001"):
         c.uploads.download_url(ALICE, ids["a_txt"])
@@ -82,7 +82,7 @@ def test_file_activity_and_admin_actions(c):
     activity = c.audit.file_activity(BOB, ids["b_docx"])["events"]
     assert {e["action"] for e in activity} >= {"file.upload_started", "share.grant"}
     admin = c.identity.resolve(ADMIN)  # a session from before the suspension (a new one is refused)
-    c.admin.set_tenant_status("acme", __import__("searchsvc.domain", fromlist=["TenantStatus"]).TenantStatus.SUSPENDED)
+    c.admin.set_tenant_status("acme", __import__("giodat.domain", fromlist=["TenantStatus"]).TenantStatus.SUSPENDED)
     last = c.audit.query(admin, limit=1)["events"][0]
     assert last["action"] == "admin.tenant_suspended" and last["actor"] == "system"
 
@@ -324,7 +324,7 @@ def test_llm_calls_are_capped_per_process_so_a_slow_llm_cant_take_every_thread(c
 
 
 def test_ask_concurrency_defaults_from_api_threads_and_checks_explicit_values():
-    from searchsvc.config import Settings
+    from giodat.config import Settings
     # automatic: a quarter of the threads, at most 16, at least 1 (small deployments still start)
     assert [Settings(api_threads=n).llm_slots for n in (64, 200, 8, 2)] == [16, 16, 2, 1]
     assert Settings(ask_max_concurrent=5, api_threads=8).llm_slots == 5

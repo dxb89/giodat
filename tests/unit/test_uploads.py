@@ -1,7 +1,7 @@
 import pytest
 from helpers import init_body, sha, upload
 
-from searchsvc.domain import Conflict, FileStatus, NotFound, QuotaExceeded, ValidationError
+from giodat.domain import Conflict, FileStatus, NotFound, QuotaExceeded, ValidationError
 
 DATA = b"hello world " * 10  # 120 bytes, below the 1000-byte multipart threshold
 
@@ -37,7 +37,7 @@ def test_post_policy_rejects_other_content_type(c, alice):
 def test_put_mode_still_available(settings, alice):
     from dataclasses import replace
 
-    from searchsvc.bootstrap import Container
+    from giodat.bootstrap import Container
     c = Container(replace(settings, upload_method="put"), memory=True)
     up = c.uploads.init_upload(alice, init_body("a.txt", DATA), None)["upload"]
     assert up["method"] == "PUT" and up["headers"]["Content-Type"] == "text/plain"
@@ -166,7 +166,7 @@ def test_complete_after_verification_is_a_noop(c, alice):
 def test_signed_checksum_fast_path(settings, alice):
     from dataclasses import replace
 
-    from searchsvc.bootstrap import Container
+    from giodat.bootstrap import Container
     c = Container(replace(settings, s3_sign_checksum=True), memory=True)
     resp = c.uploads.init_upload(alice, init_body("a.txt", DATA), None)
     assert resp["upload"]["fields"]["x-amz-checksum-sha256"]  # signed into the policy
@@ -260,7 +260,7 @@ def test_delete_writes_outbox_and_is_idempotent(c, alice):
 @pytest.mark.memory_only  # inspects MemoryRepo internals
 def test_quota_is_enforced_atomically_in_create(c, alice):
     """Even if the unlocked pre-check passes (race), create() must refuse."""
-    from searchsvc.domain import FileRecord
+    from giodat.domain import FileRecord
     c.repo.reserved_bytes = lambda tenant: 0  # simulate a stale pre-check
     c.uploads.init_upload(alice, init_body("a.txt", b"a" * 4_000_000), None)
     with pytest.raises(QuotaExceeded):

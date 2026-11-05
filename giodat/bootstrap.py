@@ -162,6 +162,7 @@ class Container:
         """Consumer worker for a pipeline stage, with the configured retry policy."""
         from .worker import StageRunner
         topic, handler = self.stage(name)
+        # the group ids are stateful names (Kafka keeps their offsets): renamed when public (DESIGN_LOG 26)
         consumer = consumer or self.consumer(group_id=f"searchsvc-{name}", topics=[topic])
         s = self.settings
         kw: dict[str, Any] = {"retry_tiers": s.retry_tiers, "quick_retries": s.quick_retries,

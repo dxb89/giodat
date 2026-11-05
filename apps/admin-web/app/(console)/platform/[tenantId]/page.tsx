@@ -5,9 +5,9 @@ import { TenantForm } from "@/components/TenantForm";
 import { ActivityChart, StorageChart } from "@/components/UsageCharts";
 import { DaysPicker, ErrorNotice, QuotaBar, StatCard, StatusPill } from "@/components/ui";
 import { tryApi } from "@/lib/api";
-import { formatBytes, formatNumber, formatTime, parseDays } from "@searchsvc/shared/format";
-import { ApiError } from "@searchsvc/shared/http";
-import type { TenantDetail, UsageSeries } from "@searchsvc/shared/types";
+import { formatBytes, formatNumber, formatTime, parseDays } from "@giodat/shared/format";
+import { ApiError } from "@giodat/shared/http";
+import type { TenantDetail, UsageSeries } from "@giodat/shared/types";
 
 type Props = {
   params: Promise<{ tenantId: string }>;

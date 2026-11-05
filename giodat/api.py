@@ -212,7 +212,7 @@ def create_app(container: Container) -> FastAPI:
         yield
 
     docs = container.settings.api_docs_enabled  # off in production: no /docs, /redoc, /openapi.json
-    app = FastAPI(title="searchsvc", version="1.0.0", lifespan=lifespan,
+    app = FastAPI(title="giodat", version="1.0.0", lifespan=lifespan,
                   description="File upload, ingestion pipeline and hybrid search",
                   docs_url="/docs" if docs else None, redoc_url="/redoc" if docs else None,
                   openapi_url="/openapi.json" if docs else None)

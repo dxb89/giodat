@@ -3,11 +3,11 @@
 import pytest
 from helpers import drain, upload
 
-from searchsvc.adapters.memory import MemoryBus, MemoryConsumer
-from searchsvc.config import RetryTier, Settings, parse_duration, parse_retry_tiers
-from searchsvc.domain import FileStatus, PermanentError, User
-from searchsvc.ports import Message
-from searchsvc.worker import RETRY_KEY, PeriodicRunner, RetryRelay, StageRunner
+from giodat.adapters.memory import MemoryBus, MemoryConsumer
+from giodat.config import RetryTier, Settings, parse_duration, parse_retry_tiers
+from giodat.domain import FileStatus, PermanentError, User
+from giodat.ports import Message
+from giodat.worker import RETRY_KEY, PeriodicRunner, RetryRelay, StageRunner
 
 TIERS = parse_retry_tiers("10s,1m,5m")
 STAGES = {"in"}
@@ -45,7 +45,7 @@ def test_undecodable_kafka_message_goes_to_the_dlq(monkeypatch):
     import sys
     import types
 
-    from searchsvc.adapters.kafka import KafkaConsumer
+    from giodat.adapters.kafka import KafkaConsumer
 
     class Raw:
         def value(self): return b"\xffnot json"
