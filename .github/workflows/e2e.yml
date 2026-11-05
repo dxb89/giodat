@@ -1,4 +1,7 @@
 # Full-stack tests on every PR: API e2e (pytest) and browser e2e (Playwright).
+# Runs on the Gitea runner in host mode (label vm-host, ~/gitea/host-runner): directly on the dev VM, with its
+# rootless Docker. It borrows the dev stack (project giodat-dev, its volumes and loaded model) and leaves it
+# stopped: `make up` from the working copy brings it back. Safe only while nobody else can open pull requests.
 name: e2e
 
 on:
@@ -11,7 +14,7 @@ concurrency:
 
 jobs:
   e2e:
-    runs-on: ubuntu-latest
+    runs-on: vm-host
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -30,7 +33,7 @@ jobs:
         run: |
           uv sync --frozen
           npm ci
-          npx --prefix apps/web playwright install --with-deps chromium
+          npx --prefix apps/web playwright install chromium  # system libraries: installed on the VM once (sudo)
 
       - name: Wait for API, web app, ClamAV and the embedding model
         run: |
@@ -59,7 +62,7 @@ jobs:
 
       - name: Upload Playwright report (traces, videos, screenshots)
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v3  # Gitea's artifact server speaks v3
         with:
           name: playwright-report
           path: apps/web/playwright-report/
@@ -68,8 +71,14 @@ jobs:
       - name: Stack logs on failure
         if: failure()
         run: docker compose logs --no-color --timestamps > stack-logs.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v3
         if: failure()
         with:
           name: stack-logs
           path: stack-logs.txt
+
+      # the stack ran from this job's checkout, which the runner deletes: stop it rather than leave containers
+      # mounting files that are gone (volumes and the loaded model stay)
+      - name: Leave the dev stack stopped
+        if: always()
+        run: docker compose down
