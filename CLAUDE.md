@@ -139,7 +139,7 @@ origin); `observability/` (Prometheus config + alert rules); `deploy/edge-nginx.
    rlimit'd subprocess in the no-network `extractor` container: never parse in a service with credentials; downloads only from the separate origin with `Content-Disposition: attachment`).
    Document text sent to the LLM is fenced (`prompting.py`) and citations are validated (`ask.py`).
 7b. **Credentials per service** (README "Credentials per service"): only `api`/`api-internal` get `JWT_SECRET`,
-    `ANTHROPIC_API_KEY` (`x-api-env`); app services connect as the `searchsvc_app` role (no DDL; new tables get its
+    `ANTHROPIC_API_KEY` (`x-api-env`); app services connect as the `giodat_app` role (no DDL; new tables get its
     grants by default privileges), only `migrate` as the owner; storage keys are per service and bucket-scoped
     (`seaweedfs/s3.json`). A new service or bucket access means an entry there; `test_deploy_config.py` checks it.
 8. **Users who can't see a file get 404; users who can see it but lack permission get 403.** One policy

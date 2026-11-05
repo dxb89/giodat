@@ -31,7 +31,7 @@ if TYPE_CHECKING:  # for annotations only
 log = logging.getLogger(__name__)
 
 DEFAULT_DIR = Path(__file__).resolve().parent.parent / "migrations"
-LOCK_KEY = 0x5EA2C5  # advisory lock key, kept from "searchsvc": a new key would let old and new runners race
+LOCK_KEY = 0x5EA2C5  # advisory lock key: never change it (old and new runners must take the same lock)
 _NAME = re.compile(r"^(\d{3,})_([a-z0-9_]+)\.sql$")
 NO_TRANSACTION = "-- migrate: no-transaction"
 

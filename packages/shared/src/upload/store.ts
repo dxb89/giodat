@@ -27,7 +27,7 @@ const MAX_AGE_MS = 24 * 3600 * 1000; // server-side pending uploads expire after
 export class IndexedDbResumeStore implements ResumeStore {
   private db: Promise<IDBDatabase>;
 
-  constructor(name = "searchsvc-uploads") {  // stateful: holds browsers' resumable uploads
+  constructor(name = "giodat-uploads") {  // holds browsers' resumable uploads: a new name starts empty
     this.db = new Promise((resolve, reject) => {
       const req = indexedDB.open(name, 1);
       req.onupgradeneeded = () => req.result.createObjectStore("resume");

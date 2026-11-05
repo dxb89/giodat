@@ -13,7 +13,7 @@
           "claims": {
             "aud": [
               "${clientId}",
-              "searchsvc"
+              "giodat"
             ],
             "azp": "${clientId}",
             "tenant_id": "acme"
@@ -31,7 +31,7 @@
           "claims": {
             "aud": [
               "${clientId}",
-              "searchsvc"
+              "giodat"
             ],
             "azp": "${clientId}",
             "tenant_id": "platform",

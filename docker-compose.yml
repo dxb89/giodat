@@ -1,4 +1,4 @@
-name: search-dev
+name: giodat-dev
 
 # The extraction sandbox's limits: the workers send them, the `extractor` enforces them; one
 # definition so the two can't drift (the extractor gets these and no other environment)
@@ -27,8 +27,8 @@ x-app: &app
     S3_ACCESS_KEY: ""
     S3_SECRET_KEY: ""
     KAFKA_BOOTSTRAP: kafka:9092
-    # the services' login (role searchsvc_app, migration 008: rows only, no DDL); `migrate` uses the owner
-    DATABASE_URL: postgresql://searchsvc:dev-app@postgres:5432/search
+    # the services' login (role giodat_app, migration 011: rows only, no DDL); `migrate` uses the owner
+    DATABASE_URL: postgresql://giodat:dev-app@postgres:5432/search
     ES_URL: http://elasticsearch:9200
     CLAMD_HOST: clamav
     # clamd's default StreamMaxLength is 25 MB; keep uploads under it (or raise both)
@@ -85,8 +85,8 @@ x-api-env: &api-env
   # defined once: the web apps' dev login (DEV_JWT_*) signs with the same values
   JWT_SECRET: &dev-jwt-secret dev-only-secret-change-me-0123456789abcdef
   JWT_ALGORITHMS: HS256
-  JWT_ISSUER: &dev-jwt-issuer searchsvc-dev
-  JWT_AUDIENCE: &dev-jwt-audience searchsvc
+  JWT_ISSUER: &dev-jwt-issuer giodat-dev
+  JWT_AUDIENCE: &dev-jwt-audience giodat
   # ask-your-documents: set ANTHROPIC_API_KEY in your shell to use Claude;
   # without it the extractive backend answers by quoting sources (no LLM)
   ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
@@ -296,7 +296,7 @@ services:
       postgres:
         condition: service_healthy
 
-  # DEV ONLY: the services' login, a member of migration 008's searchsvc_app role.
+  # DEV ONLY: the services' login, a member of migration 011's giodat_app role.
   # Production: created by your DBA / secret store, with a generated password.
   init-db-roles:
     image: postgres:16
@@ -308,7 +308,7 @@ services:
       PGDATABASE: search
     entrypoint: ["psql", "-v", "ON_ERROR_STOP=1", "-c"]
     command:
-      - DO $$$$ BEGIN CREATE ROLE searchsvc LOGIN PASSWORD 'dev-app' IN ROLE searchsvc_app;
+      - DO $$$$ BEGIN CREATE ROLE giodat LOGIN PASSWORD 'dev-app' IN ROLE giodat_app;
         EXCEPTION WHEN duplicate_object THEN NULL; END $$$$
     depends_on:
       migrate:

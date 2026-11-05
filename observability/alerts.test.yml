@@ -7,13 +7,13 @@ tests:
   - interval: 1m
     input_series:
       # stuck: the index worker is down with 500 messages queued and nothing new arriving
-      - series: 'kafka_consumergroup_lag_sum{consumergroup="searchsvc-index", topic="files.extracted"}'
+      - series: 'kafka_consumergroup_lag_sum{consumergroup="giodat-index", topic="files.extracted"}'
         values: '500x40'
       # a burst of uploads that the scan stage drains in a few minutes
-      - series: 'kafka_consumergroup_lag_sum{consumergroup="searchsvc-scan", topic="files.uploaded"}'
+      - series: 'kafka_consumergroup_lag_sum{consumergroup="giodat-scan", topic="files.uploaded"}'
         values: '400 300 200 100 0x36'
       # held retries: normal for the retrier
-      - series: 'kafka_consumergroup_lag_sum{consumergroup="searchsvc-retrier", topic="files.retry.10m"}'
+      - series: 'kafka_consumergroup_lag_sum{consumergroup="giodat-retrier", topic="files.retry.10m"}'
         values: '500x40'
       - series: 'up{job="kafka", instance="kafka-exporter:9308"}'
         values: '1x40'
@@ -24,9 +24,9 @@ tests:
       - eval_time: 20m           # only the stuck stage
         alertname: ConsumerLagHigh
         exp_alerts:
-          - exp_labels: {severity: ticket, consumergroup: searchsvc-index}
+          - exp_labels: {severity: ticket, consumergroup: giodat-index}
             exp_annotations:
-              summary: "searchsvc-index has been over 100 messages behind for 15m (500 now): the stage is stuck or too slow"
+              summary: "giodat-index has been over 100 messages behind for 15m (500 now): the stage is stuck or too slow"
       - eval_time: 20m
         alertname: KafkaLagUnmonitored
         exp_alerts: []

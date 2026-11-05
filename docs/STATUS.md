@@ -36,8 +36,9 @@ WebKit skips the two download checks (`downloadsTextInline`: Linux WebKit shows 
 (`/`, users, audit, usage, platform, platform/[tenant]) renders with its charts, no errors or 5xx.
 Admin console Playwright (`apps/admin-web/e2e`, 4 tests × 3 browsers, 60/60 over 5 runs): role gating, deactivate/
 activate/purge (typed confirm) with the API refusing the user and the audit log, tenant settings + suspend enforced.
-Consumer lag: Prometheus scrapes `kafka-exporter` (up); `kafka_consumergroup_lag_sum` per `searchsvc-*` stage group;
-`ConsumerLagHigh` / `KafkaLagUnmonitored` loaded and healthy (`searchsvc-retrier` appears once it commits an offset).
+Consumer lag: Prometheus scrapes `kafka-exporter` (up); `kafka_consumergroup_lag_sum` per `giodat-*` stage group
+(named `searchsvc-*` until 2026-11-05); `ConsumerLagHigh` / `KafkaLagUnmonitored` loaded and healthy (`giodat-retrier`
+appears once it commits an offset).
 CI: both workflows parse; their lock checks pass locally (with uv 0.12.19, not CI's pinned 0.11.32).
 Per-service credentials (2026-11-03): unit + integration pass as the `searchsvc_app` role; `make e2e` and
 `make web-e2e` pass against the stack with the scoped SeaweedFS identities.
@@ -112,12 +113,10 @@ version); there is no "unlimited" value.
   all of `uploads-clean`, so a worker compromise could replace a scanned file that others download. With an
   `uploads-artifacts` bucket it would only read clean files. Touches the API's dedupe copy, index, deleter and existing
   artifacts (move, or read both during a transition).
-- **A git remote**, so CI runs (see "Unverified").
-- **Rename to Giodat, stateful names** (DESIGN_LOG 26), once, when the platform goes public: the Postgres role
-  and login (`searchsvc_app`, `searchsvc`: a new migration), Kafka group ids `searchsvc-*` (offsets: drain first) and
-  the alert rules that match them, the dev JWT issuer/audience, the OIDC client ids and access-token audience, the
-  migration lock key, the browser's IndexedDB name and auth message/channel (open tabs), the compose project
-  (follows the directory).
+- **CI runs nowhere yet** (see "Unverified"): the remote is a Gitea (`http://gitea:8080/bach/giodat.git`, `main`
+  pushed); the workflows need Gitea Actions enabled and a registered runner (`act_runner`, `ubuntu-latest` label).
+- **Drop `searchsvc_app`** (DESIGN_LOG 27), in a later release, once no deployment logs in through it: a migration
+  that drops its privileges (`DROP OWNED BY`) and the role. Migration 008 still creates it in a new database first.
 
 ### Deferred until load shows a need
 

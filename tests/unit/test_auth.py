@@ -10,12 +10,12 @@ from giodat.config import Settings  # noqa: E402
 
 SECRET = "test-secret-at-least-32-bytes-long!!"
 BASE = Settings(auth_mode="jwt", jwt_secret=SECRET, jwt_algorithms="HS256",
-                jwt_issuer="https://idp.example", jwt_audience="searchsvc")
+                jwt_issuer="https://idp.example", jwt_audience="giodat")
 
 
 def token(claims=None, key=SECRET, alg="HS256", headers=None, **overrides):
     now = int(time.time())
-    body = {"sub": "alice", "tenant_id": "acme", "iss": "https://idp.example", "aud": "searchsvc",
+    body = {"sub": "alice", "tenant_id": "acme", "iss": "https://idp.example", "aud": "giodat",
             "iat": now, "exp": now + 300}
     body.update(claims or {})
     for k, v in overrides.items():

@@ -74,7 +74,7 @@ means starting over). After restoring to time T:
 1. Stop every app service first, so nothing writes to the old database meanwhile.
 2. `python -m giodat migrate --status` must show nothing pending or changed; `migrate` brings a
    restore from an older release up to date. Check the services' login still exists in the restored
-   cluster (`searchsvc`, member of `searchsvc_app`; roles are per cluster, not per database).
+   cluster (`giodat`, member of `giodat_app`; roles are per cluster, not per database).
 3. **Rebuild the search index** (previous section): it holds files and shares from after T that the
    database no longer knows. Search already hides them (every result is re-checked against Postgres),
    but facets and ranking are off until the rebuild.
@@ -161,7 +161,7 @@ goes for a ClamAV or `extractor` outage.
 
 | Credential | Who has it | How |
 |---|---|---|
-| Postgres login (`searchsvc`) | every app service | `ALTER ROLE searchsvc PASSWORD '...'`, update `DATABASE_URL`, restart the services one by one (new connections use the new password; open ones keep working until closed). For zero downtime create a second login in `searchsvc_app`, move services to it, drop the old one. |
+| Postgres login (`giodat`) | every app service | `ALTER ROLE giodat PASSWORD '...'`, update `DATABASE_URL`, restart the services one by one (new connections use the new password; open ones keep working until closed). For zero downtime create a second login in `giodat_app`, move services to it, drop the old one. |
 | Storage keys | per service (`seaweedfs/s3.json`) | Add the new key to the identity's `credentials` list (an identity can hold several), restart `seaweedfs`, move the service to the new key, then remove the old one. On AWS: a second access key per IAM user, same order. |
 | `JWT_SECRET` (dev, HS256) | `api`, `api-internal`, the web apps' `DEV_JWT_SECRET` | Change all together; every session and token becomes invalid, everyone signs in again. Production uses `JWT_JWKS_URL`: the IdP rotates keys, the API refetches on an unknown `kid` (cached 5 min). |
 | `ANTHROPIC_API_KEY` | `api`, `api-internal` | Set the new key, restart both, revoke the old one. |

@@ -118,13 +118,16 @@ APP_USER, APP_PASSWORD = "giodat_test_app", "test-app"
 
 @pytest.fixture(scope="session")
 def pg_app_dsn(pg_dsn):
-    """`pg_dsn` as a login in searchsvc_app (migration 008), the role the services use:
+    """`pg_dsn` as a login in giodat_app (migration 011), the role the services use:
     a query the role isn't granted fails the shared suite, not production."""
     import psycopg
     with psycopg.connect(pg_dsn, autocommit=True) as admin:
         admin.execute(f"""DO $$ BEGIN
-            CREATE ROLE {APP_USER} LOGIN PASSWORD '{APP_PASSWORD}' IN ROLE searchsvc_app;
+            CREATE ROLE {APP_USER} LOGIN PASSWORD '{APP_PASSWORD}';
             EXCEPTION WHEN duplicate_object THEN NULL; END $$""")  # roles outlive the temp database
+        # membership set every run: a login left by an earlier run may still be in 008's searchsvc_app
+        admin.execute(f"GRANT giodat_app TO {APP_USER}")
+        admin.execute(f"REVOKE searchsvc_app FROM {APP_USER}")
     u = urlparse(pg_dsn)
     return urlunparse(u._replace(netloc=f"{APP_USER}:{APP_PASSWORD}@{u.hostname}:{u.port or 5432}"))
 

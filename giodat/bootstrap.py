@@ -19,8 +19,8 @@ from .uploads import UploadService
 if TYPE_CHECKING:  # for annotations only
     from .ports import Consumer
 
-# stateful: Kafka keeps each group's offsets (alerts.yml matches it too); renamed when public (DESIGN_LOG 26)
-GROUP_PREFIX = "searchsvc-"
+# Kafka keeps each group's offsets by name (a renamed group starts over); alerts.yml matches the prefix
+GROUP_PREFIX = "giodat-"
 
 
 @dataclass

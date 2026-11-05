@@ -100,7 +100,7 @@ groups:
       # retries until they're due is its job (RetrierLagging covers it).
       - alert: ConsumerLagHigh
         expr: |
-          sum by (consumergroup) (kafka_consumergroup_lag_sum{consumergroup=~"searchsvc-.*", consumergroup!="searchsvc-retrier"}) > 100
+          sum by (consumergroup) (kafka_consumergroup_lag_sum{consumergroup=~"giodat-.*", consumergroup!="giodat-retrier"}) > 100
         for: 15m
         labels: {severity: ticket}
         annotations:

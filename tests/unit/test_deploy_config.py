@@ -4,7 +4,8 @@
 - the setup keeps its promises: the index init never touches a live alias, the quarantine expires;
 - values two places share agree (embedding model, sandbox limits, upload limit, dev tokens, retry topics, the lag
   alert's groups);
-- the names kept until the public rename stay kept, in the config and in the workers' wiring (DESIGN_LOG 26)."""
+- names something outside the code holds stay as they are, in the config and in the workers' wiring
+  (DESIGN_LOG 27)."""
 import json
 from pathlib import Path
 
@@ -28,7 +29,7 @@ def test_only_the_api_holds_the_token_secret_and_the_llm_key():
 def test_services_use_the_restricted_database_role():
     for name, env in APP.items():
         user = env["DATABASE_URL"].split("//")[1].split(":")[0]
-        assert user == ("postgres" if name == "migrate" else "searchsvc"), name
+        assert user == ("postgres" if name == "migrate" else "giodat"), name
 
 
 def test_storage_keys_are_scoped_per_service():
@@ -121,8 +122,7 @@ def test_the_consumer_lag_alert_watches_the_workers_consumer_groups():
 
 
 def test_the_workers_consumer_groups_keep_their_names(settings, monkeypatch):
-    # Kafka keeps each group's offsets by name: a renamed group starts over, so these stay until the
-    # public rename (DESIGN_LOG 26)
+    # Kafka keeps each group's offsets by name: a renamed group starts over (DESIGN_LOG 27)
     from giodat.bootstrap import Container
 
     c = Container(settings, memory=True)
@@ -135,14 +135,14 @@ def test_the_workers_consumer_groups_keep_their_names(settings, monkeypatch):
     monkeypatch.setattr(c, "consumer", recording)
     c.stage_runner("scan")
     c.retrier()
-    assert groups == ["searchsvc-scan", "searchsvc-retrier"]
+    assert groups == ["giodat-scan", "giodat-retrier"]
 
 
 def test_the_oidc_client_ids_and_audience_keep_the_names_the_idp_has_registered():
-    # the mock IdP accepts any client id and audience, so only this notices a renamed one (DESIGN_LOG 26)
+    # a real IdP has these registered, and the mock accepts any, so only this notices a renamed one (DESIGN_LOG 27)
     oidc = yaml.safe_load((ROOT / "docker-compose.oidc.yml").read_text())["services"]
     env = {name: svc.get("environment") or {} for name, svc in oidc.items()}
     assert {n: e["OIDC_CLIENT_ID"] for n, e in env.items() if "OIDC_CLIENT_ID" in e} == {
-        "web": "searchsvc-web", "admin-web": "searchsvc-admin", "operator-web": "searchsvc-operator"}
+        "web": "giodat-web", "admin-web": "giodat-admin", "operator-web": "giodat-operator"}
     assert {n: e["JWT_AUDIENCE"] for n, e in env.items() if "JWT_AUDIENCE" in e} == {
-        "api": "searchsvc", "api-internal": "searchsvc"}
+        "api": "giodat", "api-internal": "giodat"}

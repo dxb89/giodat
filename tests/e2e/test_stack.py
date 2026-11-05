@@ -31,7 +31,7 @@ MIMES = {"pdf": "application/pdf", "txt": "text/plain",
 def make_token(user, tenant, ttl=600, email=None, name=None, roles=None):
     import jwt
     now = int(time.time())
-    claims = {"sub": user, "tenant_id": tenant, "iss": "searchsvc-dev", "aud": "searchsvc",
+    claims = {"sub": user, "tenant_id": tenant, "iss": "giodat-dev", "aud": "giodat",
               "iat": now, "exp": now + ttl}
     if email:
         claims["email"], claims["email_verified"] = email, True

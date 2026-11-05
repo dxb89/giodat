@@ -95,7 +95,7 @@ The schema lives in `migrations/NNN_name.sql`, and `python -m giodat migrate` ap
 
 Each service gets only what it needs, so a compromised one (the extract worker opens hostile files) can't reach the rest:
 
-- **Postgres:** migrations run as the schema owner (compose: `postgres`); everything else connects as a login in the `searchsvc_app` role (migration 008): rows only, no DDL, no `TRUNCATE`, no edits to the migration history or the audit log. Compose's `init-db-roles` creates the dev login `searchsvc`. In production create it yourself, with a generated password (`CREATE ROLE ... LOGIN PASSWORD ... IN ROLE searchsvc_app`); where the migrate user can't `CREATE ROLE`, create `searchsvc_app` (NOLOGIN) before migration 008 runs.
+- **Postgres:** migrations run as the schema owner (compose: `postgres`); everything else connects as a login in the `giodat_app` role (migration 011): rows only, no DDL, no `TRUNCATE`, no edits to the migration history or the audit log. Compose's `init-db-roles` creates the dev login `giodat`. In production create it yourself, with a generated password (`CREATE ROLE ... LOGIN PASSWORD ... IN ROLE searchsvc_app`); where the migrate user can't `CREATE ROLE`, create `searchsvc_app` (NOLOGIN) before migration 008 runs.
 - **Storage:** one key per service, scoped to its buckets (`seaweedfs/s3.json`; on AWS, one IAM policy each). The extract worker can only read and write the clean bucket; relay, retrier and acl get no key. The `devkey` Admin identity is for `init-buckets` only.
 - **Extraction:** the files are parsed in the `extractor` container: no network (`network_mode: none`), no environment, read-only, no capabilities. `worker-extract` (which has the storage key) only passes bytes over a Unix socket on a shared volume.
 - **API only:** the token secret (`JWT_SECRET`), `ANTHROPIC_API_KEY` and the API's storage key (`x-api-env` in compose).
@@ -417,7 +417,7 @@ its own values in `docker-compose.yml`.
 
 | Setting | Default | What |
 |---|---|---|
-| `DATABASE_URL` | `postgresql://postgres:dev@localhost:5432/search` | Postgres (services connect as the `searchsvc_app` role; `migrate` as the owner) |
+| `DATABASE_URL` | `postgresql://postgres:dev@localhost:5432/search` | Postgres (services connect as the `giodat_app` role; `migrate` as the owner) |
 | `KAFKA_BOOTSTRAP` | `localhost:19092` | Kafka brokers |
 | `ES_URL` | `http://localhost:9200` | Elasticsearch |
 | `ES_INDEX_ALIAS` | `chunks` | the alias searches and writes go through (`reindex --swap` moves it) |
@@ -539,7 +539,7 @@ New uploads aren't searchable between steps 1 and 3. It refuses to switch when t
 - **Alerts:** outbox backlog, dead letters, files failing after retries, lost storage events, 5xx rate, search p99, rate limiter down, slow stages, consumer lag, a worker down (`WorkerDown`, pages), a stalled stage (`StageStalled`, pages), an outage flag up for over an hour (`StageOutageLong`). The rules have unit tests: `make alerts-test` (`observability/alerts.test.yml`, also in CI). Prometheus reads the rules at start: after changing them, `docker compose restart prometheus`.
 - **Logs:** JSON lines (`LOG_FORMAT=json`) with a `trace_id`.
 - **Tracing:** the trace id comes from `X-Request-Id` (or is generated) and is echoed back in the response. It's stamped into every outbox message, travels through Kafka, and is restored by each worker. Search the logs for one id to see a file's whole journey from upload to indexed.
-- **Kafka consumer lag:** compose runs `kafka-exporter`; Prometheus scrapes `kafka_consumergroup_lag_sum` per `searchsvc-*` group. `ConsumerLagHigh` fires when a stage has been over 100 messages behind for 15 minutes, stuck or too slow (the retrier is excluded: holding retries is its job); `KafkaLagUnmonitored` when the exporter is down.
+- **Kafka consumer lag:** compose runs `kafka-exporter`; Prometheus scrapes `kafka_consumergroup_lag_sum` per `giodat-*` group. `ConsumerLagHigh` fires when a stage has been over 100 messages behind for 15 minutes, stuck or too slow (the retrier is excluded: holding retries is its job); `KafkaLagUnmonitored` when the exporter is down.
 
 Don't expose port 9100 publicly.
 

@@ -20,10 +20,10 @@
 # platform_admin role (oidc/config.json); api-internal prefixes their user ids with
 # "staff-" (JWT_SUBJECT_PREFIX), so "alice" on both issuers are two different users.
 #
-# oidc/config.json gives every token aud = [client id, "searchsvc"] and azp = client id:
+# oidc/config.json gives every token aud = [client id, "giodat"] and azp = client id:
 # Auth.js requires its client id in an ID token's aud (and azp when there are several),
-# the API requires JWT_AUDIENCE (searchsvc) in the access token's. The client ids and the audience are
-# registered at the IdP: they keep the old name until the platform goes public (DESIGN_LOG 26).
+# the API requires JWT_AUDIENCE (giodat) in the access token's. A real IdP has the client ids and the audience
+# registered: renaming them means registering them again.
 x-issuer: &issuer http://oidc.localhost:8090/default
 x-staff-issuer: &staff-issuer http://oidc.localhost:8090/staff
 
@@ -46,7 +46,7 @@ services:
       JWT_JWKS_URL: http://oidc.localhost:8090/default/jwks
       JWT_ALGORITHMS: RS256
       JWT_ISSUER: *issuer
-      JWT_AUDIENCE: searchsvc
+      JWT_AUDIENCE: giodat
     depends_on:
       oidc:
         condition: service_started
@@ -56,7 +56,7 @@ services:
       JWT_JWKS_URL: http://oidc.localhost:8090/staff/jwks
       JWT_ALGORITHMS: RS256
       JWT_ISSUER: *staff-issuer
-      JWT_AUDIENCE: searchsvc
+      JWT_AUDIENCE: giodat
       # both issuers use the typed username as `sub`: keep staff and customer user ids apart
       JWT_SUBJECT_PREFIX: staff-
     depends_on:
@@ -66,7 +66,7 @@ services:
   web:
     environment:
       OIDC_ISSUER: *issuer
-      OIDC_CLIENT_ID: searchsvc-web
+      OIDC_CLIENT_ID: giodat-web
       OIDC_CLIENT_SECRET: mock-secret
       ALLOW_DEV_LOGIN: "false"
     depends_on:
@@ -76,7 +76,7 @@ services:
   admin-web:
     environment:
       OIDC_ISSUER: *issuer
-      OIDC_CLIENT_ID: searchsvc-admin
+      OIDC_CLIENT_ID: giodat-admin
       OIDC_CLIENT_SECRET: mock-secret
       ALLOW_DEV_LOGIN: "false"
     depends_on:
@@ -86,7 +86,7 @@ services:
   operator-web:
     environment:
       OIDC_ISSUER: *staff-issuer
-      OIDC_CLIENT_ID: searchsvc-operator
+      OIDC_CLIENT_ID: giodat-operator
       OIDC_CLIENT_SECRET: mock-secret
       ALLOW_DEV_LOGIN: "false"
     depends_on:

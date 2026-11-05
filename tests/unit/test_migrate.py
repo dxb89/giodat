@@ -222,6 +222,14 @@ def test_upgrade_moves_existing_files_into_versions(fresh_db, tmp_path):
         repo.close()
 
 
+def test_the_services_login_gets_its_rights_from_giodat_app_only(pg_pool_repo):
+    # migration 011 (DESIGN_LOG 27): logins move to giodat_app; searchsvc_app is left for a later release to drop
+    with pg_pool_repo.pool.connection() as conn:
+        roles = conn.execute("""SELECT r.rolname FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.roleid
+                                WHERE m.member = (SELECT oid FROM pg_roles WHERE rolname = current_user)""").fetchall()
+    assert roles == [("giodat_app",)]
+
+
 def test_the_services_role_reads_and_writes_rows_but_cannot_change_the_schema(pg_pool_repo):
     import psycopg
     from pgfixture import APP_USER

@@ -62,9 +62,9 @@ export async function mintDevToken(
   const token = await new SignJWT({ tenant_id: tenantId, roles, email, email_verified: email !== undefined, name })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(userId)
-    // stateful: the API's JWT_ISSUER/JWT_AUDIENCE must match; renamed when public (DESIGN_LOG 26)
-    .setIssuer(env.DEV_JWT_ISSUER ?? "searchsvc-dev")
-    .setAudience(env.DEV_JWT_AUDIENCE ?? "searchsvc")
+    // the API's JWT_ISSUER/JWT_AUDIENCE must match
+    .setIssuer(env.DEV_JWT_ISSUER ?? "giodat-dev")
+    .setAudience(env.DEV_JWT_AUDIENCE ?? "giodat")
     .setIssuedAt(now)
     .setExpirationTime(now + DEV_TOKEN_TTL_S)
     .sign(new TextEncoder().encode(secret));
