@@ -72,13 +72,15 @@ class Finalizer:
             return rec  # duplicate event or already finalised
 
         bucket, key = self.s.untrusted_bucket, rec.object_key
-        if rec.expires_at and rec.expires_at < self.clock():
-            self._expire(rec)
-            return self.repo.get(file_id, rec.version)
-
         info = self.store.head(bucket, key)
         if info is None:
-            return rec  # not uploaded yet (or event raced ahead of storage)
+            # nothing arrived: past the deadline the upload is over, else not uploaded yet (or the
+            # event raced ahead of storage). Bytes that did arrive are verified, deadline or not: a
+            # lost event (a Kafka outage) mustn't turn a finished upload into an expired one.
+            if rec.expires_at and rec.expires_at < self.clock():
+                self._expire(rec)
+                return self.repo.get(file_id, rec.version)
+            return rec
 
         if info.size != rec.size:
             return self._reject(rec, f"size mismatch: expected {rec.size}, got {info.size}", ReasonCode.SIZE_MISMATCH)

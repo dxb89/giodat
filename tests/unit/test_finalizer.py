@@ -134,6 +134,16 @@ def test_size_mismatch_rejects(c, alice):
     assert rec.status == FileStatus.REJECTED and "size mismatch" in rec.reason
 
 
+def test_an_upload_whose_bytes_arrived_is_verified_even_after_its_deadline(c, alice):
+    # its storage event was lost (a Kafka outage) and the reconciler gets to it after the deadline:
+    # the bytes are there and match, so it's an upload, not an expired one (STATUS: pending uploads)
+    resp = c.uploads.init_upload(alice, init_body("a.txt", DATA), None)
+    c.store.upload_url(resp["upload"]["url"], DATA)
+    rec = c.repo.get(resp["file_id"])
+    c.finalizer.clock = lambda: rec.expires_at + 3600
+    assert c.finalizer.finalize(rec.file_id).status == FileStatus.UPLOADED
+
+
 def test_expired_upload_is_expired_and_cleaned(c, alice):
     data = b"z" * 1500
     resp = c.uploads.init_upload(alice, init_body("big.txt", data), None)
