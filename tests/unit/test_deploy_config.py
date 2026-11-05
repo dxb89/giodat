@@ -1,6 +1,6 @@
-"""Static checks on docker-compose.yml + seaweedfs/s3.json: each service gets only the
+"""Static checks on the deploy config (compose files, seaweedfs/s3.json, alert rules): each service gets only the
 credentials it needs (design review #1), so a compromised worker can't mint tokens,
-use the LLM key, or read buckets it has no business in."""
+use the LLM key, or read buckets it has no business in; shared values agree; kept names stay kept (DESIGN_LOG 26)."""
 import json
 from pathlib import Path
 
@@ -134,9 +134,11 @@ def test_the_workers_consumer_groups_keep_their_names(settings, monkeypatch):
     assert groups == ["searchsvc-scan", "searchsvc-retrier"]
 
 
-def test_the_oidc_client_ids_keep_the_names_the_idp_has_registered():
-    # the mock IdP accepts any client id, so only this notices a renamed one (DESIGN_LOG 26)
+def test_the_oidc_client_ids_and_audience_keep_the_names_the_idp_has_registered():
+    # the mock IdP accepts any client id and audience, so only this notices a renamed one (DESIGN_LOG 26)
     oidc = yaml.safe_load((ROOT / "docker-compose.oidc.yml").read_text())["services"]
-    ids = {name: svc["environment"]["OIDC_CLIENT_ID"] for name, svc in oidc.items()
-           if "OIDC_CLIENT_ID" in (svc.get("environment") or {})}
-    assert ids == {"web": "searchsvc-web", "admin-web": "searchsvc-admin", "operator-web": "searchsvc-operator"}
+    env = {name: svc.get("environment") or {} for name, svc in oidc.items()}
+    assert {n: e["OIDC_CLIENT_ID"] for n, e in env.items() if "OIDC_CLIENT_ID" in e} == {
+        "web": "searchsvc-web", "admin-web": "searchsvc-admin", "operator-web": "searchsvc-operator"}
+    assert {n: e["JWT_AUDIENCE"] for n, e in env.items() if "JWT_AUDIENCE" in e} == {
+        "api": "searchsvc", "api-internal": "searchsvc"}
