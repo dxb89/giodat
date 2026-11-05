@@ -202,6 +202,8 @@ class MemoryRepo:
         self._audit_ids = itertools.count(1)
         self.usage: dict = {}
         self.stage_outages: dict[str, tuple[float, float]] = {}  # stage -> (down_since, seen_at)
+        # (file_id, version) -> when its status last *changed* (Postgres: file_versions.status_changed_at)
+        self.status_changed: dict[tuple[str, int], float] = {}
 
     def ping(self, timeout: float) -> None:
         if getattr(self, "down", False):  # tests flip this to simulate an outage
@@ -459,6 +461,8 @@ class MemoryRepo:
                 return False
             if v.status != to_status and "attempts" not in fields:
                 v.attempts = 0
+            if v.status != to_status:
+                self.status_changed[(v.file_id, v.version)] = fields.get("updated_at", time.time())
             if v.status not in DEAD and to_status in DEAD:
                 self._release(v)
             v.status = to_status
@@ -506,7 +510,8 @@ class MemoryRepo:
     def progressed_past(self, status: FileStatus, since: float) -> bool:
         later = PIPELINE[PIPELINE.index(status) + 1:]
         with self.lock:
-            return any(v.status in later and v.updated_at > since for v in self.versions.values())
+            return any(v.status in later and self.status_changed.get((v.file_id, v.version), v.updated_at) > since
+                       for v in self.versions.values())
 
     def list_stale(self, status: FileStatus, older_than: float, limit: int = 100) -> list[FileRecord]:
         with self.lock:

@@ -256,6 +256,8 @@ class PostgresRepo:
                 ver, old_status, tenant_id, size = row[0], FileStatus(row[1]), row[2], row[3]
                 if old_status != to_status and "attempts" not in fields:
                     fields["attempts"] = 0
+                if old_status != to_status:  # same-status updates (re-sends) don't move it
+                    fields["status_changed_at"] = fields["updated_at"]
                 sets = ", ".join(["status = %s"] + [f"{k} = %s" for k in fields])
                 conn.execute(_q(f"UPDATE file_versions SET {sets} WHERE file_id = %s AND version = %s"),
                              [to_status.value, *fields.values(), file_id, ver])
@@ -304,9 +306,11 @@ class PostgresRepo:
 
     def progressed_past(self, status: FileStatus, since: float) -> bool:
         later = [s.value for s in PIPELINE[PIPELINE.index(status) + 1:]]
-        with self.pool.connection() as conn:  # file_versions_status_updated: an index probe per status
-            row = conn.execute("SELECT EXISTS (SELECT 1 FROM file_versions WHERE status = ANY(%s) AND updated_at > %s)",
-                               (later, since)).fetchone()
+        # a status *change* after `since` (a re-send's same-status bump isn't one); older rows fall back
+        # to updated_at. file_versions_status_changed: an index probe per status
+        with self.pool.connection() as conn:
+            row = conn.execute("SELECT EXISTS (SELECT 1 FROM file_versions WHERE status = ANY(%s) "
+                               "AND COALESCE(status_changed_at, updated_at) > %s)", (later, since)).fetchone()
         return bool(row and row[0])
 
     def list_stale(self, status: FileStatus, older_than: float, limit: int = 100) -> list[FileRecord]:

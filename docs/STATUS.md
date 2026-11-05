@@ -119,10 +119,6 @@ version); there is no "unlimited" value.
   `uploads-artifacts` bucket it would only read clean files. Touches the API's dedupe copy, index, deleter and existing
   artifacts (move, or read both during a transition).
 - **A git remote**, so CI runs (see "Unverified").
-- **`progressed_past` counts the reconciler's own re-sends as progress** (found reviewing the outage work): a
-  re-send bumps `updated_at` of a file at a *later* stage, which looks like files moving past an earlier stage.
-  That stage can then look busy while it's stalled: its stall never shows (`StageStalled`) and its counting
-  pauses. A fix needs a "status entered at" timestamp (a migration): decide when it matters.
 
 ### Deferred until load shows a need
 

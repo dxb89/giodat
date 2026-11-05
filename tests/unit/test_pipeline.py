@@ -388,6 +388,18 @@ def test_progressed_past_sees_a_stage_moving_files_on(c, alice):
     assert not c.repo.progressed_past(FileStatus.SCANNED, since)  # nothing extracted
 
 
+def test_a_re_send_at_a_later_stage_isnt_progress_past_an_earlier_one(c, alice):
+    # the reconciler re-sends a file stuck at `scanned` (a same-status bump of updated_at): that's
+    # not a file moving past `uploaded`, or a stalled scan stage would look busy (STATUS task)
+    later = scanned_at(c, alice, "later.txt", 1000.0)  # entered `scanned` at 1000
+    rec = c.repo.get(later["file_id"])
+    assert rec.status == FileStatus.SCANNED
+    c.repo.transition(rec.file_id, [FileStatus.SCANNED], FileStatus.SCANNED, version=rec.version,
+                      updated_at=5000.0)  # what the reconciler's re-send does
+    assert not c.repo.progressed_past(FileStatus.UPLOADED, 2000.0)  # nothing entered `scanned` after 2000
+    assert c.repo.progressed_past(FileStatus.UPLOADED, 900.0)  # it did, at 1000
+
+
 def test_reconciler_never_fails_files_waiting_in_a_backlog(c, alice):
     # a folder drop queues hours of work behind one slow stage (CPU embedding): files waiting in
     # the queue aren't lost, and must not be marked failed while the stage gets through them
