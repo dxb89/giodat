@@ -114,3 +114,29 @@ def test_the_consumer_lag_alert_watches_the_workers_consumer_groups():
 
     rules = (ROOT / "observability/alerts.yml").read_text()
     assert f'consumergroup=~"{GROUP_PREFIX}.*", consumergroup!="{GROUP_PREFIX}retrier"' in rules
+
+
+def test_the_workers_consumer_groups_keep_their_names(settings, monkeypatch):
+    # Kafka keeps each group's offsets by name: a renamed group starts over, so these stay until the
+    # public rename (DESIGN_LOG 26)
+    from giodat.bootstrap import Container
+
+    c = Container(settings, memory=True)
+    groups, real = [], c.consumer
+
+    def recording(group_id, topics, **kw):
+        groups.append(group_id)
+        return real(group_id, topics, **kw)
+
+    monkeypatch.setattr(c, "consumer", recording)
+    c.stage_runner("scan")
+    c.retrier()
+    assert groups == ["searchsvc-scan", "searchsvc-retrier"]
+
+
+def test_the_oidc_client_ids_keep_the_names_the_idp_has_registered():
+    # the mock IdP accepts any client id, so only this notices a renamed one (DESIGN_LOG 26)
+    oidc = yaml.safe_load((ROOT / "docker-compose.oidc.yml").read_text())["services"]
+    ids = {name: svc["environment"]["OIDC_CLIENT_ID"] for name, svc in oidc.items()
+           if "OIDC_CLIENT_ID" in (svc.get("environment") or {})}
+    assert ids == {"web": "searchsvc-web", "admin-web": "searchsvc-admin", "operator-web": "searchsvc-operator"}
