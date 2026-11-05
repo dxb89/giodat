@@ -74,7 +74,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # promtool from the release make alerts-test runs (prom/prometheus:v2.54.1), checksum-pinned: jobs get no
+      # Docker socket (it would hand every job, pull requests included, the runner host's Docker)
+      - name: Install promtool 2.54.1
+        run: |
+          f=prometheus-2.54.1.linux-amd64.tar.gz
+          for i in 1 2 3 4 5 6; do  # resume: large downloads break on this network
+            curl -sSfL -C - -o "$f" "https://github.com/prometheus/prometheus/releases/download/v2.54.1/$f" && break
+          done
+          echo "31715ef65e8a898d0f97c8c08c03b6b9afe485ac84e1698bcfec90fc6e62924f  $f" | sha256sum -c -
+          tar -xzf "$f" --strip-components=1 prometheus-2.54.1.linux-amd64/promtool
       - name: Alert rules unit tests (promtool)
-        run: >-
-          docker run --rm -v "$PWD/observability:/obs:ro" --entrypoint promtool
-          prom/prometheus:v2.54.1 test rules /obs/alerts.test.yml
+        run: ./promtool test rules observability/alerts.test.yml
