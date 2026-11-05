@@ -3,7 +3,7 @@ import Link from "next/link";
 import { formatBytes, relativeTime } from "@searchsvc/shared/format";
 import type { ApiError } from "@searchsvc/shared/http";
 import type { FileItem } from "@searchsvc/shared/types";
-import { FAILED_SERVER, processingLabel, reasonMessage } from "@searchsvc/shared/upload";
+import { statusBadge, type BadgeFile } from "@/lib/statusBadge";
 
 const TYPE_LABELS: Record<string, string> = {
   "application/pdf": "PDF",
@@ -16,20 +16,9 @@ export function typeLabel(mime: string): string {
   return TYPE_LABELS[mime] ?? mime;
 }
 
-export function StatusBadge({ file }: {
-  file: Pick<FileItem, "status" | "reason_code" | "reason" | "current_version" | "version" | "delayed">;
-}) {
-  if (file.status === "indexed") return <span className="badge ok">Ready</span>;
-  if (FAILED_SERVER.has(file.status)) {
-    const msg = reasonMessage(file.reason_code, file.reason);
-    // a failed *new version* doesn't make the file unusable
-    return (
-      <span className="badge error" title={msg}>
-        {file.current_version ? `v${file.version} failed` : "Failed"}
-      </span>
-    );
-  }
-  return <span className="badge busy">{processingLabel(file.status, file.delayed ?? false)}</span>;
+export function StatusBadge({ file }: { file: BadgeFile }) {
+  const badge = statusBadge(file);
+  return <span className={`badge ${badge.tone}`} title={badge.title}>{badge.text}</span>;
 }
 
 export function FileTable({ files, showOwner = false }: { files: FileItem[]; showOwner?: boolean }) {
@@ -57,9 +46,8 @@ export function FileTable({ files, showOwner = false }: { files: FileItem[]; sho
             <td className="nowrap">{formatBytes(f.size)}</td>
             <td>
               <StatusBadge file={f} />
-              {FAILED_SERVER.has(f.status) ? (
-                <div className="muted small">{reasonMessage(f.reason_code, f.reason)}</div>
-              ) : null}
+              {/* the reason, for every failed row (the badge decides what counts as failed) */}
+              {statusBadge(f).title ? <div className="muted small">{statusBadge(f).title}</div> : null}
             </td>
             {showOwner ? (
               <td>

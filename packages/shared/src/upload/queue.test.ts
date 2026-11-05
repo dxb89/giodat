@@ -451,12 +451,15 @@ test("a file that takes longer than usual says so, and still finishes", async ()
   // an outage or a long queue (the server's `delayed`): same status, a different message
   const { server, queue } = setup();
   queue.add([file("stuck-a.txt", 10)]);
-  // first let the queue catch up with the held status, so only the delay can change the message
-  await until(queue, (items) => items[0]?.state === "processing" && items[0].fileId !== undefined
-    && items[0].serverStatus === server.files.get(items[0].fileId)?.status);
-  server.files.get(only(queue).fileId!)!.delayed = true;
-  await until(queue, (items) => items[0]?.message === DELAYED_MESSAGE);
-  server.holdStuck = false;
+  try {
+    // first let the queue catch up with the held status, so only the delay can change the message
+    await until(queue, (items) => items[0]?.state === "processing" && items[0].fileId !== undefined
+      && items[0].serverStatus === server.files.get(items[0].fileId)?.status);
+    server.files.get(only(queue).fileId!)!.delayed = true;
+    await until(queue, (items) => items[0]?.message === DELAYED_MESSAGE);
+  } finally {
+    server.holdStuck = false; // whatever happened, let the file finish: a held file keeps the queue polling forever
+  }
   await queue.idle();
   assert.equal(only(queue).state, "ready");
 });
