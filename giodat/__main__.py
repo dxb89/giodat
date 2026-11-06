@@ -3,7 +3,7 @@
   python -m giodat api [--host 0.0.0.0 --port 8000]
   python -m giodat worker {finalizer|scan|extract|index|deleter|acl}
   python -m giodat relay
-  python -m giodat extractor --socket PATH   (the no-network extraction sandbox)
+  python -m giodat extractor --socket PATH|tcp://HOST:PORT   (the no-network extraction sandbox)
   python -m giodat reindex --into chunks-v2 [--swap] [--shards N] [--route-by-tenant]
   python -m giodat reconciler [--interval 60]
   python -m giodat housekeeping [--interval 3600]
@@ -77,8 +77,9 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     mg.add_argument("--baseline", type=int, metavar="N",
                     help="adopt a database created by initdb: record 001..N as applied, then migrate")
     mg.add_argument("--dir", default=None, help="migrations directory (default: ./migrations)")
-    ex = sub.add_parser("extractor", help="serve the extraction sandbox on a Unix socket (no network needed)")
-    ex.add_argument("--socket", required=True)
+    ex = sub.add_parser("extractor", help="serve the extraction sandbox (compose: a Unix socket, no network)")
+    ex.add_argument("--socket", required=True,
+                    help="a Unix socket path, or tcp://HOST:PORT on Kubernetes (its own pod, no egress: DESIGN_LOG 28)")
     ex.add_argument("--concurrency", type=int, default=1,
                     help="sandboxes at once (memory: N x EXTRACT_MEM_BYTES); extract workers sharing it")
     ri = sub.add_parser("reindex", help="rebuild the search index from Postgres + artifacts into a new index")

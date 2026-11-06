@@ -573,7 +573,7 @@ Don't expose port 9100 publicly.
 | `ES_ROUTE_BY_TENANT` | false | route chunks and searches to the tenant's shards; needs an index built for it (see "Elasticsearch routing by tenant") |
 | `EXTRACT_TIMEOUT_S` | 60 | text extraction subprocess is killed after this, with every tool it started (also the limit for OCR of one page). Set it on the `extractor` too, which enforces it (compose: `x-extract-limits`) |
 | `EXTRACT_MEM_BYTES` | 1073741824 | memory limit of one sandbox (1 GiB); likewise on the workers and the `extractor` |
-| `EXTRACT_SOCKET` | (empty) | Unix socket of the `extractor` service (compose: `/run/extract/extract.sock`); empty runs the sandbox as a local subprocess (tests, dev without compose) |
+| `EXTRACT_SOCKET` | (empty) | Where the `extractor` service listens: a Unix socket path (compose: `/run/extract/extract.sock`) or `tcp://host:port` (Kubernetes: the extractor in its own pod with no egress, DESIGN_LOG 28); empty runs the sandbox as a local subprocess (tests, dev without compose). The extractor's `--socket` takes the same forms |
 | `OCR_BUDGET_S` | 600 | OCR for a file stops after this; the pages done so far are indexed, the rest keep their (empty) text. With `EXTRACT_TIMEOUT_S` it must stay below `STUCK_AFTER_S` and Kafka's 900 s poll interval (checked at startup), or a long scan would be redelivered and start over |
 
 Scale the API with more processes or replicas. Keep `DB_POOL_MAX × processes` under Postgres `max_connections`.

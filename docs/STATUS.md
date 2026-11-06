@@ -46,6 +46,10 @@ no Docker socket. The workflows are Gitea-specific (the python job reaches its P
 Coverage (2026-11-06, CI floors 85%): the Python service 88.97% (lines + branches, unit + integration on both
 repositories; uncovered mostly the CLI, the sandbox child and the real Kafka/S3 adapters, which the stack tests run),
 `packages/shared` 91.18% lines / 90.06% branches (every module counted, tested or not).
+The extractor over TCP (2026-11-06, DESIGN_LOG 28): unit tests run the service on a Unix socket and on TCP;
+in the minikube sandbox (`deploy/k8s`) an extract-worker pod got an extraction over TCP, any other pod timed out,
+and from inside the extractor DNS, the API, Postgres and the internet were all blocked. Compose still uses the Unix
+socket (`make e2e` 30, web 13, admin 5 on the rebuilt stack).
 `e2e.yml` green (2026-11-06, `2079f95`, run by hand): API e2e 30, web 13, admin 5, about 9 minutes. It runs on a
 second runner in host mode (label `vm-host`, `~/gitea/host-runner`, a user service with the VM's uv and Node),
 borrows the dev stack (project `giodat-dev`, its volumes and loaded model) and leaves it stopped; it fetches
@@ -124,9 +128,6 @@ version); there is no "unlimited" value.
   all of `uploads-clean`, so a worker compromise could replace a scanned file that others download. With an
   `uploads-artifacts` bucket it would only read clean files. Touches the API's dedupe copy, index, deleter and existing
   artifacts (move, or read both during a transition).
-- **The extractor on Kubernetes** (decided 2026-11-06, DESIGN_LOG 28; build with the k8s practice's step 3): its own
-  pod, a NetworkPolicy with no egress and ingress only from extract workers on one port; the extractor also serves
-  TCP (compose keeps the Unix socket; serve both, switch compatibly); prove the policy by trying to connect out from it.
 - **Load tests for behaviour, not capacity** (deferred by the user 2026-11-06): (1) `make load-ingest`: a few hundred
   uploads at once, a test-only lower `STUCK_AFTER_S` so the backlog outlasts it; assert every file ends ready (none
   failed by the wait, closes the "Unverified" backlog item), no duplicates, quota adds up, `delayed` while waiting;

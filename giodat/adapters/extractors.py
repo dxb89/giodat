@@ -5,6 +5,7 @@ import io
 import json
 import math
 import os
+import re
 import signal
 import socket
 import socketserver
@@ -117,12 +118,37 @@ def _run_sandboxed(request: dict, data: bytes, timeout_s: int, mem_bytes: int) -
     return out["result"]
 
 
-def _call_extractor(socket_path: str, request: dict, data: bytes, wait_s: float) -> Any:
+Address = tuple[str, int] | str  # (host, port) for TCP, a path for a Unix socket
+
+
+def extractor_address(spec: str) -> Address:
+    """EXTRACT_SOCKET / `extractor --socket`: an absolute Unix socket path (compose: a shared volume, the
+    extractor has no network) or tcp://host:port (Kubernetes: its own pod with no egress, DESIGN_LOG 28)."""
+    if spec.startswith("/"):
+        return spec
+    m = re.fullmatch(r"tcp://([A-Za-z0-9][A-Za-z0-9.-]*):(\d{1,5})", spec)
+    if not m or int(m[2]) > 65535:
+        raise ValueError(f"EXTRACT_SOCKET {spec!r}: an absolute Unix socket path or tcp://host:port")
+    return m[1], int(m[2])
+
+
+def _connect(address: Address, timeout: float) -> socket.socket:
+    if isinstance(address, str):
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            sock.settimeout(timeout)
+            sock.connect(address)
+        except BaseException:
+            sock.close()
+            raise
+        return sock
+    return socket.create_connection(address, timeout=timeout)
+
+
+def _call_extractor(address: Address, request: dict, data: bytes, wait_s: float) -> Any:
     """`_run_sandboxed` in the `extractor` container. A down or crashed extractor raises
     OSError/ValueError (retried); only a verdict about the file is a PermanentError."""
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-        sock.settimeout(wait_s)
-        sock.connect(socket_path)
+    with _connect(address, wait_s) as sock:
         sock.sendall(json.dumps(request).encode() + b"\n" + data)
         sock.shutdown(socket.SHUT_WR)
         reply = b"".join(iter(lambda: sock.recv(1 << 16), b""))
@@ -138,10 +164,18 @@ class ExtractorBusy(Exception):
     """Not a PermanentError: the stage runner retries the message (delayed retry tier)."""
 
 
-def extractor_server(socket_path: str, max_timeout_s: int, mem_bytes: int,
-                     concurrency: int = 1) -> socketserver.ThreadingUnixStreamServer:
-    """The `extractor` service: runs sandbox requests from extract workers, which reach
-    it over a Unix socket on a shared volume (the container has no network).
+class _TCPServer(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True  # a restarted extractor rebinds its port at once (this class only, not the stdlib's)
+
+
+Server = socketserver.ThreadingUnixStreamServer | _TCPServer
+
+
+def extractor_server(listen: str, max_timeout_s: int, mem_bytes: int, concurrency: int = 1) -> Server:
+    """The `extractor` service: runs sandbox requests from extract workers, which reach it over a Unix socket on a
+    shared volume (compose: the container has no network) or over TCP (Kubernetes: its own pod, whose
+    NetworkPolicy allows no egress and ingress only from extract workers, DESIGN_LOG 28). `listen`: see
+    `extractor_address`. The same requests and replies either way.
 
     At most `concurrency` sandboxes at once (memory: concurrency x mem_bytes). A request
     that gets no slot within one extraction's time limit is answered "busy" (the worker
@@ -167,37 +201,40 @@ def extractor_server(socket_path: str, max_timeout_s: int, mem_bytes: int,
                     slots.release()
             self.wfile.write(json.dumps(out).encode())
 
-    if os.path.exists(socket_path):
-        os.unlink(socket_path)  # left over from a previous run
-    server = socketserver.ThreadingUnixStreamServer(socket_path, Handler)
+    address = extractor_address(listen)
+    server: Server
+    if isinstance(address, str):
+        if os.path.exists(address):
+            os.unlink(address)  # left over from a previous run
+        server = socketserver.ThreadingUnixStreamServer(address, Handler)
+    else:
+        server = _TCPServer(address, Handler)
     server.daemon_threads = True
     return server
 
 
 class _Sandbox:
-    """Runs requests in the sandbox: in the `extractor` container when `socket_path`
-    is set (production, compose), else in a local subprocess (tests, dev)."""
+    """Runs requests in the sandbox: in the `extractor` service when `socket_path` (EXTRACT_SOCKET) is set (compose,
+    Kubernetes; a path or tcp://host:port), else in a local subprocess (tests, dev)."""
 
     def __init__(self, timeout_s: int = 60, mem_bytes: int = 1 << 30, socket_path: str = ""):
         self.timeout_s = timeout_s
         self.mem_bytes = mem_bytes
-        self.socket_path = socket_path
+        self.address = extractor_address(socket_path) if socket_path else None  # a typo stops the worker at start
 
     def ping(self, timeout: float) -> None:
         """Is the `extractor` service there? Connecting proves it (an empty request is a probe);
         a local subprocess sandbox is always there."""
-        if self.socket_path:
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-                sock.settimeout(timeout)
-                sock.connect(self.socket_path)
+        if self.address is not None:
+            _connect(self.address, timeout).close()
 
     def _run(self, request: dict, data: bytes, timeout_s: int) -> Any:
-        if not self.socket_path:
+        if self.address is None:
             return _run_sandboxed(request, data, timeout_s, self.mem_bytes)
         # the server enforces timeout_s; waiting for a slot takes at most one more extraction
         # (then "busy"), and the margin covers the transfer and process start
         wait_s = self.timeout_s + timeout_s + 15
-        return _call_extractor(self.socket_path, {**request, "timeout_s": timeout_s}, data, wait_s)
+        return _call_extractor(self.address, {**request, "timeout_s": timeout_s}, data, wait_s)
 
 
 class SandboxedExtractor(_Sandbox):

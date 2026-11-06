@@ -87,9 +87,31 @@ docker build -t giodat:dev . && minikube -p giodat image load giodat:dev
 Things to notice on the way: why a StatefulSet and not a Deployment for Postgres; what happens to the API's
 readiness while Postgres is down (`kubectl scale statefulset postgres --replicas=0`); how a Job differs from a pod.
 
+## The extractor (done 2026-11-06, ahead of step 3)
+
+`deploy/k8s/base/extractor.yaml`: its own pod (not a sidecar: DESIGN_LOG 28) serving `tcp://0.0.0.0:9000`, a
+Service `extractor`, and a NetworkPolicy with no egress and ingress only from pods labelled `role: extract-worker`.
+No Kubernetes API token, read-only filesystem but an in-memory `/tmp`, no capabilities, non-root. Extract workers
+(step 3) get `EXTRACT_SOCKET=tcp://extractor:9000` and the label. Not here: gVisor (production's `runsc`).
+
+Proven 2026-11-06 (rerun after changing the policy):
+
+```bash
+PROBE='from giodat.adapters.extractors import SandboxedExtractor
+x = SandboxedExtractor(timeout_s=30, socket_path="tcp://extractor:9000"); x.ping(5)
+print(x.extract(b"hello over TCP", "text/plain").pages)'
+# an extract worker: prints ['hello over TCP']
+kubectl -n giodat run probe --image=giodat:dev --image-pull-policy=Never --restart=Never --rm -i \
+  --labels=role=extract-worker --command -- python -c "$PROBE"
+# any other pod: TimeoutError
+kubectl -n giodat run probe --image=giodat:dev --image-pull-policy=Never --restart=Never --rm -i \
+  --command -- python -c "$PROBE"
+# the extractor itself reaches nothing: DNS, the API, Postgres and the internet all fail
+kubectl -n giodat exec deploy/extractor -- python -c "import socket; socket.create_connection(('1.1.1.1', 443), 5)"
+```
+
 ## Later steps
 
 3. The pipeline: Kafka, Redis, SeaweedFS, ClamAV, the embedder (with the model pre-loaded: `docs/RUNBOOK.md`
-   "Embedding service down"), the workers, and the extractor in its own pod with a NetworkPolicy of no egress and
-   ingress only from extract workers (DESIGN_LOG 28; the extractor's TCP transport is built then, STATUS).
+   "Embedding service down") and the workers (extract workers labelled `role: extract-worker`, see above).
 4. The web apps and an Ingress; `make e2e` against the cluster.

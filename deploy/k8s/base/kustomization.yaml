@@ -9,3 +9,4 @@ resources:
   - migrate-job.yaml
   - db-login-job.yaml
   - api.yaml
+  - extractor.yaml

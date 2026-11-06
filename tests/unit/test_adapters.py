@@ -152,19 +152,20 @@ def test_sandboxed_extractor_memory_limit():
         SandboxedExtractor(timeout_s=30, mem_bytes=48 * 1024 * 1024).extract(b"word " * 8_000_000, MIME_TEXT)
 
 
-@pytest.fixture
-def extractor_socket():
-    """The `extractor` service on a Unix socket (a short path: AF_UNIX allows ~100 bytes)."""
+@pytest.fixture(params=["unix", "tcp"])
+def extractor_socket(request):
+    """The `extractor` service, as compose runs it (a Unix socket on a shared volume; a short path: AF_UNIX allows
+    ~100 bytes) and as Kubernetes does (TCP, its own pod: DESIGN_LOG 28). Yields the address workers are given."""
     import tempfile
 
     from giodat.adapters.extractors import extractor_server
 
     with tempfile.TemporaryDirectory(dir="/tmp") as d:
-        path = f"{d}/x.sock"
-        server = extractor_server(path, max_timeout_s=30, mem_bytes=1 << 30)
+        listen = f"{d}/x.sock" if request.param == "unix" else "tcp://127.0.0.1:0"  # port 0: any free one
+        server = extractor_server(listen, max_timeout_s=30, mem_bytes=1 << 30)
         t = threading.Thread(target=server.serve_forever, daemon=True)
         t.start()
-        yield path
+        yield listen if request.param == "unix" else f"tcp://127.0.0.1:{server.socket.getsockname()[1]}"
         server.shutdown()
         server.server_close()
 
@@ -174,8 +175,21 @@ def test_extractor_ping_reaches_the_service_without_disturbing_it(extractor_sock
     sandbox.ping(2.0)
     res = sandbox.extract(make_docx(["still serving"]), MIME_DOCX)  # an empty probe left it working
     assert "still serving" in " ".join(res.pages)
+    gone = extractor_socket + ".gone" if extractor_socket.startswith("/") else "tcp://127.0.0.1:1"
     with pytest.raises(OSError):
-        SandboxedExtractor(timeout_s=30, socket_path=extractor_socket + ".gone").ping(0.5)
+        SandboxedExtractor(timeout_s=30, socket_path=gone).ping(0.5)
+
+
+@pytest.mark.parametrize("bad", ["tcp://extractor", "tcp://:9000", "tcp://extractor:port", "tcp://extractor:70000",
+                                 "http://extractor:9000", "relative/x.sock"])
+def test_a_malformed_extractor_address_is_refused_at_startup(bad):
+    # the worker and the extractor both read it once at start: a typo must stop them, not every extraction
+    from giodat.adapters.extractors import extractor_server
+
+    with pytest.raises(ValueError, match="EXTRACT_SOCKET"):
+        SandboxedExtractor(timeout_s=30, socket_path=bad)
+    with pytest.raises(ValueError, match="EXTRACT_SOCKET"):
+        extractor_server(bad, max_timeout_s=30, mem_bytes=1 << 30)
 
 
 def test_extractor_service_roundtrip(extractor_socket):

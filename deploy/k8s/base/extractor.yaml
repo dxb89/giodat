@@ -1,0 +1,86 @@
+# The extractor: it opens the hostile files (PDF/DOCX parsing, poppler, tesseract), each in an rlimit'd child. In
+# compose it has no network at all; here it's its own pod (not a sidecar: a pod's containers share one network) and
+# its NetworkPolicy allows no egress and ingress only from extract workers: it can answer, never connect anywhere
+# (DESIGN_LOG 28). As in compose: no credentials, read-only filesystem but /tmp, no capabilities, non-root.
+# Not here, production adds it: gVisor (a RuntimeClass `runsc`), which minikube doesn't ship.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: extractor
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: extractor
+  template:
+    metadata:
+      labels:
+        app: extractor
+    spec:
+      automountServiceAccountToken: false   # no Kubernetes API credentials in the pod that parses hostile files
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+      containers:
+        - name: extractor
+          image: giodat:dev
+          imagePullPolicy: Never
+          command: ["python", "-m", "giodat", "extractor", "--socket", "tcp://0.0.0.0:9000", "--concurrency", "1"]
+          env:                              # limits only, no credentials (compose: *extract-limits)
+            - name: EXTRACT_TIMEOUT_S
+              value: "60"
+            - name: EXTRACT_MEM_BYTES
+              value: "1073741824"           # 1 GiB per sandbox (x --concurrency)
+          ports:
+            - containerPort: 9000
+              name: extract
+          # a TCP connect that sends nothing is the extractor's own probe (the workers' outage ping does the same)
+          readinessProbe:
+            tcpSocket: {port: extract}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 1536Mi}        # one sandbox (1 GiB) plus the server
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - name: tmp                     # pdf2image's temp files (compose: tmpfs /tmp)
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {medium: Memory, sizeLimit: 256Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: extractor                         # extract workers: EXTRACT_SOCKET=tcp://extractor:9000
+spec:
+  selector:
+    app: extractor
+  ports:
+    - name: extract
+      port: 9000
+      targetPort: extract
+---
+# No egress at all (not even DNS: it never resolves a name); ingress only from pods labelled as extract workers,
+# only on its port. Listing Egress with no rules is what denies all outgoing traffic.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: extractor-isolation
+spec:
+  podSelector:
+    matchLabels:
+      app: extractor
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              role: extract-worker
+      ports:
+        - port: extract
+  egress: []
