@@ -92,8 +92,9 @@ readiness while Postgres is down (`kubectl scale statefulset postgres --replicas
 `deploy/k8s/base/extractor.yaml`: its own pod (not a sidecar: DESIGN_LOG 28) serving `tcp://0.0.0.0:9000`, a
 Service `extractor`, and a NetworkPolicy with no egress and ingress only from pods labelled `role: extract-worker`.
 No Kubernetes API token, no other services' addresses in its environment, the runtime's seccomp filter,
-read-only filesystem but an in-memory `/tmp`, no capabilities, non-root. The label is the gate: anyone who may
-create pods in the namespace can wear it (fine here; production restricts who creates pods, RBAC or admission). Extract workers
+read-only filesystem but an in-memory `/tmp`, no capabilities, non-root. The label is the gate: anyone who
+may create pods in the namespace can wear it (fine here; production restricts who creates pods: RBAC or
+admission). Extract workers
 (step 3) get `EXTRACT_SOCKET=tcp://extractor:9000` and the label. Not here: gVisor (production's `runsc`).
 
 Proven 2026-11-06 (rerun after changing the policy):

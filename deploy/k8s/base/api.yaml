@@ -17,9 +17,9 @@ spec:
         app: api
     spec:
       securityContext:
+        seccompProfile: {type: RuntimeDefault}  # the runtime's syscall filter: Docker applies it, Kubernetes doesn't
         # runAsNonRoot can only check a numeric user, and the image names it (USER app): give app's uid (`id` in the
         # image), so Kubernetes can verify it isn't root and refuses to start otherwise
-        seccompProfile: {type: RuntimeDefault}  # the runtime's syscall filter: Docker applies it, Kubernetes doesn't
         runAsNonRoot: true
         runAsUser: 1000
         runAsGroup: 1000
