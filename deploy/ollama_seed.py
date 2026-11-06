@@ -29,8 +29,8 @@ def blobs(manifest: dict) -> list[str]:
     try:
         digests = [manifest["config"]["digest"]] + [layer["digest"] for layer in manifest["layers"]]
     except (KeyError, TypeError) as exc:
-        raise SystemExit(f"not an Ollama manifest (no {exc})") from exc
-    bad = [d for d in digests if not DIGEST.fullmatch(d)]
+        raise SystemExit("not an Ollama manifest: it needs config.digest and layers[].digest") from exc
+    bad = [d for d in digests if not (isinstance(d, str) and DIGEST.fullmatch(d))]
     if bad:
         raise SystemExit(f"unexpected digests in the manifest: {bad[:3]}")
     return [d.replace(":", "-") for d in digests]

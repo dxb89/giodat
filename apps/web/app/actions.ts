@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 
 import { signIn, signOut } from "@/auth";
 import { api, apiForUploads } from "@/lib/api";
+import { askTimeoutMs } from "@/lib/askTimeout";
 import { safeNextPath, text } from "@giodat/shared/format";
 import { ApiError } from "@giodat/shared/http";
 import type { AskResponse } from "@giodat/shared/types";
@@ -128,10 +129,7 @@ export async function revokeShare(fileId: string, userId: string): Promise<void>
 }
 
 // ---------------------------------------------------------------- ask
-// The LLM can take a while: wait longer than the API's own budget (LLM_TIMEOUT_S), so a slow answer arrives as the
-// answer or the API's 503, never as a timeout here. A local model needs more (docker-compose.ollama.yml sets it).
-const askTimeoutEnv = Number(process.env.ASK_TIMEOUT_MS);   // strict: "120s" is NaN, not 120 ms
-const ASK_TIMEOUT_MS = Number.isInteger(askTimeoutEnv) && askTimeoutEnv > 0 ? askTimeoutEnv : 45_000;
+const ASK_TIMEOUT_MS = askTimeoutMs(process.env.ASK_TIMEOUT_MS);   // the LLM can take a while: lib/askTimeout.ts
 
 export async function askQuestion(question: string, filters: { types?: string; scope?: string }) {
   return result(() => api<AskResponse>("/v1/ask", {

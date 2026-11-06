@@ -154,9 +154,8 @@ def test_the_web_app_waits_for_an_answer_longer_than_the_api_lets_the_llm_take()
 
     from giodat.config import Settings
 
-    actions = (ROOT / "apps/web/app/actions.ts").read_text()
-    snippet = actions[actions.index("const ASK_TIMEOUT_MS"):]
-    found = re.search(r":\s*([\d_]+);", snippet)   # "... : 45_000;"
+    lib = (ROOT / "apps/web/lib/askTimeout.ts").read_text()
+    found = re.search(r"ASK_TIMEOUT_DEFAULT_MS = ([\d_]+);", lib)
     assert found, "the web app's ask timeout default moved: update this test"
     web_default_s = int(found.group(1).replace("_", "")) / 1000
     assert web_default_s > Settings().llm_timeout_s          # the base stack: both defaults
