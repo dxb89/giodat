@@ -61,7 +61,7 @@ The full map, with the rules for each part, is in `CLAUDE.md` ("Layout", "Layere
 | `giodat/domain.py`, `messages.py`, `prompting.py`, `config.py` | models and validation, event shapes, LLM prompts, settings |
 | `migrations/` | versioned schema migrations, applied by `python -m giodat migrate` (compose's `migrate` service runs it first) |
 | `tests/unit`, `tests/integration` | service tests on the in-memory and the Postgres repository (the Postgres side needs a database, see "Tests"), plus static checks of compose, layering and Python/TypeScript agreement |
-| `tests/e2e` | against the compose stack; `search_quality.py` is `make search-eval`, `load_ingest.py` is `make load-ingest` |
+| `tests/e2e` | against the compose stack; `search_quality.py` is `make search-eval`, `load_ingest.py` is `make load-ingest`, `load_probe.py` is `make load-probe` |
 | `packages/shared` | TypeScript shared by the web apps: API client, formatting, types, the upload engine, sign-in helpers (dev tokens, OIDC refresh) |
 | `apps/web` | end-user Next.js app (http://localhost:3001) |
 | `apps/admin-web` | admin console, deployed twice: tenant console (http://localhost:3000) and operator console (http://localhost:3002) |
@@ -514,6 +514,13 @@ duplicate file), the quota, no file shown `delayed` while it waited, a sampled f
 inconclusive (the backlog drained too fast or no file waited in one status long enough: raise `LOAD_FILES`; or
 Prometheus has no answer). It restores the normal settings afterwards, however it ends. About 20 minutes; not a
 test, not in CI.
+
+**Overload:** `make load-probe` (about 2 minutes, against the running stack as configured) puts a few documents into
+a fresh tenant, then sends bursts far past the per-user limits: 400 searches from 5 users over 64 connections, 60
+questions from 3 users over 30. Every answer must be `200`, `429` or `503`; rejections must carry `Retry-After` and
+come fast (95% within 1 s: they're decided before any work); nothing may take longer than 10 s; afterwards `/readyz`
+is ok and a fresh user is served. It prints why requests were rejected (a user's limit, the per-IP limit). Exit 0
+held, 1 broken, 2 inconclusive (no `429` at all). Not a test, not in CI.
 
 **Measuring search quality:** `make search-eval` uploads a fixed corpus (12 short documents, English and German) into a fresh tenant and runs 22 queries with known answers per mode. Run it before and after changing the model, chunking or fusion. Baseline (2026-11-03, `multilingual-e5-small`):
 

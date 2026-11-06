@@ -1,4 +1,4 @@
-.PHONY: up down test test-fast lint typecheck check e2e search-eval load-ingest logs web-test web-e2e admin-e2e alerts-test lock migrate
+.PHONY: up down test test-fast lint typecheck check e2e search-eval load-ingest load-probe logs web-test web-e2e admin-e2e alerts-test lock migrate
 up: lock
 	docker compose up -d --build
 down:
@@ -19,6 +19,9 @@ load-ingest:    # behaviour under load (STATUS): a backlog past STUCK_AFTER_S x 
 	trap 'docker compose up -d' EXIT; trap 'exit 130' INT TERM; \
 	docker compose -f docker-compose.yml -f docker-compose.load.yml up -d --build && \
 	E2E_API_URL=http://localhost:8000 PYTHONPATH=tests/e2e:tests:. uv run python tests/e2e/load_ingest.py
+
+load-probe:     # behaviour under load (STATUS): overloaded search/ask answer 429/503 fast, never 500 or time out; ~2 min
+	E2E_API_URL=http://localhost:8000 PYTHONPATH=tests/e2e:tests:. uv run python tests/e2e/load_probe.py
 
 search-eval:    # keyword vs vector vs hybrid on a fixed corpus (EN + DE); needs the stack, ~2 min
 	E2E_API_URL=http://localhost:8000 PYTHONPATH=tests/e2e:tests:. uv run python tests/e2e/search_quality.py

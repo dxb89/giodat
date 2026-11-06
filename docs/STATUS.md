@@ -50,6 +50,11 @@ The extractor over TCP (2026-11-06, DESIGN_LOG 28): unit tests run the service o
 in the minikube sandbox (`deploy/k8s`) an extract-worker pod got an extraction over TCP, any other pod timed out,
 and from inside the extractor DNS, the API, Postgres and the internet were all blocked. Compose still uses the Unix
 socket (`make e2e` 30, web 13, admin 5 on the rebuilt stack).
+Behaviour under overload (2026-11-07, `make load-probe`): 400 searches from 5 users over 64 connections answered
+186 x 200 and 214 x 429 (96 by users' limits, 118 by the per-IP limit), slowest 1.44 s, 429s at p95 0.59 s; 60
+questions from 3 users over 30 connections answered 15 x 200 (5 per user, as configured) and 45 x 429 by the users'
+limit, p95 0.29 s; every 429 with Retry-After, no timeout, no 500; `/readyz` ok and a fresh user served afterwards.
+Capacity numbers and a soak run wait for a production-like environment.
 Behaviour under load (2026-11-06, `make load-ingest`): 600 files (6.2 MB) from 40 users of one tenant, uploaded in
 111 s; the backlog drained in 808 s, over STUCK_AFTER_S x MAX_STAGE_ATTEMPTS (300 s with the scaled-down
 `docker-compose.load.yml`), and the reconciler classed waiting files as backlog 1,193 times and failed none
@@ -142,9 +147,6 @@ version); there is no "unlimited" value.
   all of `uploads-clean`, so a worker compromise could replace a scanned file that others download. With an
   `uploads-artifacts` bucket it would only read clean files. Touches the API's dedupe copy, index, deleter and existing
   artifacts (move, or read both during a transition).
-- **Load test, the concurrency probe** (the ingest part is done, `make load-ingest`): overloaded ask/search
-  answer 429/503 fast, never time out or 500. Plain Python reusing `tests/e2e`, outside the suites and CI. Capacity
-  numbers and a soak run wait for a production-like environment.
 - **If others will open pull requests:** `e2e.yml`'s host-mode runner runs jobs as the VM's user with its Docker;
   move it to an isolated runner (a separate VM, or Docker-in-Docker) first. If `ci.yml`'s GitHub action clones keep
   breaking: mirror the actions in Gitea (`DEFAULT_ACTIONS_URL = self`).
