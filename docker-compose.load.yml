@@ -1,0 +1,25 @@
+# `make load-ingest` only (tests/e2e/load_ingest.py): the reconciler's thresholds scaled down, so a backlog of a few
+# hundred files outlasts STUCK_AFTER_S x MAX_STAGE_ATTEMPTS (5 min instead of 15) and proves that waiting never
+# fails a file. Same rules as production (Settings validates them): the retry tiers (existing topics only) add up
+# to less than STUCK_AFTER_S, and the OCR and embedding budgets plus their timeouts fit under it.
+# The script reads its threshold from here: change it here only.
+x-load: &load
+  STUCK_AFTER_S: "150"
+  MAX_STAGE_ATTEMPTS: "2"
+  RETRY_TIERS: "10s,30s,1m"
+  OCR_BUDGET_S: "60"
+  EMBED_BUDGET_S: "60"
+
+services:
+  api: {environment: *load}
+  api-internal: {environment: *load}
+  worker-finalizer: {environment: *load}
+  worker-relay: {environment: *load}
+  worker-retrier: {environment: *load}
+  worker-reconciler: {environment: *load}
+  worker-acl: {environment: *load}
+  worker-housekeeping: {environment: *load}
+  worker-scan: {environment: *load}
+  worker-extract: {environment: *load}
+  worker-index: {environment: *load}
+  worker-deleter: {environment: *load}

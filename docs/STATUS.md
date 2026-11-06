@@ -50,6 +50,11 @@ The extractor over TCP (2026-11-06, DESIGN_LOG 28): unit tests run the service o
 in the minikube sandbox (`deploy/k8s`) an extract-worker pod got an extraction over TCP, any other pod timed out,
 and from inside the extractor DNS, the API, Postgres and the internet were all blocked. Compose still uses the Unix
 socket (`make e2e` 30, web 13, admin 5 on the rebuilt stack).
+Behaviour under load (2026-11-06, `make load-ingest`): 600 files (6.2 MB) from 40 users of one tenant, uploaded in
+111 s; the backlog drained in 967 s, over 3x STUCK_AFTER_S x MAX_STAGE_ATTEMPTS (300 s with the scaled-down
+`docker-compose.load.yml`): every file indexed, none failed by the wait, no duplicates, `used_bytes` equal to the
+bytes uploaded, every file reported `delayed` while it waited, a sample found by search. The reconciler's backlog vs
+lost (`progressed_past`) holds on the real stack, not only with fake clocks. About 0.6 files/s (5 chunks each) here.
 The old `searchsvc_app` role (2026-11-06, migration 012, DESIGN_LOG 29): gone from the compose cluster after the
 rebuild (schema at 12); tests prove it holds no rights in a migrated database and that 012 still succeeds while another
 database grants it something.
@@ -99,8 +104,6 @@ Per-service credentials (2026-11-03): unit + integration pass as the `searchsvc_
   sign-in (incl. the `staff` issuer) hasn't been run since the split or the upgrade.
 - The embedder's model download breaks on this network: a fresh `embeddings-models` volume needs the model fetched
   by hand (RUNBOOK "Embedding service down"). Workflows not linted with `actionlint`.
-- Reconciler backlog vs lost (`repo.progressed_past`, `backlog` count): unit-tested on both repos with fake
-  clocks; a real backlog longer than `STUCK_AFTER_S` x `MAX_STAGE_ATTEMPTS` hasn't run on the stack.
 - OCR in the sandbox (`SandboxedOcr`): `make e2e` passed against the rebuilt stack (its facet test goes through OCR);
   the real-tesseract unit test skips where tesseract isn't installed (it isn't on the dev host).
 - The `extractor` container (no network, Unix socket): `make e2e` (30/30) and `make web-e2e` pass against the rebuilt
@@ -135,12 +138,9 @@ version); there is no "unlimited" value.
   all of `uploads-clean`, so a worker compromise could replace a scanned file that others download. With an
   `uploads-artifacts` bucket it would only read clean files. Touches the API's dedupe copy, index, deleter and existing
   artifacts (move, or read both during a transition).
-- **Load tests for behaviour, not capacity** (deferred by the user 2026-11-06): (1) `make load-ingest`: a few hundred
-  uploads at once, a test-only lower `STUCK_AFTER_S` so the backlog outlasts it; assert every file ends ready (none
-  failed by the wait, closes the "Unverified" backlog item), no duplicates, quota adds up, `delayed` while waiting;
-  (2) a concurrency probe: overloaded ask/search answer 429/503 fast, never time out or 500. Plain Python reusing
-  `tests/e2e`, outside the suites and CI (like `make search-eval`). Capacity numbers and a soak run wait for a
-  production-like environment.
+- **Load test, the concurrency probe** (the ingest part is done, `make load-ingest`): overloaded ask/search
+  answer 429/503 fast, never time out or 500. Plain Python reusing `tests/e2e`, outside the suites and CI. Capacity
+  numbers and a soak run wait for a production-like environment.
 - **If others will open pull requests:** `e2e.yml`'s host-mode runner runs jobs as the VM's user with its Docker;
   move it to an isolated runner (a separate VM, or Docker-in-Docker) first. If `ci.yml`'s GitHub action clones keep
   breaking: mirror the actions in Gitea (`DEFAULT_ACTIONS_URL = self`).

@@ -61,7 +61,7 @@ The full map, with the rules for each part, is in `CLAUDE.md` ("Layout", "Layere
 | `giodat/domain.py`, `messages.py`, `prompting.py`, `config.py` | models and validation, event shapes, LLM prompts, settings |
 | `migrations/` | versioned schema migrations, applied by `python -m giodat migrate` (compose's `migrate` service runs it first) |
 | `tests/unit`, `tests/integration` | service tests on the in-memory and the Postgres repository (the Postgres side needs a database, see "Tests"), plus static checks of compose, layering and Python/TypeScript agreement |
-| `tests/e2e` | against the compose stack; `search_quality.py` is `make search-eval` |
+| `tests/e2e` | against the compose stack; `search_quality.py` is `make search-eval`, `load_ingest.py` is `make load-ingest` |
 | `packages/shared` | TypeScript shared by the web apps: API client, formatting, types, the upload engine, sign-in helpers (dev tokens, OIDC refresh) |
 | `apps/web` | end-user Next.js app (http://localhost:3001) |
 | `apps/admin-web` | admin console, deployed twice: tenant console (http://localhost:3000) and operator console (http://localhost:3002) |
@@ -502,6 +502,13 @@ Search embeds the query (API) and every chunk (`worker-index`, `reindex`) with o
 - **The model it serves:** `/readyz` reports `embedder` not ok if the service's own `model_id` (`GET /info`) isn't `EMBEDDING_MODEL`.
 - **The service down:** search answers from the keyword half alone (`giodat_search_vector_skipped_total{reason="embedder_error"}`); indexing is retried (retry tiers, then the reconciler).
 - **Switching models:** stop the index workers, set the new model on every app container (and the `embeddings` service), rebuild with `--swap`, start the workers.
+
+**Behaviour under load:** `make load-ingest` restarts the stack with scaled-down reconciler thresholds
+(`docker-compose.load.yml`: `STUCK_AFTER_S` 150 s, 2 attempts), uploads 600 small files from 40 users of one tenant
+(respecting the rate limits like the web app: waits `Retry-After` on 429), and waits until every file ends: the
+backlog must outlast `STUCK_AFTER_S` x `MAX_STAGE_ATTEMPTS` and still every file must end indexed, with no
+duplicates, the quota adding up and `delayed` shown while waiting. Exit 0 held, 1 broken, 2 inconclusive (drained too
+fast: raise `LOAD_FILES`). It restores the normal settings afterwards. About 20 minutes; not a test, not in CI.
 
 **Measuring search quality:** `make search-eval` uploads a fixed corpus (12 short documents, English and German) into a fresh tenant and runs 22 queries with known answers per mode. Run it before and after changing the model, chunking or fusion. Baseline (2026-11-03, `multilingual-e5-small`):
 
