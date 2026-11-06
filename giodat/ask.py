@@ -79,13 +79,13 @@ class AskService:
             ASK_REQUESTS.inc(outcome="no_sources")
             self._audit(user, question, 0, False)
             return {"question": question, "answer": NO_ANSWER, "citations": [], "grounded": False,
-                    "model": None}
+                    "model": None, "degraded": None}
 
         degraded: Optional[str] = None
         fallback = self.fallback
         if not self._llm_slots.acquire(blocking=False):
-            ASK_REQUESTS.inc(outcome="busy")
             if fallback is None:
+                ASK_REQUESTS.inc(outcome="busy")
                 raise LLMUnavailable("the answer service is busy, try again")
             result, degraded = self._degrade(fallback, question, sources, "busy"), "busy"
         else:
@@ -93,8 +93,8 @@ class AskService:
             try:
                 result = self.llm.answer(question, sources)
             except LLMUnavailable:
-                ASK_REQUESTS.inc(outcome="llm_error")
                 if fallback is None:
+                    ASK_REQUESTS.inc(outcome="llm_error")
                     raise
                 result, degraded = self._degrade(fallback, question, sources, "unavailable"), "unavailable"
             finally:
@@ -111,7 +111,8 @@ class AskService:
                       "snippet": snippet({"text": by_n[n]["text"], "highlight": by_n[n]["highlight"]})}
                      for n in cited]
         grounded = bool(citations)
-        ASK_REQUESTS.inc(outcome="answered" if grounded else "ungrounded")
+        if degraded is None:   # one outcome per request: a degraded answer counted as fallback_* already
+            ASK_REQUESTS.inc(outcome="answered" if grounded else "ungrounded")
         self._audit(user, question, len(sources), grounded, result.input_tokens + result.output_tokens)
         # `answer` is plain text: clients must render it as text, never HTML
         return {"question": question, "answer": answer, "citations": citations,
@@ -122,7 +123,14 @@ class AskService:
         """The model is busy or down: quote the most relevant passages instead (counted and logged: a fallback)."""
         ASK_REQUESTS.inc(outcome=f"fallback_{why}")
         log.warning("ask answered by quoting the passages: the model is %s", why)
-        return fallback.answer(question, sources)
+        result = fallback.answer(question, sources)
+        if result.text == NO_ANSWER and sources:
+            # no word of the question in them, but retrieval ranked them most relevant: quote the top one
+            # (GLOSSARY "Answer": quoted passages, never "not found" over passages we have)
+            top = " ".join(sources[0]["text"].split())
+            quote = top if len(top) <= 300 else top[:300].rsplit(" ", 1)[0] + " …"
+            result = LLMResult(text=f"{quote} [{sources[0]['n']}]", model=result.model)
+        return result
 
     @staticmethod
     def _validate_citations(text: str, n_sources: int) -> tuple[str, list[int]]:

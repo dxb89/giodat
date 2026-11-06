@@ -423,6 +423,48 @@ def test_a_model_answer_is_not_marked_degraded(c):
     assert out["degraded"] is None and out["model"] == "fake-1"
 
 
+def test_a_degraded_answer_quotes_a_passage_even_when_no_word_of_the_question_matches(c):
+    # GLOSSARY "Answer": quoted passages with citations, never "not found" over passages retrieval returned
+    from giodat.prompting import NO_ANSWER
+    corpus(c)
+    out = AskService(c.settings, c.search, DownLLM("unused"), fallback=ExtractiveLLM()).ask(ALICE, "zzqx wvvy")
+    if out["degraded"] is None:
+        pytest.skip("retrieval returned no passages for this question here")   # the no-sources path, not this one
+    assert out["answer"] != NO_ANSWER and out["citations"] and "[1]" in out["answer"]
+
+
+def _outcomes() -> dict:
+    from giodat.metrics import REGISTRY
+    prefix = 'giodat_ask_requests_total{outcome="'
+    return {line[len(prefix):].split('"')[0]: float(line.split()[-1])
+            for line in REGISTRY.render().splitlines() if line.startswith(prefix)}
+
+
+def test_a_degraded_answer_counts_once_as_a_fallback(c):
+    corpus(c)
+    before = _outcomes()
+    AskService(c.settings, c.search, DownLLM("unused"), fallback=ExtractiveLLM()).ask(ALICE, "kraken budget")
+    after = _outcomes()
+    changed = {k: after[k] - before.get(k, 0) for k in after if after[k] != before.get(k, 0)}
+    assert changed == {"fallback_unavailable": 1}   # one outcome per request: not also llm_error, nor answered
+
+
+def test_a_failing_fallback_still_gives_the_answer_slot_back(c):
+    corpus(c)
+
+    class BrokenFallback(FakeLLM):
+        def answer(self, question, sources):
+            raise RuntimeError("the fallback broke")
+
+    from dataclasses import replace
+    one_slot = replace(c.settings, ask_max_concurrent=1)
+    ask = AskService(one_slot, c.search, DownLLM("unused"), fallback=BrokenFallback("x"))
+    with pytest.raises(RuntimeError):
+        ask.ask(ALICE, "kraken budget")
+    ask.llm = FakeLLM("ok [1]")                    # the same service, its one slot must be free again
+    assert ask.ask(ALICE, "kraken budget")["model"] == "fake-1"
+
+
 def test_without_a_fallback_a_failing_model_is_still_a_503(c):
     corpus(c)
     with pytest.raises(LLMUnavailable):
