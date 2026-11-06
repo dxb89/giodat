@@ -50,6 +50,9 @@ The extractor over TCP (2026-11-06, DESIGN_LOG 28): unit tests run the service o
 in the minikube sandbox (`deploy/k8s`) an extract-worker pod got an extraction over TCP, any other pod timed out,
 and from inside the extractor DNS, the API, Postgres and the internet were all blocked. Compose still uses the Unix
 socket (`make e2e` 30, web 13, admin 5 on the rebuilt stack).
+The old `searchsvc_app` role (2026-11-06, migration 012, DESIGN_LOG 29): gone from the compose cluster after the
+rebuild (schema at 12); tests prove it holds no rights in a migrated database and that 012 still succeeds while another
+database grants it something.
 Kubernetes practice sandbox (2026-11-06, `deploy/k8s`, minikube): the whole stack but Prometheus runs in the
 cluster and the unchanged stack tests pass against it through port-forwards (`make e2e` 30, web 13, admin 5); the
 Ingress exposes the public API and the two public web apps, not the operator console or api-internal. Practice, not

@@ -222,6 +222,36 @@ def test_upgrade_moves_existing_files_into_versions(fresh_db, tmp_path):
         repo.close()
 
 
+def test_012_never_fails_while_another_database_still_grants_the_old_role(fresh_db):
+    # roles are per cluster, privileges per database: a database not yet migrated still granting searchsvc_app
+    # something must not fail 012 here; this database is cleaned, the role waits for the other one
+    from urllib.parse import urlparse, urlunparse
+
+    import psycopg
+    from psycopg import sql
+    admin = urlunparse(urlparse(fresh_db)._replace(path="/postgres"))
+    holder = f"hold_{uuid.uuid4().hex[:10]}"
+    with psycopg.connect(admin, autocommit=True) as conn:
+        conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(holder)))
+        conn.execute("DO $$ BEGIN CREATE ROLE searchsvc_app NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$")
+    holder_dsn = urlunparse(urlparse(fresh_db)._replace(path="/" + holder))
+    try:
+        with psycopg.connect(holder_dsn, autocommit=True) as conn:
+            conn.execute("GRANT USAGE ON SCHEMA public TO searchsvc_app")
+        migrator(fresh_db).migrate()                              # raises if 012 fails
+        assert q(fresh_db, "SELECT max(version) FROM schema_migrations") == [(12,)]
+        assert q(fresh_db, """SELECT count(*) FROM pg_class c, unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE']) p
+                              WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r'
+                                AND has_table_privilege('searchsvc_app', c.oid, p)""") == [(0,)]
+        assert q(fresh_db, "SELECT count(*) FROM pg_roles WHERE rolname = 'searchsvc_app'") == [(1,)]  # still held
+    finally:
+        with psycopg.connect(admin, autocommit=True) as conn:
+            conn.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(holder)))
+        with psycopg.connect(admin, autocommit=True) as conn:  # the holder was its last grant: drop it as 012 would
+            conn.execute("""DO $$ BEGIN DROP ROLE IF EXISTS searchsvc_app;
+                            EXCEPTION WHEN dependent_objects_still_exist THEN NULL; END $$""")
+
+
 def test_the_services_login_gets_its_rights_from_giodat_app_only(pg_pool_repo):
     # migration 011 (DESIGN_LOG 27): logins move to giodat_app; 012 takes the old searchsvc_app's rights away
     with pg_pool_repo.pool.connection() as conn:
