@@ -141,10 +141,6 @@ version); there is no "unlimited" value.
 - **If others will open pull requests:** `e2e.yml`'s host-mode runner runs jobs as the VM's user with its Docker;
   move it to an isolated runner (a separate VM, or Docker-in-Docker) first. If `ci.yml`'s GitHub action clones keep
   breaking: mirror the actions in Gitea (`DEFAULT_ACTIONS_URL = self`).
-- **Drop `searchsvc_app`** (DESIGN_LOG 27), in a later release, once no deployment logs in through it: a migration
-  that drops its privileges (`DROP OWNED BY`) and the role. Migration 008 still creates it in a new database first.
-  Change with it: `tests/pgfixture.py`'s `REVOKE searchsvc_app`, the comparison test and the comment in
-  `test_migrate.py`, README's "Credentials per service" step that creates `searchsvc_app`.
 
 ### Deferred until load shows a need
 

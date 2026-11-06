@@ -125,9 +125,7 @@ def pg_app_dsn(pg_dsn):
         admin.execute(f"""DO $$ BEGIN
             CREATE ROLE {APP_USER} LOGIN PASSWORD '{APP_PASSWORD}';
             EXCEPTION WHEN duplicate_object THEN NULL; END $$""")  # roles outlive the temp database
-        # membership set every run: a login left by an earlier run may still be in 008's searchsvc_app
-        admin.execute(f"GRANT giodat_app TO {APP_USER}")
-        admin.execute(f"REVOKE searchsvc_app FROM {APP_USER}")
+        admin.execute(f"GRANT giodat_app TO {APP_USER}")  # every run: a login left by an earlier run keeps working
     u = urlparse(pg_dsn)
     return urlunparse(u._replace(netloc=f"{APP_USER}:{APP_PASSWORD}@{u.hostname}:{u.port or 5432}"))
 
