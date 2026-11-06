@@ -261,7 +261,7 @@ The slow steps of one search run in parallel on a bounded pool (`SEARCH_PARALLEL
   at once), `ASK_MAX_CHUNKS=3` (a shorter prompt) and an `LLM_TIMEOUT_S` measured on this machine. The user app's `ASK_TIMEOUT_MS`
   (default 45 s) must stay above `LLM_TIMEOUT_S`, or a slow answer ends as a web-side timeout: the overlay sets 120 s
   (`test_deploy_config.py` checks the order).
-- **Cost control:** its own rate-limit group (`ask`: 10/min per user, 300/min per tenant by default). Upstream overload or timeouts, and every slot busy, return `503 llm_unavailable` with `Retry-After: 2`. At most `ASK_MAX_CONCURRENT` LLM calls run per API process (default: a quarter of `API_THREADS`, at most 16, so 16 with the default 64 threads); beyond that, `/v1/ask` answers `503 llm_unavailable` ("busy") at once. Each call holds an API thread for up to `LLM_TIMEOUT_S` (30 s), so without the cap a slow LLM would take every thread (`API_THREADS`, 64) and stall uploads, search and downloads. Set explicitly, it must stay below `API_THREADS` (checked at startup). Metrics: `giodat_ask_requests_total`, `giodat_llm_duration_seconds`, `giodat_llm_tokens_total`.
+- **Cost control:** its own rate-limit group (`ask`: 10/min per user, 300/min per tenant by default). When the model is busy (every slot taken) or unavailable (overloaded, down, too slow), ask still answers: it quotes the most relevant passages with their citations, marked `"degraded": "busy"` or `"unavailable"` (counted as `giodat_ask_requests_total{outcome="fallback_..."}`, logged as a warning). Only without a fallback (the extractive backend itself) would that be `503 llm_unavailable` with `Retry-After: 2`. At most `ASK_MAX_CONCURRENT` LLM calls run per API process (default: a quarter of `API_THREADS`, at most 16, so 16 with the default 64 threads); beyond that, `/v1/ask` answers `503 llm_unavailable` ("busy") at once. Each call holds an API thread for up to `LLM_TIMEOUT_S` (30 s), so without the cap a slow LLM would take every thread (`API_THREADS`, 64) and stall uploads, search and downloads. Set explicitly, it must stay below `API_THREADS` (checked at startup). Metrics: `giodat_ask_requests_total`, `giodat_llm_duration_seconds`, `giodat_llm_tokens_total`.
 
 ### Audit log
 
@@ -526,7 +526,7 @@ test, not in CI.
 
 **Overload:** `make load-probe` (about 2 minutes, against the running stack as configured) puts a few documents into
 a fresh tenant, then sends bursts far past the per-user limits: 400 searches from 5 users over 64 connections, 60
-questions from 3 users over 30. Every answer must be `200`, `429` or `503`, with `Retry-After` on every `429` and
+questions from 3 users over 30. Every answer must be `200` (for ask possibly degraded: the passages quoted), `429` or `503`, with `Retry-After` on every `429` and
 `503`; each burst must reach its users' limit (not only the per-IP guard); immediate rejections (`429`, a `503`
 busy: no answer slot) must come faster than the burst's accepted answers; nothing may outlast the budget (search 10
 s; ask the API's `LLM_TIMEOUT_S`, which the make target reads from the running API, plus 10 s); afterwards `/readyz`

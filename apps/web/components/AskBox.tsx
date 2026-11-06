@@ -86,7 +86,12 @@ export function AskBox() {
           ) : (
             <p className="muted small">No sources were found for this answer.</p>
           )}
-          {res.model ? <p className="muted small">Answered by {res.model}. Check important facts in the sources.</p> : null}
+          {res.degraded ? (
+            <p className="muted small" role="note">
+              The answer service was {res.degraded === "busy" ? "busy" : "unavailable"}, so these are the most relevant
+              passages from your documents.
+            </p>
+          ) : res.model ? <p className="muted small">Answered by {res.model}. Check important facts in the sources.</p> : null}
         </article>
       ) : null}
     </div>

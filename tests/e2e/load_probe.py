@@ -3,7 +3,8 @@ ask answer fast with 429 (rate limited) or 503 (busy), with Retry-After, and nev
 
 Against the running stack, as it's configured: a fresh tenant with a few documents, then bursts far past the
 per-user limits (README "Rate limits": search 30, ask 5 at once per user) through many parallel connections, then a
-check that the stack is fine afterwards. Every answer must be 200, 429 or 503; rejections must carry Retry-After and
+check that the stack is fine afterwards. Every answer must be 200 (a degraded one quotes the passages), 429 or 503;
+rejections must carry Retry-After and
 come fast (they're decided before any work); nothing may take longer than the budget.
 Not a test: exit 0 = held, 1 = broken, 2 = inconclusive (a burst reached no user's limit: it overloaded nothing).
 """
@@ -56,6 +57,9 @@ def one(user: e2e.Client, endpoint: str, n: int) -> tuple[str, float, str]:
         return f"{r.status_code}-no-retry-after", took, r.text[:120]
     detail = r.json().get("message", "") if r.status_code != 200 and r.headers.get("content-type", "").startswith(
         "application/json") else ""
+    if endpoint == "ask" and r.status_code == 200 and r.json().get("degraded"):
+        # the model was busy or down and ask quoted the passages instead (GLOSSARY "Answer"): an answer, not an error
+        return "200-degraded", took, str(r.json()["degraded"])
     return str(r.status_code), took, detail[:80]
 
 
@@ -103,7 +107,7 @@ def main() -> int:
                 reasons[(o, reason)] = reasons.get((o, reason), 0) + 1
         if reasons:
             print("  rejected: " + "; ".join(f"{o} {r!r} x{n}" for (o, r), n in sorted(reasons.items())))
-        bad = [(o, round(t, 2), d) for o, t, d in results if o not in ("200", "429", "503")]
+        bad = [(o, round(t, 2), d) for o, t, d in results if o not in ("200", "200-degraded", "429", "503")]
         if bad:
             problems.append(f"{endpoint}: {len(bad)} answers outside 200/429/503, e.g. {bad[:3]}")
         slow = [round(t, 2) for _, t, _ in results if t > BUDGET_S[endpoint]]
@@ -112,7 +116,7 @@ def main() -> int:
         # immediate rejections only: a 429, or a 503 "busy" (no answer slot free). A 503 after a timeout
         # (overloaded, or the LLM over its budget) comes after the work and is held to the budget above
         rejections = [t for o, t, d in results if o == "429" or (o == "503" and "busy" in d)]
-        line = p95(by["200"]) if by.get("200") else REJECT_P95_S
+        line = p95(by["200"]) if by.get("200") else REJECT_P95_S   # real answers only (a quoted one is quick too)
         if rejections and p95(rejections) >= line:
             problems.append(f"{endpoint}: rejections not faster than the work: p95 {p95(rejections):.2f}s >= "
                             f"{line:.2f}s ({'the accepted answers p95' if by.get('200') else 'the fixed line'})")

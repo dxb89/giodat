@@ -162,4 +162,7 @@ export type AskResponse = {
   citations: Citation[];
   grounded: boolean;
   model: string | null;
+  /** Set when the model was busy or unavailable: the answer quotes the most relevant passages instead (GLOSSARY
+   *  "Answer"). Optional: an older API doesn't send it. */
+  degraded?: "busy" | "unavailable" | null;
 };

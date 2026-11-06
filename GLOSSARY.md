@@ -177,7 +177,9 @@ A question put to the files a user may see, answered from their text alone.
 ### Answer
 
 What ask returns: a short reply in the question's language, with citations.
-When the files don't contain the answer, it says so.
+When the files don't contain the answer, it says so. When the answer service is
+busy or unavailable, the answer is instead the most relevant passages, quoted
+with their citations, and says so.
 
 ### Citation
 

@@ -382,6 +382,53 @@ def test_llm_calls_are_capped_per_process_so_a_slow_llm_cant_take_every_thread(c
     assert ask.ask(ALICE, "kraken budget")["citations"]  # slots are given back, also after the refusal
 
 
+class DownLLM(FakeLLM):
+    def answer(self, question, sources):
+        raise LLMUnavailable("the answer service is unavailable, try again")
+
+
+def test_a_failing_model_degrades_to_quoting_the_passages(c):
+    # "degrade, don't fail": the user gets the most relevant passages with citations, marked as such (GLOSSARY Answer)
+    corpus(c)
+    out = AskService(c.settings, c.search, DownLLM("unused"), fallback=ExtractiveLLM()).ask(ALICE, "kraken budget")
+    assert out["degraded"] == "unavailable" and out["model"] == "extractive"
+    assert out["citations"] and out["grounded"]
+
+
+def test_a_full_answer_slot_degrades_to_quoting_the_passages_at_once(c):
+    import threading
+    from dataclasses import replace
+    corpus(c)
+    entered, release = threading.Semaphore(0), threading.Event()
+
+    class SlowLLM(FakeLLM):
+        def answer(self, question, sources):
+            entered.release()
+            release.wait(5)
+            return super().answer(question, sources)
+
+    ask = AskService(replace(c.settings, ask_max_concurrent=1), c.search, SlowLLM("ok [1]"), fallback=ExtractiveLLM())
+    first = threading.Thread(target=lambda: ask.ask(ALICE, "kraken budget"))
+    first.start()
+    assert entered.acquire(timeout=5)                    # the one slot is taken
+    out = ask.ask(ALICE, "kraken budget")                # not queued behind it, not refused: quoted
+    release.set()
+    first.join(5)
+    assert out["degraded"] == "busy" and out["model"] == "extractive" and out["citations"]
+
+
+def test_a_model_answer_is_not_marked_degraded(c):
+    corpus(c)
+    out = AskService(c.settings, c.search, FakeLLM("ok [1]"), fallback=ExtractiveLLM()).ask(ALICE, "kraken budget")
+    assert out["degraded"] is None and out["model"] == "fake-1"
+
+
+def test_without_a_fallback_a_failing_model_is_still_a_503(c):
+    corpus(c)
+    with pytest.raises(LLMUnavailable):
+        AskService(c.settings, c.search, DownLLM("unused")).ask(ALICE, "kraken budget")
+
+
 def test_ask_concurrency_defaults_from_api_threads_and_checks_explicit_values():
     from giodat.config import Settings
     # automatic: a quarter of the threads, at most 16, at least 1 (small deployments still start)

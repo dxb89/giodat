@@ -8,6 +8,7 @@ the sources actually sent.
 """
 from __future__ import annotations
 
+import logging
 import re
 import threading
 import time
@@ -16,12 +17,14 @@ from typing import TYPE_CHECKING, Optional, Sequence
 from . import metrics
 from .config import Settings
 from .domain import User, ValidationError
-from .ports import LLM, LLMUnavailable
+from .ports import LLM, LLMResult, LLMUnavailable
 from .prompting import NO_ANSWER
 from .search import SearchFilters, SearchService, snippet
 
 if TYPE_CHECKING:  # for annotations only
     from .audit import AuditService
+
+log = logging.getLogger(__name__)
 
 ASK_REQUESTS = metrics.Counter("giodat_ask_requests_total", "Ask requests by outcome", ["outcome"])
 LLM_LATENCY = metrics.Histogram("giodat_llm_duration_seconds", "LLM call latency", ["backend"])
@@ -33,11 +36,15 @@ _CITE = re.compile(r"\[(\d{1,3})\]")
 
 
 class AskService:
-    def __init__(self, settings: Settings, search: SearchService, llm: LLM, audit: Optional[AuditService] = None):
+    def __init__(self, settings: Settings, search: SearchService, llm: LLM, audit: Optional[AuditService] = None,
+                 fallback: Optional[LLM] = None):
         self.s = settings
         self.search = search
         self.llm = llm
         self.audit = audit
+        # degrade, don't fail: when the model is busy or down, quote the passages instead (GLOSSARY "Answer");
+        # without one (tests, or the extractive backend itself), such a question is a 503
+        self.fallback = fallback
         # per process: a busy instance refuses fast instead of queueing (the client retries)
         self._llm_slots = threading.BoundedSemaphore(settings.llm_slots)
 
@@ -74,20 +81,28 @@ class AskService:
             return {"question": question, "answer": NO_ANSWER, "citations": [], "grounded": False,
                     "model": None}
 
+        degraded: Optional[str] = None
+        fallback = self.fallback
         if not self._llm_slots.acquire(blocking=False):
             ASK_REQUESTS.inc(outcome="busy")
-            raise LLMUnavailable("the answer service is busy, try again")
-        start = time.monotonic()
-        try:
-            result = self.llm.answer(question, sources)
-        except LLMUnavailable:
-            ASK_REQUESTS.inc(outcome="llm_error")
-            raise
-        finally:
-            self._llm_slots.release()
-        LLM_LATENCY.observe(time.monotonic() - start, backend=self.llm.name)
-        LLM_TOKENS.inc(result.input_tokens, backend=self.llm.name, kind="input")
-        LLM_TOKENS.inc(result.output_tokens, backend=self.llm.name, kind="output")
+            if fallback is None:
+                raise LLMUnavailable("the answer service is busy, try again")
+            result, degraded = self._degrade(fallback, question, sources, "busy"), "busy"
+        else:
+            start = time.monotonic()
+            try:
+                result = self.llm.answer(question, sources)
+            except LLMUnavailable:
+                ASK_REQUESTS.inc(outcome="llm_error")
+                if fallback is None:
+                    raise
+                result, degraded = self._degrade(fallback, question, sources, "unavailable"), "unavailable"
+            finally:
+                self._llm_slots.release()
+            if degraded is None:
+                LLM_LATENCY.observe(time.monotonic() - start, backend=self.llm.name)
+                LLM_TOKENS.inc(result.input_tokens, backend=self.llm.name, kind="input")
+                LLM_TOKENS.inc(result.output_tokens, backend=self.llm.name, kind="output")
 
         answer, cited = self._validate_citations(result.text, len(sources))
         by_n = {s["n"]: s for s in sources}
@@ -100,7 +115,14 @@ class AskService:
         self._audit(user, question, len(sources), grounded, result.input_tokens + result.output_tokens)
         # `answer` is plain text: clients must render it as text, never HTML
         return {"question": question, "answer": answer, "citations": citations,
-                "grounded": grounded, "model": result.model}
+                "grounded": grounded, "model": result.model, "degraded": degraded}
+
+    @staticmethod
+    def _degrade(fallback: LLM, question: str, sources: Sequence[dict], why: str) -> LLMResult:
+        """The model is busy or down: quote the most relevant passages instead (counted and logged: a fallback)."""
+        ASK_REQUESTS.inc(outcome=f"fallback_{why}")
+        log.warning("ask answered by quoting the passages: the model is %s", why)
+        return fallback.answer(question, sources)
 
     @staticmethod
     def _validate_citations(text: str, n_sources: int) -> tuple[str, list[int]]:

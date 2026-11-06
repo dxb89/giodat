@@ -255,8 +255,11 @@ class Container:
 
     @cached_property
     def ask(self):
+        from .adapters.llm import ExtractiveLLM
         from .ask import AskService
-        return AskService(self.settings, self.search, self.llm, audit=self.audit)
+        # quoting the passages when the model is busy or down (none needed when that is already the backend)
+        fallback = None if isinstance(self.llm, ExtractiveLLM) else ExtractiveLLM()
+        return AskService(self.settings, self.search, self.llm, audit=self.audit, fallback=fallback)
 
     @cached_property
     def audit(self):

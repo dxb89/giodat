@@ -48,9 +48,12 @@ test("upload, wait until ready, search, download, ask, delete", async ({ page, b
     await page.getByRole("button", { name: "Ask" }).click();
     const answer = page.locator(".answer");
     await expect(answer).toBeVisible({ timeout: 45_000 });
-    // True for the extractive fallback (quotes the sentence) and for a real model.
-    await expect(answer.locator(".answer-text")).toContainText(word);
+    // Grounded: the answer cites the document, whoever wrote it.
     await expect(answer.locator(".sources").getByRole("link", { name })).toBeVisible();
+    // Quoted passages (the extractive backend, or a degraded answer) carry the exact words; a real model may
+    // paraphrase a random token ("zebub" for "zebub12bafd6"), so only the citation proves its answer.
+    const quoted = (await answer.getByText(/Answered by extractive|most relevant passages/).count()) > 0;
+    if (quoted) await expect(answer.locator(".answer-text")).toContainText(word);
 
     await answer.locator(".answer-text a.cite").first().click();
     await expect(page).toHaveURL(/\/files\/[0-9a-f]{32}/);
