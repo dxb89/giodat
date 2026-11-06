@@ -14,10 +14,11 @@ typecheck:     # ty (pre-1.0; version pinned by uv.lock)
 check: lint typecheck test
 e2e:
 	E2E_API_URL=http://localhost:8000 uv run pytest tests/e2e -m e2e   # needs the stack; no sudo
-load-ingest:    # behaviour under load (STATUS): a backlog past STUCK_AFTER_S x MAX_STAGE_ATTEMPTS ends ready; ~15 min, not a test
-	docker compose -f docker-compose.yml -f docker-compose.load.yml up -d --build
-	E2E_API_URL=http://localhost:8000 PYTHONPATH=tests/e2e:tests:. uv run python tests/e2e/load_ingest.py; \
-	  s=$$?; docker compose up -d; exit $$s   # back to the normal settings, whatever the outcome
+load-ingest:    # behaviour under load (STATUS): a backlog past STUCK_AFTER_S x MAX_STAGE_ATTEMPTS ends ready; ~20 min, not a test
+	# one shell: the trap brings back the normal settings however it ends (done, failed start, Ctrl-C)
+	trap 'docker compose up -d' EXIT; trap 'exit 130' INT TERM; \
+	docker compose -f docker-compose.yml -f docker-compose.load.yml up -d --build && \
+	E2E_API_URL=http://localhost:8000 PYTHONPATH=tests/e2e:tests:. uv run python tests/e2e/load_ingest.py
 
 search-eval:    # keyword vs vector vs hybrid on a fixed corpus (EN + DE); needs the stack, ~2 min
 	E2E_API_URL=http://localhost:8000 PYTHONPATH=tests/e2e:tests:. uv run python tests/e2e/search_quality.py

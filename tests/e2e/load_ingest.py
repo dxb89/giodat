@@ -9,7 +9,8 @@ message (invariant 2: "an outage never fails a file", `progressed_past`). Then c
   - files showed `delayed` while they waited
   - a sample of files is searchable
 Runs against the stack started with docker-compose.load.yml (scaled-down thresholds; read from there).
-Not a test: exit 0 = held, 1 = broken, 2 = inconclusive (the backlog drained before the threshold: raise LOAD_FILES).
+Held needs proof the backlog branch ran: the reconciler's `backlog` count (from Prometheus) above zero, `failed` zero.
+Not a test: exit 0 = held, 1 = broken, 2 = inconclusive (no backlog past the threshold, or no Prometheus).
 """
 from __future__ import annotations
 
@@ -29,6 +30,7 @@ FILES = int(os.environ.get("LOAD_FILES", "600"))
 USERS = int(os.environ.get("LOAD_USERS", "40"))       # one tenant; uploads are limited per user (README "Rate limits")
 UPLOADERS = int(os.environ.get("LOAD_UPLOADERS", "16"))
 DEADLINE_S = int(os.environ.get("LOAD_DEADLINE_S", "3600"))
+PROMETHEUS = os.environ.get("PROMETHEUS_URL", "http://localhost:9090")   # compose's; scrapes the reconciler
 WORDS = ("archive budget contract delivery engine forecast guideline harbour invoice journal kernel ledger "
          "mandate network outline payroll quarter revenue schedule tender update vendor warehouse yield").split()
 
@@ -73,6 +75,19 @@ def wait_ready(timeout_s: int = 900) -> None:
             pass
         time.sleep(5)
     raise SystemExit("the stack never became ready")
+
+
+def reconciler_actions(window_s: int) -> dict[str, int] | None:
+    """What the reconciler did during the run (giodat_reconciler_actions_total), from Prometheus: the proof that
+    waiting files were classed as a backlog, not lost. None if Prometheus can't say."""
+    time.sleep(20)   # one more scrape (every 15 s) so the last round is in
+    query = f"sum by (action) (increase(giodat_reconciler_actions_total[{window_s}s]))"
+    try:
+        answer = requests.get(f"{PROMETHEUS}/api/v1/query", params={"query": query}, timeout=10).json()
+        result = answer["data"]["result"]
+    except (requests.RequestException, ValueError, KeyError):
+        return None
+    return {r["metric"].get("action", "?"): round(float(r["value"][1])) for r in result}
 
 
 def document(n: int, marker: str) -> bytes:
@@ -152,15 +167,26 @@ def main() -> int:
         except AssertionError:
             problems.append(f"{name} not found by search")
 
+    actions = reconciler_actions(int(time.time() - started) + 60)
+    if actions and actions.get("failed"):
+        problems.append(f"the reconciler failed {actions['failed']} file(s) during the run")
     print(f"drained {drained_s:.0f}s after the uploads (threshold {limit}s); "
-          f"{len(delayed)} files seen delayed; used_bytes {used} of {sent_bytes} uploaded")
+          f"{len(delayed)} files seen delayed; used_bytes {used} of {sent_bytes} uploaded; reconciler: {actions}")
     if problems:
         print("BROKEN:\n  " + "\n  ".join(problems))
         return 1
     if drained_s <= limit:
         print(f"INCONCLUSIVE: the backlog drained in {drained_s:.0f}s, within {limit}s: raise LOAD_FILES")
         return 2
-    print(f"HELD: a {drained_s:.0f}s backlog (over {limit}s) ended with every file indexed, none failed by the wait")
+    if actions is None:
+        print(f"INCONCLUSIVE: Prometheus ({PROMETHEUS}) can't say whether the reconciler saw a backlog")
+        return 2
+    if not actions.get("backlog"):
+        print("INCONCLUSIVE: no file sat in one status past STUCK_AFTER_S (the reconciler counted no backlog): "
+              "raise LOAD_FILES")
+        return 2
+    print(f"HELD: a {drained_s:.0f}s backlog (over {limit}s; the reconciler classed waiting files as backlog "
+          f"{actions['backlog']} times, failed none) ended with every file indexed")
     return 0
 
 

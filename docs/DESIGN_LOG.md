@@ -493,7 +493,8 @@ database and drops the role only when no other database still grants it anything
 another database still granting it rights, or a migrate user without the privilege, leaves a notice (README tells
 the DBA what to run). A failed `migrate` blocks a deploy; a leftover role without rights here costs nothing.
 
-Known limit, accepted: the migrate lock is per database, so two databases of one cluster migrating at the same
+Known limit, pending the user's decision (accept it, or serialise migrations across the cluster): the migrate
+lock is per database, so two databases of one cluster migrating at the same
 moment could see one drop the role between the other's 008 check and its grants; that run fails and a rerun
 passes. Only parallel test runs could do it today (none run in parallel).
 

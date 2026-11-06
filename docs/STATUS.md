@@ -51,10 +51,11 @@ in the minikube sandbox (`deploy/k8s`) an extract-worker pod got an extraction o
 and from inside the extractor DNS, the API, Postgres and the internet were all blocked. Compose still uses the Unix
 socket (`make e2e` 30, web 13, admin 5 on the rebuilt stack).
 Behaviour under load (2026-11-06, `make load-ingest`): 600 files (6.2 MB) from 40 users of one tenant, uploaded in
-111 s; the backlog drained in 967 s, over 3x STUCK_AFTER_S x MAX_STAGE_ATTEMPTS (300 s with the scaled-down
-`docker-compose.load.yml`): every file indexed, none failed by the wait, no duplicates, `used_bytes` equal to the
-bytes uploaded, every file reported `delayed` while it waited, a sample found by search. The reconciler's backlog vs
-lost (`progressed_past`) holds on the real stack, not only with fake clocks. About 0.6 files/s (5 chunks each) here.
+111 s; the backlog drained in 808 s, over STUCK_AFTER_S x MAX_STAGE_ATTEMPTS (300 s with the scaled-down
+`docker-compose.load.yml`), and the reconciler classed waiting files as backlog 1,193 times and failed none
+(Prometheus, `giodat_reconciler_actions_total`): every file indexed, no duplicates, `used_bytes` equal to the bytes
+uploaded, files reported `delayed` while they waited, a sample found by search. Backlog vs lost (`progressed_past`)
+holds on the real stack, not only with fake clocks. About 0.7 files/s (5 chunks each) here.
 The old `searchsvc_app` role (2026-11-06, migration 012, DESIGN_LOG 29): gone from the compose cluster after the
 rebuild (schema at 12); tests prove it holds no rights in a migrated database and that 012 still succeeds while another
 database grants it something.
