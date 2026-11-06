@@ -40,10 +40,32 @@ kubectl delete namespace np-check
 **Look around:** `kubectl get pods -A`, `kubectl describe pod <name> -n <ns>`, `kubectl logs <pod> -n <ns>`,
 `kubectl top pods -A` (metrics-server), `minikube -p giodat dashboard` (opens the web dashboard).
 
-## Step 2: the core (yours to try)
+## Step 2: the core (done 2026-11-06)
 
-Goal: the API answering `/readyz` in the cluster, on a migrated Postgres. Write the manifests in `deploy/k8s/base/`
-and apply them with `kubectl apply -k deploy/k8s/base` (Kustomize: a `kustomization.yaml` listing the files).
+The API answers `/readyz` in the cluster on a migrated Postgres (`deploy/k8s/base/`, every file commented):
+
+```bash
+docker build -t giodat:dev . && minikube -p giodat image load giodat:dev
+kubectl apply -k deploy/k8s/base
+kubectl -n giodat get pods                      # postgres-0 and api Running, migrate and db-login Completed
+kubectl -n giodat port-forward svc/api 8000:8000 &
+curl localhost:8000/readyz                      # 200, "degraded" until step 3 (only Postgres is required)
+```
+
+Verified: `/readyz` 200 with Postgres ok; a dev-token request (`python -m giodat token ...` with the API's
+`JWT_*` values) to `/v1/me` and `/v1/files` answers 200; the API connects as `giodat`, only in `giodat_app`;
+migrations 1-11 applied.
+
+What it taught:
+- **No `depends_on`:** everything starts at once; the Jobs retry with back-off until Postgres (migrate) and the role
+  migration 011 creates (db-login) exist. Their RESTARTS column shows it (5-6 each on the first apply).
+- **`runAsNonRoot` needs a numeric user:** the image says `USER app`, which Kubernetes can't verify, so the pod
+  refused to start (`CreateContainerConfigError`) until `runAsUser: 1000` (app's uid) was set.
+- **Liveness vs readiness:** `/healthz` (process alive; failing restarts the container) never touches dependencies,
+  so a database outage doesn't restart the API; `/readyz` only takes the pod out of the Service.
+- **Secrets are base64, not encrypted;** the dev values here are compose's, practice only.
+
+The original brief, for reference:
 
 1. **A namespace** `giodat`.
 2. **Postgres:** a StatefulSet (image `postgres:16`, a PersistentVolumeClaim for `/var/lib/postgresql/data`, the

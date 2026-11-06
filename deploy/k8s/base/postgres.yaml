@@ -1,0 +1,67 @@
+# Postgres as a StatefulSet, not a Deployment: a StatefulSet gives its pod a stable name (postgres-0) and its own
+# PersistentVolumeClaim that survives restarts and rescheduling; a Deployment's pods are interchangeable and share
+# nothing, which suits the API, not a database.
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+spec:
+  # headless (no virtual IP): DNS "postgres" answers with the pod's own address; a StatefulSet needs one to name its pods
+  clusterIP: None
+  selector:
+    app: postgres
+  ports:
+    - name: postgres
+      port: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16
+          env:
+            - name: POSTGRES_DB
+              value: search
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: postgres-owner, key: password}
+            # a subdirectory: a fresh volume may hold lost+found, and initdb refuses a non-empty directory
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          ports:
+            - containerPort: 5432
+              name: postgres
+          # readiness: Services send traffic only to ready pods; the same check compose uses
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "postgres", "-d", "search"]
+            periodSeconds: 3
+            timeoutSeconds: 3
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 1Gi}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+  # one claim per pod (data-postgres-0), created from minikube's default StorageClass; kept when the pod goes away
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 2Gi

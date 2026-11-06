@@ -1,0 +1,38 @@
+# The services' login, as compose's `init-db-roles` (dev only; production: a DBA or the secret store creates it).
+# It needs role giodat_app, which migration 011 creates: until then psql fails and the Job retries.
+# The password goes in as a psql variable quoted by format(%L), never pasted into the SQL text.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-login
+spec:
+  backoffLimit: 10
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: psql
+          image: postgres:16
+          env:
+            - name: PGHOST
+              value: postgres
+            - name: PGUSER
+              value: postgres
+            - name: PGDATABASE
+              value: search
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef: {name: postgres-owner, key: password}
+            - name: APP_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: app-db, key: password}
+          command: ["sh", "-c"]
+          args:
+            - |
+              psql -v ON_ERROR_STOP=1 -v pw="$APP_PASSWORD" <<'SQL'
+              SELECT format('CREATE ROLE giodat LOGIN PASSWORD %L IN ROLE giodat_app', :'pw')
+              WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'giodat') \gexec
+              -- a login made on an earlier run: make sure it's in the role (idempotent)
+              GRANT giodat_app TO giodat;
+              SQL

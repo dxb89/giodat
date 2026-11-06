@@ -1,0 +1,5 @@
+# A namespace groups this app's objects: `kubectl -n giodat get all` shows only them, and deleting it removes them.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: giodat

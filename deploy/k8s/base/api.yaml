@@ -1,0 +1,76 @@
+# The public API as a Deployment: its pods are interchangeable (state lives in Postgres), so it can scale out and be
+# replaced one pod at a time. Settings as in compose's `api` service, step 2's part: the database and auth. Kafka,
+# storage, Elasticsearch and the embedder come in step 3; until then /readyz says "degraded", and only Postgres
+# (READY_REQUIRED) decides readiness (invariant 11b).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: api
+  template:
+    metadata:
+      labels:
+        app: api
+    spec:
+      securityContext:
+        # runAsNonRoot can only check a numeric user, and the image names it (USER app): give app's uid (`id` in the
+        # image), so Kubernetes can verify it isn't root and refuses to start otherwise
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+      containers:
+        - name: api
+          image: giodat:dev
+          imagePullPolicy: Never
+          command: ["python", "-m", "giodat", "api", "--port", "8000"]
+          ports:
+            - containerPort: 8000
+              name: http
+          env:
+            - name: DATABASE_URL    # the services' login, not the owner: rows only, no DDL
+              valueFrom:
+                secretKeyRef: {name: app-db, key: url}
+            - name: AUTH_MODE
+              value: jwt
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef: {name: api-auth, key: jwt-secret}
+            - name: JWT_ALGORITHMS
+              value: HS256
+            - name: JWT_ISSUER
+              value: giodat-dev
+            - name: JWT_AUDIENCE
+              value: giodat
+          # liveness: is the process alive? (failing restarts the container) /healthz never touches dependencies,
+          # so a database outage doesn't restart every API pod
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+          # readiness: may it take traffic? (failing only removes it from the Service) /readyz checks Postgres
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 5       # /readyz waits up to ~1 s on each missing step-3 dependency
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+---
+# A stable name and address for the API's pods: other pods reach it as http://api:8000, whichever pods are behind it
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+spec:
+  selector:
+    app: api
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http

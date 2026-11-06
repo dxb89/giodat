@@ -1,0 +1,11 @@
+# Kustomize: `kubectl apply -k deploy/k8s/base` applies every resource below, in the giodat namespace.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: giodat
+resources:
+  - namespace.yaml
+  - secrets.yaml
+  - postgres.yaml
+  - migrate-job.yaml
+  - db-login-job.yaml
+  - api.yaml
