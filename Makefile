@@ -29,15 +29,8 @@ OLLAMA_STORE ?= /usr/share/ollama/.ollama/models
 OLLAMA_MODEL ?= ministral-3:3b
 ollama-seed:    # ask with a local model (docker-compose.ollama.yml): put the host's model into the container's volume
 	docker compose -f docker-compose.yml -f docker-compose.ollama.yml create ollama
-	docker run --rm --user 0 --entrypoint python -v $(OLLAMA_STORE):/src:ro -v giodat-dev_ollama-models:/root/.ollama \
-	  giodat-dev-api -c \
-	  'import json, pathlib, shutil, sys; name, tag = sys.argv[1].split(":"); src, dst = pathlib.Path("/src"), \
-	   pathlib.Path("/root/.ollama/models"); man = pathlib.Path("manifests/registry.ollama.ai/library", name, tag); \
-	   doc = json.loads((src / man).read_text()); (dst / man).parent.mkdir(parents=True, exist_ok=True); \
-	   shutil.copy(src / man, dst / man); (dst / "blobs").mkdir(exist_ok=True); \
-	   [shutil.copy(src / "blobs" / d.replace(":", "-"), dst / "blobs" / d.replace(":", "-")) \
-	    for d in [doc["config"]["digest"]] + [l["digest"] for l in doc["layers"]]]; print("seeded", sys.argv[1])' \
-	  $(OLLAMA_MODEL)
+	docker run --rm --user 0 --entrypoint python -v $(OLLAMA_STORE):/src:ro -v $(CURDIR)/deploy:/seed:ro \
+	  -v giodat-dev_ollama-models:/root/.ollama giodat-dev-api /seed/ollama_seed.py /src /root/.ollama/models $(OLLAMA_MODEL)
 
 search-eval:    # keyword vs vector vs hybrid on a fixed corpus (EN + DE); needs the stack, ~2 min
 	E2E_API_URL=http://localhost:8000 PYTHONPATH=tests/e2e:tests:. uv run python tests/e2e/search_quality.py

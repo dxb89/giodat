@@ -31,6 +31,9 @@ services:
   api-internal:
     environment: *local-llm
     networks: [default, llm]
+  web:
+    environment:
+      ASK_TIMEOUT_MS: "120000"  # above LLM_TIMEOUT_S: a slow answer arrives as the answer or a 503, not a web timeout
 
 networks:
   llm:

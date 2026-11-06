@@ -288,6 +288,15 @@ class Settings:
     topics: Topics = field(default_factory=Topics)
 
     def __post_init__(self) -> None:
+        # what answers ask must be usable at start: found at the first question, that request would be a 500
+        if self.llm_backend not in ("anthropic", "ollama", "extractive"):
+            raise ValueError(f"LLM_BACKEND {self.llm_backend!r}: anthropic, ollama or extractive")
+        if self.llm_backend == "anthropic" and not self.anthropic_api_key:
+            raise ValueError("ANTHROPIC_API_KEY is required for LLM_BACKEND=anthropic")
+        if self.llm_backend == "ollama" and not self.ollama_url.startswith(("http://", "https://")):
+            raise ValueError("OLLAMA_URL must be the Ollama server's http(s) URL for LLM_BACKEND=ollama")
+        if self.llm_backend == "ollama" and not self.ollama_model:
+            raise ValueError("OLLAMA_MODEL is required for LLM_BACKEND=ollama")
         # The reconciler re-publishes files stuck for stuck_after_s. If a retry
         # could still be waiting in a tier by then, the file would get a second,
         # parallel retry chain. Keep the whole retry window inside it.

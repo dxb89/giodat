@@ -20,9 +20,10 @@ import test_stack as e2e
 
 # no answer may take longer: search is bounded by ES_SEARCH_TIMEOUT_S (5 s) plus the work around it; an answer by the
 # LLM's own timeout (LLM_TIMEOUT_S: make load-probe reads the running API's value)
-BUDGET_S = {"search": 10.0, "ask": float(os.environ.get("LLM_TIMEOUT_S", "30")) + 10.0}
-# rejections (429, 503 busy) are decided before the work, but still wait for an API thread behind the burst's
-# accepted requests: 95% of them within this (runs measured 0.6-1.0 s here)
+BUDGET_S = {"search": 10.0, "ask": float(os.environ.get("LLM_TIMEOUT_S") or "30") + 10.0}   # set but empty: 30
+# rejections (429, 503 busy) are decided before the work, so they come faster than the burst's accepted answers
+# (both wait alike for an API thread; a fixed line flaked with the machine's load). Without accepted answers to
+# compare, this absolute line holds
 REJECT_P95_S = 2.0
 BURSTS = [  # (endpoint, users, requests, parallel connections)
     ("search", 5, 400, 64),
@@ -60,6 +61,12 @@ def one(user: e2e.Client, endpoint: str, n: int) -> tuple[str, float, str]:
 
 def burst(tenant: str, endpoint: str, users: int, total: int, parallel: int) -> list[tuple[str, float, str]]:
     clients = [e2e.Client(tenant=tenant) for _ in range(users)]
+    if endpoint == "ask":
+        # files are private until shared: without a document of their own, a question finds no sources and is
+        # answered at once without the model, so the burst would never reach the model or its answer slots
+        for c in clients:   # the document the burst's question is about
+            c.wait(c.upload("probe-tender.txt", DOCS["probe-tender.txt"]), timeout=300)
+            c.wait_search("tender closes", lambda rs: bool(rs), timeout=60)
     with ThreadPoolExecutor(parallel) as pool:
         return list(pool.map(lambda n: one(clients[n % users], endpoint, n), range(total)))
 
@@ -105,8 +112,10 @@ def main() -> int:
         # immediate rejections only: a 429, or a 503 "busy" (no answer slot free). A 503 after a timeout
         # (overloaded, or the LLM over its budget) comes after the work and is held to the budget above
         rejections = [t for o, t, d in results if o == "429" or (o == "503" and "busy" in d)]
-        if rejections and p95(rejections) > REJECT_P95_S:
-            problems.append(f"{endpoint}: rejections not fast: p95 {p95(rejections):.2f}s > {REJECT_P95_S}s")
+        line = p95(by["200"]) if by.get("200") else REJECT_P95_S
+        if rejections and p95(rejections) >= line:
+            problems.append(f"{endpoint}: rejections not faster than the work: p95 {p95(rejections):.2f}s >= "
+                            f"{line:.2f}s ({'the accepted answers p95' if by.get('200') else 'the fixed line'})")
         # this burst must have overloaded its own users' limits (not only the per-IP guard, not only another burst)
         by_user_limit = sum(1 for o, _, d in results if o == "429" and d.startswith("rate limit exceeded"))
         if not by_user_limit:

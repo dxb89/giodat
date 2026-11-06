@@ -291,6 +291,32 @@ def test_anthropic_overload_maps_to_503(session):
         AnthropicLLM("k", "m", session=session).answer("q", [])
 
 
+@pytest.mark.parametrize("llm", [
+    lambda s: AnthropicLLM("k", "m", session=s), lambda s: OllamaLLM("http://ollama:11434", "m", session=s)])
+def test_an_overloaded_model_is_told_apart_from_a_full_answer_slot(llm):
+    # both are 503s, but "busy" means no slot was free (immediate); an upstream overload comes after a round trip
+    # (make load-probe holds only the immediate ones to the rejection speed)
+    with pytest.raises(LLMUnavailable) as e:
+        llm(FakeSession(FakeResp(503, {}))).answer("q", [])
+    assert "busy" not in str(e.value)
+
+
+class NotJson(FakeResp):
+    def json(self):
+        raise ValueError("Expecting value: line 1 column 1")
+
+
+@pytest.mark.parametrize("llm", [
+    lambda s: AnthropicLLM("k", "m", session=s), lambda s: OllamaLLM("http://ollama:11434", "m", session=s)])
+@pytest.mark.parametrize("resp", [NotJson(200, None), FakeResp(200, ["a", "list"]), FakeResp(200, {"message": None}),
+                                  FakeResp(200, {"content": "not a list"}),
+                                  FakeResp(200, {"message": {"content": "x"}, "eval_count": "many"})])
+def test_a_malformed_answer_from_the_model_is_a_503_not_a_500(llm, resp):
+    # the model's reply comes from another process: anything unexpected is "unavailable", never an unhandled error
+    with pytest.raises(LLMUnavailable):
+        llm(FakeSession(resp)).answer("q", [])
+
+
 def test_anthropic_requires_key():
     with pytest.raises(ValueError):
         AnthropicLLM("", "m", session=FakeSession())

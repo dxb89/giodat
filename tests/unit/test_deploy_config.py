@@ -146,3 +146,21 @@ def test_the_oidc_client_ids_and_audience_keep_the_names_the_idp_has_registered(
         "web": "giodat-web", "admin-web": "giodat-admin", "operator-web": "giodat-operator"}
     assert {n: e["JWT_AUDIENCE"] for n, e in env.items() if "JWT_AUDIENCE" in e} == {
         "api": "giodat", "api-internal": "giodat"}
+
+
+def test_the_web_app_waits_for_an_answer_longer_than_the_api_lets_the_llm_take():
+    # otherwise a slow answer shows the user a web-side timeout instead of the answer or the API's 503
+    import re
+
+    from giodat.config import Settings
+
+    actions = (ROOT / "apps/web/app/actions.ts").read_text()
+    snippet = actions[actions.index("const ASK_TIMEOUT_MS"):]
+    found = re.search(r":\s*([\d_]+);", snippet)   # "... : 45_000;"
+    assert found, "the web app's ask timeout default moved: update this test"
+    web_default_s = int(found.group(1).replace("_", "")) / 1000
+    assert web_default_s > Settings().llm_timeout_s          # the base stack: both defaults
+    overlay = yaml.safe_load((ROOT / "docker-compose.ollama.yml").read_text())
+    llm_timeout_s = float(overlay["x-local-llm"]["LLM_TIMEOUT_S"])
+    assert int(overlay["services"]["web"]["environment"]["ASK_TIMEOUT_MS"]) / 1000 > llm_timeout_s
+

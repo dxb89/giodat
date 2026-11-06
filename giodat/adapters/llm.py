@@ -39,18 +39,22 @@ class AnthropicLLM:
         except Exception as exc:  # network error / timeout
             raise LLMUnavailable("the answer service is unavailable, try again") from exc
         if resp.status_code in (429, 500, 502, 503, 504, 529):
-            raise LLMUnavailable("the answer service is busy, try again")
+            raise LLMUnavailable("the model is overloaded, try again")  # not "busy": that's a full slot (ask.py)
         if resp.status_code >= 400:
             # e.g. 401 (key revoked or mistyped), 400: retrying won't help; say so in the logs, and
             # answer like any LLM outage (503, counted as llm_error) instead of a bare 500
             log.error("LLM request refused: HTTP %s %s", resp.status_code, str(getattr(resp, "text", ""))[:500])
             raise LLMUnavailable("the answer service is unavailable")
-        body = resp.json()
-        text = "".join(b.get("text", "") for b in body.get("content", []) if b.get("type") == "text")
-        usage = body.get("usage", {})
-        return LLMResult(text=text.strip(), model=body.get("model", self.model),
-                         input_tokens=int(usage.get("input_tokens", 0)),
-                         output_tokens=int(usage.get("output_tokens", 0)))
+        try:  # another process's reply: anything unexpected is an outage, never an unhandled 500
+            body = resp.json()
+            text = "".join(b.get("text", "") for b in body["content"] if b.get("type") == "text")   # required
+            usage = body.get("usage", {})
+            return LLMResult(text=text.strip(), model=str(body.get("model", self.model)),
+                             input_tokens=int(usage.get("input_tokens", 0)),
+                             output_tokens=int(usage.get("output_tokens", 0)))
+        except (ValueError, TypeError, AttributeError, KeyError) as exc:
+            log.warning("LLM reply unreadable: %s", type(exc).__name__)
+            raise LLMUnavailable("the answer service is unavailable, try again") from exc
 
 
 class OllamaLLM:
@@ -80,16 +84,20 @@ class OllamaLLM:
         except Exception as exc:  # network error / over the time budget
             raise LLMUnavailable("the answer service is unavailable, try again") from exc
         if resp.status_code >= 500:
-            raise LLMUnavailable("the answer service is busy, try again")
+            raise LLMUnavailable("the model is overloaded, try again")  # not "busy": that's a full slot (ask.py)
         if resp.status_code >= 400:
             # e.g. 404: the model isn't pulled; retrying won't help: say so in the logs, answer like an outage
             log.error("local LLM refused: HTTP %s %s", resp.status_code, str(getattr(resp, "text", ""))[:500])
             raise LLMUnavailable("the answer service is unavailable")
-        body = resp.json()
-        return LLMResult(text=str(body.get("message", {}).get("content", "")).strip(),
-                         model=body.get("model", self.model),
-                         input_tokens=int(body.get("prompt_eval_count", 0)),
-                         output_tokens=int(body.get("eval_count", 0)))
+        try:  # another process's reply: anything unexpected is an outage, never an unhandled 500
+            body = resp.json()
+            message = body["message"]
+            return LLMResult(text=str(message["content"]).strip(), model=str(body.get("model", self.model)),
+                             input_tokens=int(body.get("prompt_eval_count", 0)),
+                             output_tokens=int(body.get("eval_count", 0)))
+        except (ValueError, TypeError, AttributeError, KeyError) as exc:
+            log.warning("local LLM reply unreadable: %s", type(exc).__name__)
+            raise LLMUnavailable("the answer service is unavailable, try again") from exc
 
 
 class ExtractiveLLM:
