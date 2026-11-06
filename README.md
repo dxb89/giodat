@@ -509,7 +509,8 @@ Search embeds the query (API) and every chunk (`worker-index`, `reindex`) with o
 backlog must outlast `STUCK_AFTER_S` x `MAX_STAGE_ATTEMPTS` and still every file must end indexed, with no
 duplicates, the quota adding up and `delayed` shown while waiting. Held also needs proof the reconciler's backlog
 branch ran: Prometheus (`PROMETHEUS_URL`, default compose's `http://localhost:9090`) must show its `backlog` count
-above zero during the run. Exit 0 held, 1 broken (a file of this run didn't end indexed, a duplicate, the quota),
+above zero during the run. Exit 0 held, 1 broken (a file of this run didn't end indexed, a duplicate, the quota, no file shown `delayed` while
+it waited, a sampled file not found by search),
 2 inconclusive (the backlog drained too fast or no file waited in one status long enough: raise `LOAD_FILES`; or
 Prometheus has no answer). It restores the normal settings afterwards, however it ends. About 20 minutes; not a
 test, not in CI.

@@ -77,11 +77,11 @@ def wait_ready(timeout_s: int = 900) -> None:
     raise SystemExit("the stack never became ready")
 
 
-def reconciler_actions(window_s: int) -> dict[str, int] | None:
+def reconciler_actions(since: float) -> dict[str, int] | None:
     """What the reconciler did during the run (giodat_reconciler_actions_total), from Prometheus: the proof that
     waiting files were classed as a backlog, not lost. None if Prometheus can't say."""
     time.sleep(20)   # one more scrape (every 15 s) so the last round is in
-    query = f"sum by (action) (increase(giodat_reconciler_actions_total[{window_s}s]))"
+    query = f"sum by (action) (increase(giodat_reconciler_actions_total[{int(time.time() - since)}s]))"   # since then
     try:
         answer = requests.get(f"{PROMETHEUS}/api/v1/query", params={"query": query}, timeout=10).json()
         result = answer["data"]["result"]
@@ -168,7 +168,7 @@ def main() -> int:
             problems.append(f"{name} not found by search")
 
     # all tenants' counts (the metric has no tenant): information, not a verdict; this run's files decide "broken"
-    actions = reconciler_actions(int(time.time() - started))
+    actions = reconciler_actions(since=started)
     print(f"drained {drained_s:.0f}s after the uploads (threshold {limit}s); "
           f"{len(delayed)} files seen delayed; used_bytes {used} of {sent_bytes} uploaded; reconciler: {actions}")
     if problems:
