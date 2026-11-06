@@ -165,7 +165,7 @@ class Settings:
     # extraction sandbox
     extract_timeout_s: int = 60
     extract_mem_bytes: int = 1024 * 1024 * 1024
-    extract_socket: str = ""  # the `extractor` service's Unix socket; empty: a local subprocess
+    extract_socket: str = ""  # the `extractor` service: a Unix socket path or tcp://host:port; empty: a subprocess
 
     # infra endpoints
     s3_endpoint: str = "http://localhost:8333"

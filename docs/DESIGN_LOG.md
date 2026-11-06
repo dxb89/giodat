@@ -481,6 +481,7 @@ before (one extractor Deployment can serve several workers, like `--scale worker
 Rejected: a sidecar whose children enter an empty network namespace (needs privileges or unprivileged user
 namespaces, often blocked: not portable); a sidecar accepting the weaker isolation.
 
-Not built yet: the TCP transport comes with the Kubernetes practice's step 3 (STATUS).
+Built 2026-11-06 (`69c3789`): `EXTRACT_SOCKET` / `--socket` take `tcp://host:port`; the policy was proven in the
+minikube sandbox (`deploy/k8s/README.md`).
 
 ## Known gaps (see docs/STATUS.md)

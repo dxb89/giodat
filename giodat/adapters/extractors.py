@@ -221,6 +221,8 @@ class _Sandbox:
         self.timeout_s = timeout_s
         self.mem_bytes = mem_bytes
         self.address = extractor_address(socket_path) if socket_path else None  # a typo stops the worker at start
+        if isinstance(self.address, tuple) and self.address[1] == 0:  # "any free port" is for a server to bind
+            raise ValueError(f"EXTRACT_SOCKET {socket_path!r}: a worker needs the extractor's port, not 0")
 
     def ping(self, timeout: float) -> None:
         """Is the `extractor` service there? Connecting proves it (an empty request is a probe);

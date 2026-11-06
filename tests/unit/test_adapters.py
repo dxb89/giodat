@@ -180,6 +180,12 @@ def test_extractor_ping_reaches_the_service_without_disturbing_it(extractor_sock
         SandboxedExtractor(timeout_s=30, socket_path=gone).ping(0.5)
 
 
+def test_a_worker_refuses_port_zero_which_only_a_server_may_ask_for():
+    # port 0 means "any free port" to a server; a worker given it would fail every extraction instead of at start
+    with pytest.raises(ValueError, match="EXTRACT_SOCKET"):
+        SandboxedExtractor(timeout_s=30, socket_path="tcp://extractor:0")
+
+
 @pytest.mark.parametrize("bad", ["tcp://extractor", "tcp://:9000", "tcp://extractor:port", "tcp://extractor:70000",
                                  "http://extractor:9000", "relative/x.sock"])
 def test_a_malformed_extractor_address_is_refused_at_startup(bad):
