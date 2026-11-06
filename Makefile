@@ -21,7 +21,8 @@ load-ingest:    # behaviour under load (STATUS): a backlog past STUCK_AFTER_S x 
 	E2E_API_URL=http://localhost:8000 PYTHONPATH=tests/e2e:tests:. uv run python tests/e2e/load_ingest.py
 
 load-probe:     # behaviour under load (STATUS): overloaded search/ask answer 429/503 fast, never 500 or time out; ~2 min
-	E2E_API_URL=http://localhost:8000 PYTHONPATH=tests/e2e:tests:. uv run python tests/e2e/load_probe.py
+	LLM_TIMEOUT_S=$$(docker compose exec -T api printenv LLM_TIMEOUT_S 2>/dev/null || echo 30) \
+	  E2E_API_URL=http://localhost:8000 PYTHONPATH=tests/e2e:tests:. uv run python tests/e2e/load_probe.py
 
 search-eval:    # keyword vs vector vs hybrid on a fixed corpus (EN + DE); needs the stack, ~2 min
 	E2E_API_URL=http://localhost:8000 PYTHONPATH=tests/e2e:tests:. uv run python tests/e2e/search_quality.py

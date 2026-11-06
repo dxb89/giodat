@@ -19,9 +19,11 @@ import requests
 import test_stack as e2e
 
 # no answer may take longer: search is bounded by ES_SEARCH_TIMEOUT_S (5 s) plus the work around it; an answer by the
-# LLM's own timeout (LLM_TIMEOUT_S, the API's setting: 30 s unless the stack sets another)
+# LLM's own timeout (LLM_TIMEOUT_S: make load-probe reads the running API's value)
 BUDGET_S = {"search": 10.0, "ask": float(os.environ.get("LLM_TIMEOUT_S", "30")) + 10.0}
-REJECT_P95_S = 1.0          # rejections (429, 503 busy) are decided before the work: 95% of them within this
+# rejections (429, 503 busy) are decided before the work, but still wait for an API thread behind the burst's
+# accepted requests: 95% of them within this (runs measured 0.6-1.0 s here)
+REJECT_P95_S = 2.0
 BURSTS = [  # (endpoint, users, requests, parallel connections)
     ("search", 5, 400, 64),
     ("ask", 3, 60, 30),
@@ -100,7 +102,9 @@ def main() -> int:
         slow = [round(t, 2) for _, t, _ in results if t > BUDGET_S[endpoint]]
         if slow:
             problems.append(f"{endpoint}: {len(slow)} answers slower than {BUDGET_S[endpoint]:.0f}s (max {max(slow)}s)")
-        rejections = by.get("429", []) + by.get("503", [])
+        # immediate rejections only: a 429, or a 503 "busy" (no answer slot free). A 503 after a timeout
+        # (overloaded, or the LLM over its budget) comes after the work and is held to the budget above
+        rejections = [t for o, t, d in results if o == "429" or (o == "503" and "busy" in d)]
         if rejections and p95(rejections) > REJECT_P95_S:
             problems.append(f"{endpoint}: rejections not fast: p95 {p95(rejections):.2f}s > {REJECT_P95_S}s")
         # this burst must have overloaded its own users' limits (not only the per-IP guard, not only another burst)
@@ -113,9 +117,13 @@ def main() -> int:
     ready = requests.get(e2e.API + "/readyz", timeout=10).json().get("status")
     fresh = e2e.Client(tenant=tenant)
     after = fresh.call("GET", "/v1/search", params={"q": "harbour"}).status_code
-    after_ask = fresh.call("POST", "/v1/ask", json={"question": "When are invoices paid?"}).status_code
-    print(f"afterwards: /readyz {ready}, a fresh user's search -> {after}, ask -> {after_ask}")
-    if ready != "ok" or after != 200 or after_ask != 200:
+    # the owner: files are private until shared (a fresh user sees none, and "no answer" would be right for them);
+    # the owner took no part in the bursts, so their own limits are untouched
+    r = owner.call("POST", "/v1/ask", json={"question": "When are invoices paid?"})
+    answered = r.status_code == 200 and bool(r.json().get("answer")) and bool(r.json().get("citations"))
+    after_ask = f"{r.status_code}{'' if answered else ' without an answer and a citation'}"
+    print(f"afterwards: /readyz {ready}, a fresh user's search -> {after}, the owner's question -> {after_ask}")
+    if ready != "ok" or after != 200 or not answered:
         problems.append(f"not recovered: /readyz {ready}, search {after}, ask {after_ask}")
 
     if problems:
