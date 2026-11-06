@@ -507,8 +507,12 @@ Search embeds the query (API) and every chunk (`worker-index`, `reindex`) with o
 (`docker-compose.load.yml`: `STUCK_AFTER_S` 150 s, 2 attempts), uploads 600 small files from 40 users of one tenant
 (respecting the rate limits like the web app: waits `Retry-After` on 429), and waits until every file ends: the
 backlog must outlast `STUCK_AFTER_S` x `MAX_STAGE_ATTEMPTS` and still every file must end indexed, with no
-duplicates, the quota adding up and `delayed` shown while waiting. Exit 0 held, 1 broken, 2 inconclusive (drained too
-fast: raise `LOAD_FILES`). It restores the normal settings afterwards. About 20 minutes; not a test, not in CI.
+duplicates, the quota adding up and `delayed` shown while waiting. Held also needs proof the reconciler's backlog
+branch ran: Prometheus (`PROMETHEUS_URL`, default compose's `http://localhost:9090`) must show its `backlog` count
+above zero during the run. Exit 0 held, 1 broken (a file of this run didn't end indexed, a duplicate, the quota),
+2 inconclusive (the backlog drained too fast or no file waited in one status long enough: raise `LOAD_FILES`; or
+Prometheus has no answer). It restores the normal settings afterwards, however it ends. About 20 minutes; not a
+test, not in CI.
 
 **Measuring search quality:** `make search-eval` uploads a fixed corpus (12 short documents, English and German) into a fresh tenant and runs 22 queries with known answers per mode. Run it before and after changing the model, chunking or fusion. Baseline (2026-11-03, `multilingual-e5-small`):
 

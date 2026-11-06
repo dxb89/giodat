@@ -9,7 +9,7 @@ message (invariant 2: "an outage never fails a file", `progressed_past`). Then c
   - files showed `delayed` while they waited
   - a sample of files is searchable
 Runs against the stack started with docker-compose.load.yml (scaled-down thresholds; read from there).
-Held needs proof the backlog branch ran: the reconciler's `backlog` count (from Prometheus) above zero, `failed` zero.
+Held needs proof the backlog branch ran: the reconciler's `backlog` count (from Prometheus) above zero.
 Not a test: exit 0 = held, 1 = broken, 2 = inconclusive (no backlog past the threshold, or no Prometheus).
 """
 from __future__ import annotations
@@ -167,9 +167,8 @@ def main() -> int:
         except AssertionError:
             problems.append(f"{name} not found by search")
 
-    actions = reconciler_actions(int(time.time() - started) + 60)
-    if actions and actions.get("failed"):
-        problems.append(f"the reconciler failed {actions['failed']} file(s) during the run")
+    # all tenants' counts (the metric has no tenant): information, not a verdict; this run's files decide "broken"
+    actions = reconciler_actions(int(time.time() - started))
     print(f"drained {drained_s:.0f}s after the uploads (threshold {limit}s); "
           f"{len(delayed)} files seen delayed; used_bytes {used} of {sent_bytes} uploaded; reconciler: {actions}")
     if problems:
@@ -178,15 +177,15 @@ def main() -> int:
     if drained_s <= limit:
         print(f"INCONCLUSIVE: the backlog drained in {drained_s:.0f}s, within {limit}s: raise LOAD_FILES")
         return 2
-    if actions is None:
-        print(f"INCONCLUSIVE: Prometheus ({PROMETHEUS}) can't say whether the reconciler saw a backlog")
+    if not actions:   # no answer, or no reconciler series at all (not scraped, or it counted nothing)
+        print(f"INCONCLUSIVE: Prometheus ({PROMETHEUS}) shows no reconciler actions: is it scraping worker-reconciler?")
         return 2
     if not actions.get("backlog"):
         print("INCONCLUSIVE: no file sat in one status past STUCK_AFTER_S (the reconciler counted no backlog): "
               "raise LOAD_FILES")
         return 2
     print(f"HELD: a {drained_s:.0f}s backlog (over {limit}s; the reconciler classed waiting files as backlog "
-          f"{actions['backlog']} times, failed none) ended with every file indexed")
+          f"{actions['backlog']} times) ended with every file of this run indexed")
     return 0
 
 
