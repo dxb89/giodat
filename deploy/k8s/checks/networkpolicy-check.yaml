@@ -1,0 +1,30 @@
+# Proves the cluster enforces NetworkPolicies (README "Step 1"): web answers, client probes it and the internet.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: np-check
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: web, namespace: np-check, labels: {app: web}}
+spec:
+  containers:
+    - name: web
+      image: busybox:1.37
+      command: ["sh", "-c", "mkdir -p /www && echo hello > /www/index.html && httpd -f -p 8080 -h /www"]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: web, namespace: np-check}
+spec:
+  selector: {app: web}
+  ports: [{port: 8080}]
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: client, namespace: np-check, labels: {app: client}}
+spec:
+  containers:
+    - name: client
+      image: busybox:1.37
+      command: ["sleep", "3600"]

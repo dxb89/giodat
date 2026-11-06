@@ -1,0 +1,73 @@
+# Kubernetes practice sandbox (minikube)
+
+**Practice, not production.** A local cluster to learn Kubernetes on this project; Docker Compose stays the dev
+stack and what CI's stack tests use. Nothing here is supported or tested in CI yet. The rules still apply: the
+invariants in `CLAUDE.md` (credentials per service, the no-egress extractor of `docs/DESIGN_LOG.md` 28) hold here
+too.
+
+## Step 1: the cluster (done 2026-11-06)
+
+minikube v1.39 (rootless Docker driver, containerd), Kubernetes v1.37, Calico (it enforces NetworkPolicies; the
+extractor's isolation depends on that), add-ons ingress, metrics-server and dashboard.
+
+```bash
+# once per machine: local clusters need more inotify instances than Ubuntu's default 128 (else kube-proxy fails
+# with "too many open files" and Calico can't reach the API)
+printf 'fs.inotify.max_user_instances = 1024\nfs.inotify.max_user_watches = 524288\n' | sudo tee /etc/sysctl.d/99-inotify.conf
+sudo sysctl --system
+
+minikube config set rootless true && minikube config set driver docker
+minikube start -p giodat --container-runtime=containerd --cni=calico --cpus=4 --memory=10g
+minikube -p giodat addons enable ingress && minikube -p giodat addons enable metrics-server \
+  && minikube -p giodat addons enable dashboard
+```
+
+Stop the compose stack (`docker compose stop`) while you work here if memory is tight; `minikube -p giodat stop`
+pauses the cluster, `minikube -p giodat start` resumes it.
+
+**Check that NetworkPolicies are enforced** (proven 2026-11-06: with the deny policy the client reached nothing,
+not by name, not by IP, not the internet; without it, everything):
+
+```bash
+kubectl apply -f deploy/k8s/checks/networkpolicy-check.yaml
+kubectl -n np-check wait --for=condition=Ready pod/web pod/client
+kubectl -n np-check exec client -- wget -q -T 5 -O - http://web:8080/   # "hello"
+kubectl apply -f deploy/k8s/checks/networkpolicy-deny.yaml
+kubectl -n np-check exec client -- wget -q -T 5 -O - http://web:8080/   # fails: no egress, not even DNS
+kubectl delete namespace np-check
+```
+
+**Look around:** `kubectl get pods -A`, `kubectl describe pod <name> -n <ns>`, `kubectl logs <pod> -n <ns>`,
+`kubectl top pods -A` (metrics-server), `minikube -p giodat dashboard` (opens the web dashboard).
+
+## Step 2: the core (yours to try)
+
+Goal: the API answering `/readyz` in the cluster, on a migrated Postgres. Write the manifests in `deploy/k8s/base/`
+and apply them with `kubectl apply -k deploy/k8s/base` (Kustomize: a `kustomization.yaml` listing the files).
+
+1. **A namespace** `giodat`.
+2. **Postgres:** a StatefulSet (image `postgres:16`, a PersistentVolumeClaim for `/var/lib/postgresql/data`, the
+   owner's password from a Secret), a Service `postgres` on 5432, a readiness probe (`pg_isready`).
+3. **The schema:** a Job running `python -m giodat migrate` as the owner (compose: the `migrate` service), then one
+   creating the services' login (compose: `init-db-roles`: `giodat` in role `giodat_app`).
+4. **The API:** a Deployment (`python -m giodat api --port 8000`) with its environment from compose's `api` service
+   (`DATABASE_URL` as the `giodat` login, from a Secret; the rest may wait: Kafka, storage and Elasticsearch are
+   step 3, and `/readyz` only requires Postgres), liveness `/healthz` and readiness `/readyz` probes, a Service.
+5. **Check it:** `kubectl -n giodat port-forward svc/api 8000:8000`, then `curl localhost:8000/readyz`.
+
+**The image:** compose builds it; load it into the cluster (minikube doesn't see your Docker's images):
+
+```bash
+docker build -t giodat:dev . && minikube -p giodat image load giodat:dev
+# in the manifests: image: giodat:dev, imagePullPolicy: Never (it's only local)
+```
+
+Things to notice on the way: why a StatefulSet and not a Deployment for Postgres; what happens to the API's
+readiness while Postgres is down (`kubectl scale statefulset postgres --replicas=0`); how a Job differs from a pod.
+
+## Later steps
+
+3. The pipeline: Kafka, Redis, SeaweedFS, ClamAV, the embedder (with the model pre-loaded: `docs/RUNBOOK.md`
+   "Embedding service down"), the workers, and the extractor in its own pod with a NetworkPolicy of no egress and
+   ingress only from extract workers (DESIGN_LOG 28; the extractor's TCP transport is built then, STATUS).
+4. The web apps and an Ingress; `make e2e` against the cluster.
