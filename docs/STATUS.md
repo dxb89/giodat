@@ -50,6 +50,10 @@ The extractor over TCP (2026-11-06, DESIGN_LOG 28): unit tests run the service o
 in the minikube sandbox (`deploy/k8s`) an extract-worker pod got an extraction over TCP, any other pod timed out,
 and from inside the extractor DNS, the API, Postgres and the internet were all blocked. Compose still uses the Unix
 socket (`make e2e` 30, web 13, admin 5 on the rebuilt stack).
+A local model for ask (2026-11-07, `docker-compose.ollama.yml`, DESIGN_LOG 30): `ministral-3:3b` through Ollama
+answers in 12-40 s on this VM (idle), grounded and cited, and says so when the sources don't hold the answer; only
+the two APIs reach it (a worker can't resolve `ollama`), it can't reach the internet; the stack tests pass with it
+answering (`make e2e` 30, web 13, admin 5).
 Behaviour under overload (2026-11-07, `make load-probe`): 400 searches from 5 users over 64 connections answered
 186 x 200 and 214 x 429 (96 by the per-user or per-tenant limit, 118 by the per-IP limit), slowest 1.44 s, 429s at p95 0.59 s; 60
 questions from 3 users over 30 connections answered 15 x 200 (5 per user, as configured) and 45 x 429 by the per-user or
@@ -147,6 +151,8 @@ version); there is no "unlimited" value.
   all of `uploads-clean`, so a worker compromise could replace a scanned file that others download. With an
   `uploads-artifacts` bucket it would only read clean files. Touches the API's dedupe copy, index, deleter and existing
   artifacts (move, or read both during a transition).
+- **Answers carry Markdown** (a local model writes `**bold**`): the web app renders answers as text (security
+  class 10), so the asterisks show. Ask for plain text in the system prompt, or strip the markup before display.
 - **If others will open pull requests:** `e2e.yml`'s host-mode runner runs jobs as the VM's user with its Docker;
   move it to an isolated runner (a separate VM, or Docker-in-Docker) first. If `ci.yml`'s GitHub action clones keep
   breaking: mirror the actions in Gitea (`DEFAULT_ACTIONS_URL = self`).

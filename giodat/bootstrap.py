@@ -245,12 +245,14 @@ class Container:
 
     @cached_property
     def llm(self):
-        from .adapters.llm import AnthropicLLM, ExtractiveLLM
+        from .adapters.llm import AnthropicLLM, ExtractiveLLM, OllamaLLM
         s = self.settings
         if self.memory or s.llm_backend == "extractive":
             return ExtractiveLLM()
         if s.llm_backend == "anthropic":
             return AnthropicLLM(s.anthropic_api_key, s.anthropic_model, s.llm_max_tokens, s.llm_timeout_s)
+        if s.llm_backend == "ollama":
+            return OllamaLLM(s.ollama_url, s.ollama_model, s.llm_max_tokens, s.llm_timeout_s)
         raise ValueError(f"unknown LLM_BACKEND {s.llm_backend!r}")
 
     @cached_property

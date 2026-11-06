@@ -1,4 +1,5 @@
-"""LLM backends for ask (the LLM port): Claude over HTTPS, and an extractive fallback."""
+"""LLM backends for ask (the LLM port): Claude over HTTPS, a local model through Ollama, and an extractive
+fallback."""
 from __future__ import annotations
 
 import logging
@@ -50,6 +51,45 @@ class AnthropicLLM:
         return LLMResult(text=text.strip(), model=body.get("model", self.model),
                          input_tokens=int(usage.get("input_tokens", 0)),
                          output_tokens=int(usage.get("output_tokens", 0)))
+
+
+class OllamaLLM:
+    """A local model through Ollama's chat API (no key; the model runs on this machine or a sibling container).
+    The same system prompt and fenced sources as Claude, so the citation checks hold whichever model answers."""
+
+    name = "ollama"
+
+    def __init__(self, url: str, model: str, max_tokens: int = 800, timeout_s: float = 30, session: Any = None):
+        if not url.startswith(("http://", "https://")):
+            raise ValueError("OLLAMA_URL must be the Ollama server's http(s) URL for LLM_BACKEND=ollama")
+        if not model:
+            raise ValueError("OLLAMA_MODEL is required for LLM_BACKEND=ollama")
+        if session is None:
+            import requests
+            session = requests.Session()
+        self.url, self.model, self.max_tokens, self.timeout_s, self.http = \
+            url.rstrip("/") + "/api/chat", model, max_tokens, timeout_s, session
+
+    def answer(self, question: str, sources: Sequence[dict]) -> LLMResult:
+        try:
+            resp = self.http.post(self.url, timeout=self.timeout_s, headers={"content-type": "application/json"}, json={
+                "model": self.model, "stream": False, "options": {"num_predict": self.max_tokens},
+                "messages": [{"role": "system", "content": SYSTEM_PROMPT},
+                             {"role": "user", "content": build_prompt(question, sources)}],
+            })
+        except Exception as exc:  # network error / over the time budget
+            raise LLMUnavailable("the answer service is unavailable, try again") from exc
+        if resp.status_code >= 500:
+            raise LLMUnavailable("the answer service is busy, try again")
+        if resp.status_code >= 400:
+            # e.g. 404: the model isn't pulled; retrying won't help: say so in the logs, answer like an outage
+            log.error("local LLM refused: HTTP %s %s", resp.status_code, str(getattr(resp, "text", ""))[:500])
+            raise LLMUnavailable("the answer service is unavailable")
+        body = resp.json()
+        return LLMResult(text=str(body.get("message", {}).get("content", "")).strip(),
+                         model=body.get("model", self.model),
+                         input_tokens=int(body.get("prompt_eval_count", 0)),
+                         output_tokens=int(body.get("eval_count", 0)))
 
 
 class ExtractiveLLM:

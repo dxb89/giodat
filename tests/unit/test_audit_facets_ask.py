@@ -3,7 +3,7 @@
 import pytest
 from helpers import drain, make_docx, make_pdf, upload
 
-from giodat.adapters.llm import AnthropicLLM, ExtractiveLLM
+from giodat.adapters.llm import AnthropicLLM, ExtractiveLLM, OllamaLLM
 from giodat.ask import AskService
 from giodat.domain import Forbidden, User, ValidationError
 from giodat.ports import LLMResult, LLMUnavailable
@@ -294,6 +294,39 @@ def test_anthropic_overload_maps_to_503(session):
 def test_anthropic_requires_key():
     with pytest.raises(ValueError):
         AnthropicLLM("", "m", session=FakeSession())
+
+
+def test_ollama_request_and_response_parsing():
+    # a local model (Ollama's /api/chat): the same system prompt and fenced sources as Claude, so the citation
+    # checks hold whichever model answers
+    reply = {"model": "ministral-3:3b", "message": {"role": "assistant", "content": " Answer [1] "},
+             "prompt_eval_count": 120, "eval_count": 8}
+    s = FakeSession(FakeResp(200, reply))
+    llm = OllamaLLM("http://ollama:11434", "ministral-3:3b", max_tokens=300, timeout_s=90, session=s)
+    out = llm.answer("q", [{"n": 1, "filename": "f.txt", "page": 1, "text": "t"}])
+    assert (out.text, out.model, out.input_tokens, out.output_tokens) == ("Answer [1]", "ministral-3:3b", 120, 8)
+    call = s.calls[0]
+    assert call["url"] == "http://ollama:11434/api/chat" and call["timeout"] == 90
+    body = call["json"]
+    assert body["model"] == "ministral-3:3b" and body["stream"] is False and body["options"]["num_predict"] == 300
+    system, user = body["messages"]
+    assert system["role"] == "system" and "untrusted" in system["content"]
+    assert user["role"] == "user" and '<source id="1"' in user["content"]
+
+
+@pytest.mark.parametrize("session", [FakeSession(exc=TimeoutError("slow")), FakeSession(FakeResp(500, {})),
+                                     FakeSession(FakeResp(503, {})),
+                                     FakeSession(FakeResp(404, {"error": "model not found"}))])  # not pulled
+def test_ollama_failures_map_to_503(session):
+    with pytest.raises(LLMUnavailable):
+        OllamaLLM("http://ollama:11434", "ministral-3:3b", session=session).answer("q", [])
+
+
+@pytest.mark.parametrize("url, model", [("", "ministral-3:3b"), ("http://ollama:11434", ""),
+                                        ("ollama:11434", "ministral-3:3b")])
+def test_ollama_needs_a_url_and_a_model(url, model):
+    with pytest.raises(ValueError, match="OLLAMA"):
+        OllamaLLM(url, model, session=FakeSession())
 
 
 def test_llm_calls_are_capped_per_process_so_a_slow_llm_cant_take_every_thread(c):

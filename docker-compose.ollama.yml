@@ -1,0 +1,40 @@
+# Opt-in: ask answered by a local model through Ollama instead of Claude (LLM_BACKEND=ollama):
+#   docker compose -f docker-compose.yml -f docker-compose.ollama.yml up -d
+# The model lives in the ollama-models volume, seeded once from the host's Ollama (README "A local model"):
+# the container has no internet (its network is internal) and never downloads anything.
+# Only api and api-internal reach it (their own network), like credentials go only where they're needed (7b).
+x-local-llm: &local-llm
+  LLM_BACKEND: ollama
+  OLLAMA_URL: http://ollama:11434
+  OLLAMA_MODEL: ministral-3:3b
+  # a small model on this CPU answers one question at a time: one in flight per API process, the next asker gets
+  # 503 "busy" with Retry-After at once instead of waiting behind it; fewer passages keep the prompt short
+  ASK_MAX_CONCURRENT: "1"
+  ASK_MAX_CHUNKS: "3"
+  LLM_TIMEOUT_S: "90"       # ~2x an answer measured here (23-39 s idle, 63 s under load); a slower machine needs more
+
+services:
+  ollama:
+    image: ollama/ollama:0.40.11
+    restart: unless-stopped
+    environment:
+      OLLAMA_NUM_PARALLEL: "1"        # one answer at a time: the CPU can't do two faster than one after the other
+      OLLAMA_KEEP_ALIVE: "30m"        # keep the model loaded between questions (loading takes ~15 s)
+    volumes:
+      - ollama-models:/root/.ollama
+    networks: [llm]
+    # no ports: nothing outside the llm network reaches it
+
+  api:
+    environment: *local-llm
+    networks: [default, llm]
+  api-internal:
+    environment: *local-llm
+    networks: [default, llm]
+
+networks:
+  llm:
+    internal: true    # no route out: the model server can't reach the internet
+
+volumes:
+  ollama-models:

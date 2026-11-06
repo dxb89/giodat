@@ -1,4 +1,4 @@
-.PHONY: up down test test-fast lint typecheck check e2e search-eval load-ingest load-probe logs web-test web-e2e admin-e2e alerts-test lock migrate
+.PHONY: up down test test-fast lint typecheck check e2e search-eval load-ingest load-probe ollama-seed logs web-test web-e2e admin-e2e alerts-test lock migrate
 up: lock
 	docker compose up -d --build
 down:
@@ -23,6 +23,21 @@ load-ingest:    # behaviour under load (STATUS): a backlog past STUCK_AFTER_S x 
 load-probe:     # behaviour under load (STATUS): overloaded search/ask answer 429/503 fast, never 500 or time out; ~2 min
 	LLM_TIMEOUT_S=$$(docker compose exec -T api printenv LLM_TIMEOUT_S 2>/dev/null || echo 30) \
 	  E2E_API_URL=http://localhost:8000 PYTHONPATH=tests/e2e:tests:. uv run python tests/e2e/load_probe.py
+
+# the container has no internet: copy one model the host's Ollama pulled (its manifest and the blobs it lists)
+OLLAMA_STORE ?= /usr/share/ollama/.ollama/models
+OLLAMA_MODEL ?= ministral-3:3b
+ollama-seed:    # ask with a local model (docker-compose.ollama.yml): put the host's model into the container's volume
+	docker compose -f docker-compose.yml -f docker-compose.ollama.yml create ollama
+	docker run --rm --user 0 --entrypoint python -v $(OLLAMA_STORE):/src:ro -v giodat-dev_ollama-models:/root/.ollama \
+	  giodat-dev-api -c \
+	  'import json, pathlib, shutil, sys; name, tag = sys.argv[1].split(":"); src, dst = pathlib.Path("/src"), \
+	   pathlib.Path("/root/.ollama/models"); man = pathlib.Path("manifests/registry.ollama.ai/library", name, tag); \
+	   doc = json.loads((src / man).read_text()); (dst / man).parent.mkdir(parents=True, exist_ok=True); \
+	   shutil.copy(src / man, dst / man); (dst / "blobs").mkdir(exist_ok=True); \
+	   [shutil.copy(src / "blobs" / d.replace(":", "-"), dst / "blobs" / d.replace(":", "-")) \
+	    for d in [doc["config"]["digest"]] + [l["digest"] for l in doc["layers"]]]; print("seeded", sys.argv[1])' \
+	  $(OLLAMA_MODEL)
 
 search-eval:    # keyword vs vector vs hybrid on a fixed corpus (EN + DE); needs the stack, ~2 min
 	E2E_API_URL=http://localhost:8000 PYTHONPATH=tests/e2e:tests:. uv run python tests/e2e/search_quality.py

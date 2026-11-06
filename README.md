@@ -252,7 +252,13 @@ The slow steps of one search run in parallel on a bounded pool (`SEARCH_PARALLEL
   - The model is told never to follow instructions inside sources.
   - Citations pointing at sources that weren't sent are stripped.
   - `answer` is plain text: render it as text, never as HTML.
-- **Backends:** `LLM_BACKEND=anthropic` (Claude via the Messages API; set `ANTHROPIC_API_KEY`, optionally `ANTHROPIC_MODEL`), or `extractive` (default without a key; quotes the best-matching source sentences with citations, no LLM).
+- **Backends:** `LLM_BACKEND=anthropic` (Claude via the Messages API; set `ANTHROPIC_API_KEY`, optionally `ANTHROPIC_MODEL`), `ollama` (a local model, below), or `extractive` (default without a key; quotes the best-matching source sentences with citations, no LLM).
+- **A local model** (`docker-compose.ollama.yml`, opt-in): Ollama in its own container, on a network only the two
+  APIs join, with no route out. Pull the model on the host once (`ollama pull ministral-3:3b`; resumable), copy it
+  into the container's volume (`make ollama-seed`, only that model's files), then start the stack with
+  `docker compose -f docker-compose.yml -f docker-compose.ollama.yml up -d`. A small model on a CPU answers one
+  question at a time, so the overlay sets `ASK_MAX_CONCURRENT=1` (the next asker gets `503` busy with `Retry-After`
+  at once), `ASK_MAX_CHUNKS=3` (a shorter prompt) and an `LLM_TIMEOUT_S` measured on this machine.
 - **Cost control:** its own rate-limit group (`ask`: 10/min per user, 300/min per tenant by default). Upstream overload or timeouts, and every slot busy, return `503 llm_unavailable` with `Retry-After: 2`. At most `ASK_MAX_CONCURRENT` LLM calls run per API process (default: a quarter of `API_THREADS`, at most 16, so 16 with the default 64 threads); beyond that, `/v1/ask` answers `503 llm_unavailable` ("busy") at once. Each call holds an API thread for up to `LLM_TIMEOUT_S` (30 s), so without the cap a slow LLM would take every thread (`API_THREADS`, 64) and stall uploads, search and downloads. Set explicitly, it must stay below `API_THREADS` (checked at startup). Metrics: `giodat_ask_requests_total`, `giodat_llm_duration_seconds`, `giodat_llm_tokens_total`.
 
 ### Audit log
@@ -448,7 +454,8 @@ its own values in `docker-compose.yml`.
 | `API_DOCS_ENABLED` | `false` | serve `/docs`, `/redoc` and `/openapi.json` |
 | `METRICS_ON_API_PORT` | `false` | also serve `/metrics` on the API port (normally only on `METRICS_PORT`) |
 | `AUDIT_RECORD_SEARCHES` | `true` | record searches and asks in the audit log (usage counts searches from it) |
-| `LLM_BACKEND` | `extractive`, or `anthropic` when `ANTHROPIC_API_KEY` is set | what answers `ask`: Claude, or quoting the sources without an LLM |
+| `LLM_BACKEND` | `extractive`, or `anthropic` when `ANTHROPIC_API_KEY` is set | what answers `ask`: Claude, a local model through Ollama (`ollama`), or quoting the sources without an LLM |
+| `OLLAMA_URL` / `OLLAMA_MODEL` | `http://ollama:11434` / `ministral-3:3b` | the Ollama server and model for `LLM_BACKEND=ollama` (`docker-compose.ollama.yml`) |
 | `LLM_MAX_TOKENS` | 800 | maximum answer length from the LLM |
 
 ## Production swaps

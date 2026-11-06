@@ -249,9 +249,11 @@ class Settings:
     idempotency_ttl_s: int = 24 * 3600
 
     # ask your documents
-    llm_backend: str = "extractive"  # "anthropic" | "extractive" (no API key needed)
+    llm_backend: str = "extractive"  # "anthropic" | "ollama" (a local model) | "extractive" (no LLM at all)
     anthropic_api_key: str = field(default="", repr=False)  # a secret, or holds one: never printed
     anthropic_model: str = "claude-sonnet-5-5"
+    ollama_url: str = "http://ollama:11434"  # docker-compose.ollama.yml's service
+    ollama_model: str = "ministral-3:3b"
     llm_max_tokens: int = 800
     llm_timeout_s: float = 30.0
     # LLM calls in flight per API process; beyond it /v1/ask answers 503 at once. Each call holds
@@ -421,6 +423,8 @@ class Settings:
             llm_backend=_env("LLM_BACKEND", "anthropic" if os.environ.get("ANTHROPIC_API_KEY") else d.llm_backend),
             anthropic_api_key=_env("ANTHROPIC_API_KEY", d.anthropic_api_key),
             anthropic_model=_env("ANTHROPIC_MODEL", d.anthropic_model),
+            ollama_url=_env("OLLAMA_URL", d.ollama_url),
+            ollama_model=_env("OLLAMA_MODEL", d.ollama_model),
             llm_max_tokens=_env_int("LLM_MAX_TOKENS", d.llm_max_tokens),
             llm_timeout_s=float(_env("LLM_TIMEOUT_S", str(d.llm_timeout_s))),
             ask_max_concurrent=_env_int("ASK_MAX_CONCURRENT", d.ask_max_concurrent),
