@@ -114,6 +114,8 @@ class ErrorBody(BaseModel):
     message: str
 
 
+BUSY_RETRY_AFTER_S = "2"  # a 503 (overloaded, or the answer service busy): when to try again
+
 ERRORS: dict[int | str, dict[str, Any]] = {s: {"model": ErrorBody} for s in (400, 401, 403, 404, 409, 413, 429)}
 
 def headers_for(decision: Optional[Decision]) -> dict[str, str]:
@@ -279,6 +281,8 @@ def create_app(container: Container) -> FastAPI:
             headers = headers_for(exc.decision)
         elif isinstance(exc, Unauthorized):  # 403s (suspended etc.) carry no challenge
             headers = {"WWW-Authenticate": 'Bearer error="invalid_token"'}
+        elif isinstance(exc, LLMUnavailable):  # busy or the LLM down: say when to come back, like overload below
+            headers = {"Retry-After": BUSY_RETRY_AFTER_S}
         code = getattr(exc, "code", "error")  # every registered type has one
         return JSONResponse({"error": code, "message": str(exc)}, status_code=http_status(exc),
                             headers=headers)
@@ -302,7 +306,7 @@ def create_app(container: Container) -> FastAPI:
             # a dependency is slow/saturated: tell clients to back off and retry
             log.warning("dependency timeout on %s %s: %s", request.method, request.url.path, exc)
             return JSONResponse({"error": "unavailable", "message": "temporarily overloaded, retry"},
-                                status_code=503, headers={"Retry-After": "2"})
+                                status_code=503, headers={"Retry-After": BUSY_RETRY_AFTER_S})
         log.exception("unhandled error on %s %s", request.method, request.url.path)
         return JSONResponse({"error": "internal", "message": "internal server error"}, status_code=500)
 

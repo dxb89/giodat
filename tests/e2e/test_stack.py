@@ -125,6 +125,20 @@ class Client:
         raise AssertionError(f"search {q!r} never satisfied predicate; last={results}")
 
 
+def wait_ready(timeout_s: int = 900) -> None:
+    """Until /readyz says "ok" (every dependency answers, the model loaded): the load scripts start right after a
+    restart. Stricter than api_up below, which only needs the API to answer."""
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        try:
+            if requests.get(API + "/readyz", timeout=5).json().get("status") == "ok":
+                return
+        except (requests.RequestException, ValueError):
+            pass
+        time.sleep(5)
+    raise SystemExit("the stack never became ready")
+
+
 def token():
     return "z" + uuid.uuid4().hex[:10]  # unique word so runs don't interfere
 

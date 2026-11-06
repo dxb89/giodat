@@ -64,19 +64,6 @@ class PoliteClient(e2e.Client):
         return r
 
 
-def wait_ready(timeout_s: int = 900) -> None:
-    """The stack was just restarted with the load settings: wait until the API and every dependency answer."""
-    deadline = time.time() + timeout_s
-    while time.time() < deadline:
-        try:
-            if requests.get(e2e.API + "/readyz", timeout=5).json().get("status") == "ok":
-                return
-        except (requests.RequestException, ValueError):
-            pass
-        time.sleep(5)
-    raise SystemExit("the stack never became ready")
-
-
 def reconciler_actions(since: float) -> dict[str, int] | None:
     """What the reconciler did during the run (giodat_reconciler_actions_total), from Prometheus: the proof that
     waiting files were classed as a backlog, not lost. None if Prometheus can't say."""
@@ -101,7 +88,7 @@ def main() -> int:
         print("E2E_API_URL is not set (make load-ingest sets it)")
         return 1
     limit = threshold_s()
-    wait_ready()
+    e2e.wait_ready()
     tenant = f"tload{uuid.uuid4().hex[:10]}"
     users = [PoliteClient(tenant=tenant) for _ in range(USERS)]
     marker = f"ldmark{uuid.uuid4().hex[:10]}"   # one searchable word shared by this run's files

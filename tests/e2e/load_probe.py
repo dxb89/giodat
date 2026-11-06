@@ -5,10 +5,11 @@ Against the running stack, as it's configured: a fresh tenant with a few documen
 per-user limits (README "Rate limits": search 30, ask 5 at once per user) through many parallel connections, then a
 check that the stack is fine afterwards. Every answer must be 200, 429 or 503; rejections must carry Retry-After and
 come fast (they're decided before any work); nothing may take longer than the budget.
-Not a test: exit 0 = held, 1 = broken, 2 = inconclusive (no 429 at all: the bursts didn't overload anything).
+Not a test: exit 0 = held, 1 = broken, 2 = inconclusive (a burst reached no user's limit: it overloaded nothing).
 """
 from __future__ import annotations
 
+import os
 import statistics
 import sys
 import time
@@ -17,8 +18,10 @@ from concurrent.futures import ThreadPoolExecutor
 import requests
 import test_stack as e2e
 
-BUDGET_S = 10.0             # no answer may take longer (search and ask have their own time budgets inside it)
-REJECT_P95_S = 1.0          # 429s are decided before the work: 95% of them within this
+# no answer may take longer: search is bounded by ES_SEARCH_TIMEOUT_S (5 s) plus the work around it; an answer by the
+# LLM's own timeout (LLM_TIMEOUT_S, the API's setting: 30 s unless the stack sets another)
+BUDGET_S = {"search": 10.0, "ask": float(os.environ.get("LLM_TIMEOUT_S", "30")) + 10.0}
+REJECT_P95_S = 1.0          # rejections (429, 503 busy) are decided before the work: 95% of them within this
 BURSTS = [  # (endpoint, users, requests, parallel connections)
     ("search", 5, 400, 64),
     ("ask", 3, 60, 30),
@@ -30,27 +33,17 @@ DOCS = {
 }
 
 
-def wait_ready(timeout_s: int = 900) -> None:
-    deadline = time.time() + timeout_s
-    while time.time() < deadline:
-        try:
-            if requests.get(e2e.API + "/readyz", timeout=5).json().get("status") == "ok":
-                return
-        except (requests.RequestException, ValueError):
-            pass
-        time.sleep(5)
-    raise SystemExit("the stack never became ready")
-
-
 def one(user: e2e.Client, endpoint: str, n: int) -> tuple[str, float, str]:
     """One request: (outcome, seconds, detail). Outcome is the status code or the kind of failure."""
     started = time.monotonic()
+    timeout = BUDGET_S[endpoint] + 20   # past the budget, so a slow answer shows as slow, not as a client timeout
     try:
         if endpoint == "search":
-            r = requests.get(e2e.API + "/v1/search", headers=user.h, params={"q": f"invoice tender {n}"}, timeout=30)
+            r = requests.get(e2e.API + "/v1/search", headers=user.h, params={"q": f"invoice tender {n}"},
+                             timeout=timeout)
         else:
             r = requests.post(e2e.API + "/v1/ask", headers=user.h, json={"question": "When does the tender close?"},
-                              timeout=30)
+                              timeout=timeout)
     except requests.Timeout:
         return "timeout", time.monotonic() - started, ""
     except requests.RequestException as exc:
@@ -77,7 +70,7 @@ def main() -> int:
     if not e2e.API:
         print("E2E_API_URL is not set (make load-probe sets it)")
         return 1
-    wait_ready()
+    e2e.wait_ready()
     tenant = e2e.Client().tenant
     owner = e2e.Client(tenant=tenant)
     for name, data in DOCS.items():
@@ -86,6 +79,7 @@ def main() -> int:
 
     problems: list[str] = []
     rejected = 0
+    not_overloaded = []
     for i, (endpoint, users, total, parallel) in enumerate(BURSTS):
         if i:
             time.sleep(15)   # the per-IP bucket refills: each burst meets its own limits, not the last one's
@@ -103,25 +97,32 @@ def main() -> int:
         bad = [(o, round(t, 2), d) for o, t, d in results if o not in ("200", "429", "503")]
         if bad:
             problems.append(f"{endpoint}: {len(bad)} answers outside 200/429/503, e.g. {bad[:3]}")
-        slow = [round(t, 2) for _, t, _ in results if t > BUDGET_S]
+        slow = [round(t, 2) for _, t, _ in results if t > BUDGET_S[endpoint]]
         if slow:
-            problems.append(f"{endpoint}: {len(slow)} answers slower than {BUDGET_S:.0f}s (max {max(slow)}s)")
-        if by.get("429") and p95(by["429"]) > REJECT_P95_S:
-            problems.append(f"{endpoint}: rejections not fast: 429 p95 {p95(by['429']):.2f}s > {REJECT_P95_S}s")
+            problems.append(f"{endpoint}: {len(slow)} answers slower than {BUDGET_S[endpoint]:.0f}s (max {max(slow)}s)")
+        rejections = by.get("429", []) + by.get("503", [])
+        if rejections and p95(rejections) > REJECT_P95_S:
+            problems.append(f"{endpoint}: rejections not fast: p95 {p95(rejections):.2f}s > {REJECT_P95_S}s")
+        # this burst must have overloaded its own users' limits (not only the per-IP guard, not only another burst)
+        by_user_limit = sum(1 for o, _, d in results if o == "429" and d.startswith("rate limit exceeded"))
+        if not by_user_limit:
+            not_overloaded.append(endpoint)
         rejected += len(by.get("429", []))
 
     time.sleep(15)   # past the bursts' windows: a fresh user must be served again
     ready = requests.get(e2e.API + "/readyz", timeout=10).json().get("status")
-    after = e2e.Client(tenant=tenant).call("GET", "/v1/search", params={"q": "harbour"}).status_code
-    print(f"afterwards: /readyz {ready}, a fresh user's search -> {after}")
-    if ready != "ok" or after != 200:
-        problems.append(f"not recovered: /readyz {ready}, search {after}")
+    fresh = e2e.Client(tenant=tenant)
+    after = fresh.call("GET", "/v1/search", params={"q": "harbour"}).status_code
+    after_ask = fresh.call("POST", "/v1/ask", json={"question": "When are invoices paid?"}).status_code
+    print(f"afterwards: /readyz {ready}, a fresh user's search -> {after}, ask -> {after_ask}")
+    if ready != "ok" or after != 200 or after_ask != 200:
+        problems.append(f"not recovered: /readyz {ready}, search {after}, ask {after_ask}")
 
     if problems:
         print("BROKEN:\n  " + "\n  ".join(problems))
         return 1
-    if not rejected:
-        print("INCONCLUSIVE: no 429 at all: the bursts didn't overload anything (raise BURSTS)")
+    if not_overloaded:
+        print(f"INCONCLUSIVE: {', '.join(not_overloaded)}: no user's limit was reached (raise BURSTS)")
         return 2
     print(f"HELD: overload answered with {rejected} fast 429s (and 503s where busy), never a timeout or a 500; "
           "recovered afterwards")

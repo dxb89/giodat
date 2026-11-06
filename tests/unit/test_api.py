@@ -296,6 +296,18 @@ def test_search_filters_and_facets_over_http(c, api):
     assert api.get("/v1/search", params={"q": "kafka", "scope": "nope"}).status_code == 400
 
 
+def test_a_busy_answer_service_answers_503_and_says_when_to_retry(c, api):
+    # like the dependency-timeout 503: a client told "busy" learns when to come back (make load-probe checks it)
+    from giodat.ports import LLMUnavailable
+
+    def busy(*a, **k):
+        raise LLMUnavailable("the answer service is busy, try again")
+    c.ask.ask = busy
+    r = api.post("/v1/ask", json_body={"question": "When does the tender close?"})
+    assert r.status_code == 503 and r.json()["error"] == "llm_unavailable"
+    assert int(r.headers.get("retry-after", "0")) > 0
+
+
 def test_ask_over_http(c, api):
     _upload_http(c, api, "a.txt", DATA)
     r = api.post("/v1/ask", json_body={"question": "What about kafka and elasticsearch?"})
