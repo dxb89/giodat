@@ -67,7 +67,7 @@ queued → hashing → starting → uploading → completing → processing → 
 | `/shared` | Files shared with me |
 | `/files/[id]` | Status, download, upload new version (If-Match), versions (restore/delete), sharing, activity, delete |
 | `/search` | Hybrid search with type/owner facets, scope and date filters, highlighted snippets |
-| `/ask` | Ask-your-documents with citation chips linking to the cited page |
+| `/ask` | Ask-your-documents with citation chips linking to the cited page (waits up to `ASK_TIMEOUT_MS`, default 45 s: keep it above the API's `LLM_TIMEOUT_S`) |
 
 ## Not verified in this sandbox
 

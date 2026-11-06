@@ -258,7 +258,9 @@ The slow steps of one search run in parallel on a bounded pool (`SEARCH_PARALLEL
   into the container's volume (`make ollama-seed`, only that model's files), then start the stack with
   `docker compose -f docker-compose.yml -f docker-compose.ollama.yml up -d`. A small model on a CPU answers one
   question at a time, so the overlay sets `ASK_MAX_CONCURRENT=1` (the next asker gets `503` busy with `Retry-After`
-  at once), `ASK_MAX_CHUNKS=3` (a shorter prompt) and an `LLM_TIMEOUT_S` measured on this machine.
+  at once), `ASK_MAX_CHUNKS=3` (a shorter prompt) and an `LLM_TIMEOUT_S` measured on this machine. The user app's `ASK_TIMEOUT_MS`
+  (default 45 s) must stay above `LLM_TIMEOUT_S`, or a slow answer ends as a web-side timeout: the overlay sets 120 s
+  (`test_deploy_config.py` checks the order).
 - **Cost control:** its own rate-limit group (`ask`: 10/min per user, 300/min per tenant by default). Upstream overload or timeouts, and every slot busy, return `503 llm_unavailable` with `Retry-After: 2`. At most `ASK_MAX_CONCURRENT` LLM calls run per API process (default: a quarter of `API_THREADS`, at most 16, so 16 with the default 64 threads); beyond that, `/v1/ask` answers `503 llm_unavailable` ("busy") at once. Each call holds an API thread for up to `LLM_TIMEOUT_S` (30 s), so without the cap a slow LLM would take every thread (`API_THREADS`, 64) and stall uploads, search and downloads. Set explicitly, it must stay below `API_THREADS` (checked at startup). Metrics: `giodat_ask_requests_total`, `giodat_llm_duration_seconds`, `giodat_llm_tokens_total`.
 
 ### Audit log

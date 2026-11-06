@@ -35,6 +35,11 @@ def test_a_digest_that_isnt_sha256_hex_is_refused():
         seed_mod.blobs({"config": {"digest": D1}, "layers": [{"digest": "sha256:../../etc/passwd"}]})
 
 
+def test_a_file_that_isnt_an_ollama_manifest_is_refused_with_a_message():
+    with pytest.raises(SystemExit, match="not an Ollama manifest"):
+        seed_mod.blobs({"config": {"digest": D1}})
+
+
 def test_seeding_copies_the_models_manifest_and_only_its_blobs(tmp_path):
     src, dst = tmp_path / "src", tmp_path / "dst"
     man = src / "manifests/registry.ollama.ai/library/ministral-3/3b"

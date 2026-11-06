@@ -152,6 +152,10 @@ What it taught:
   `kafka` resolved. Nothing needs a start order if everything retries.
 - **ingress-nginx answers `/healthz` itself** for any unrouted host: test a route with a path only your app serves.
 
+A note on `config.yaml`: every app pod reads it, so a setting only the APIs may hold doesn't go there. For example,
+`LLM_BACKEND=anthropic` in it would stop every worker at start: workers have no `ANTHROPIC_API_KEY`, and the
+settings refuse that backend without one. Set it on the two APIs' Deployments.
+
 ## Later
 
 Not done here: Prometheus and the alerts; NetworkPolicies for the other services (only the extractor has one);

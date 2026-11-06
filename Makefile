@@ -8,7 +8,7 @@ test:          # memory + Postgres backends (temporary Postgres: TEST_DATABASE_U
 test-fast:     # in-memory backend only
 	GIODAT_TEST_BACKENDS=memory uv run pytest tests/unit tests/integration
 lint:          # ruff (rules in pyproject.toml); `uv run ruff check --fix ...` fixes import order etc.
-	uv run ruff check giodat tests adapter
+	uv run ruff check giodat tests adapter deploy
 typecheck:     # ty (pre-1.0; version pinned by uv.lock)
 	uv run ty check
 check: lint typecheck test

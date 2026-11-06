@@ -66,7 +66,7 @@ extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Path", "f
 python-version = "3.14"
 
 [tool.ty.src]
-include = ["giodat", "tests", "adapter"]
+include = ["giodat", "tests", "adapter", "deploy"]
 
 [tool.ty.analysis]
 # filer_pb2: adapter/, generated from filer.proto when its image is built

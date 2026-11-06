@@ -15,7 +15,7 @@ DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
 
 def manifest_path(model: str) -> Path:
-    """`name`, `name:tag` or `namespace/name:tag` -> its manifest under the models directory (tag defaults to latest)."""
+    """`name`, `name:tag` or `namespace/name:tag` -> its manifest under the models directory (tag: latest)."""
     name, _, tag = model.partition(":")
     namespace, _, short = name.rpartition("/")
     if not short or not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", short) or (tag and not re.fullmatch(r"[\w.-]+", tag)) \
@@ -26,7 +26,10 @@ def manifest_path(model: str) -> Path:
 
 def blobs(manifest: dict) -> list[str]:
     """The blob files a manifest lists; a digest that isn't sha256 hex would be a path, not a blob: refused."""
-    digests = [manifest["config"]["digest"]] + [layer["digest"] for layer in manifest["layers"]]
+    try:
+        digests = [manifest["config"]["digest"]] + [layer["digest"] for layer in manifest["layers"]]
+    except (KeyError, TypeError) as exc:
+        raise SystemExit(f"not an Ollama manifest (no {exc})") from exc
     bad = [d for d in digests if not DIGEST.fullmatch(d)]
     if bad:
         raise SystemExit(f"unexpected digests in the manifest: {bad[:3]}")
