@@ -50,6 +50,10 @@ The extractor over TCP (2026-11-06, DESIGN_LOG 28): unit tests run the service o
 in the minikube sandbox (`deploy/k8s`) an extract-worker pod got an extraction over TCP, any other pod timed out,
 and from inside the extractor DNS, the API, Postgres and the internet were all blocked. Compose still uses the Unix
 socket (`make e2e` 30, web 13, admin 5 on the rebuilt stack).
+Kubernetes practice sandbox (2026-11-06, `deploy/k8s`, minikube): the whole stack but Prometheus runs in the
+cluster and the unchanged stack tests pass against it through port-forwards (`make e2e` 30, web 13, admin 5); the
+Ingress exposes the public API and the two public web apps, not the operator console or api-internal. Practice, not
+production; not in CI.
 `e2e.yml` green (2026-11-06, `2079f95`, run by hand): API e2e 30, web 13, admin 5, about 9 minutes. It runs on a
 second runner in host mode (label `vm-host`, `~/gitea/host-runner`, a user service with the VM's uv and Node),
 borrows the dev stack (project `giodat-dev`, its volumes and loaded model) and leaves it stopped; it fetches

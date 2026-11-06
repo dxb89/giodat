@@ -1,12 +1,33 @@
-# Kustomize: `kubectl apply -k deploy/k8s/base` applies every resource below, in the giodat namespace.
+# Render and apply (the generators read the repo's own config files, outside this directory, hence the flag):
+#   kubectl kustomize --load-restrictor LoadRestrictionsNone deploy/k8s/base | kubectl apply -f -
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: giodat
 resources:
   - namespace.yaml
   - secrets.yaml
+  - config.yaml
   - postgres.yaml
+  - infra.yaml
   - migrate-job.yaml
   - db-login-job.yaml
+  - init-jobs.yaml
   - api.yaml
   - extractor.yaml
+  - workers.yaml
+  - web.yaml
+  - ingress.yaml
+# the repo's config files, the same ones compose mounts (one source of truth); kustomize adds a hash to each name,
+# so changing a file rolls the pods that use it
+configMapGenerator:
+  - name: seaweedfs-notification
+    files: [../../../seaweedfs/notification.toml]
+  - name: bucket-setup
+    files: [../../../seaweedfs/cors.json, ../../../seaweedfs/lifecycle.json, ../../../seaweedfs/quarantine-lifecycle.json]
+  - name: es-mapping
+    files: [../../../es/chunks-index.json]
+  - name: files-proxy
+    files: [../../../files-proxy/nginx.conf]
+secretGenerator:
+  - name: seaweedfs-identities       # holds every service's storage key: a Secret
+    files: [../../../seaweedfs/s3.json]

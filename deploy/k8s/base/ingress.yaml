@@ -1,0 +1,21 @@
+# One entry point (minikube's ingress-nginx), routed by hostname. Only what may face the internet: the public API,
+# the user app, the tenant console. Never the operator console or api-internal (invariant 11): they're reached from
+# inside (port-forward here, a staff network in production). A practice note: the web apps were built for
+# localhost origins (invariant 14), so a browser session still goes through the port-forwards (README); a real
+# deployment builds them with its own hostnames and puts storage behind its own Ingress host too.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: public
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: api.giodat.test
+      http:
+        paths: [{path: /, pathType: Prefix, backend: {service: {name: api, port: {number: 8000}}}}]
+    - host: app.giodat.test
+      http:
+        paths: [{path: /, pathType: Prefix, backend: {service: {name: web, port: {number: 3001}}}}]
+    - host: admin.giodat.test
+      http:
+        paths: [{path: /, pathType: Prefix, backend: {service: {name: admin-web, port: {number: 3000}}}}]

@@ -46,7 +46,7 @@ The API answers `/readyz` in the cluster on a migrated Postgres (`deploy/k8s/bas
 
 ```bash
 docker build -t giodat:dev . && minikube -p giodat image load giodat:dev
-kubectl apply -k deploy/k8s/base
+kubectl kustomize --load-restrictor LoadRestrictionsNone deploy/k8s/base | kubectl apply -f -
 kubectl -n giodat get pods                      # postgres-0 and api Running, migrate and db-login Completed
 kubectl -n giodat port-forward svc/api 8000:8000 &
 curl localhost:8000/readyz                      # 200, "degraded" until step 3 (only Postgres is required)
@@ -113,8 +113,46 @@ kubectl -n giodat run probe --image=giodat:dev --image-pull-policy=Never --resta
 kubectl -n giodat exec deploy/extractor -- python -c "import socket; socket.create_connection(('1.1.1.1', 443), 5)"
 ```
 
-## Later steps
+## Steps 3 and 4: the whole stack (done 2026-11-06)
 
-3. The pipeline: Kafka, Redis, SeaweedFS, ClamAV, the embedder (with the model pre-loaded: `docs/RUNBOOK.md`
-   "Embedding service down") and the workers (extract workers labelled `role: extract-worker`, see above).
-4. The web apps and an Ingress; `make e2e` against the cluster.
+Everything compose runs except Prometheus and its Kafka exporter: Kafka, Redis, Elasticsearch, SeaweedFS, ClamAV,
+the embedder (`infra.yaml`), the setup Jobs (`init-jobs.yaml`), both APIs (`api.yaml`), the workers and the
+storage-event adapter (`workers.yaml`), the web apps and the download proxy (`web.yaml`), an Ingress
+(`ingress.yaml`). Shared settings in one ConfigMap (`config.yaml`), credentials one Secret per service
+(`secrets.yaml`, invariant 7b); the repo's own config files (s3.json, nginx.conf, the ES mapping, bucket rules)
+through Kustomize generators, hence the flag:
+
+```bash
+docker compose stop                              # one stack at a time (memory, ports)
+docker build -t giodat:dev . && minikube -p giodat image load giodat:dev
+# once: the other images from the local Docker (nothing pulled over the network), e.g.
+#   docker tag giodat-dev-web:latest giodat-web:dev && minikube -p giodat image load giodat-web:dev
+# once: seed the embedder's and ClamAV's claims (models-embeddings-0, db-clamav-0) before their pods start: their
+#   downloads break on this network (docs/RUNBOOK.md "Embedding service down"); copied from compose's volumes
+kubectl kustomize --load-restrictor LoadRestrictionsNone deploy/k8s/base | kubectl apply -f -
+# the stack tests use compose's ports: forward them (the web apps' origins are baked in as localhost)
+for f in api:8000:8000 api-internal:8001:8000 admin-web:3000:3000 web:3001:3001 operator-web:3002:3000 \
+         seaweedfs:8333:8333 files-proxy:8334:8334; do
+  IFS=: read s l r <<< "$f"; kubectl -n giodat port-forward svc/$s $l:$r >/dev/null & done
+make e2e && make web-e2e && make admin-e2e
+```
+
+Verified 2026-11-06: `/readyz` "ok" with every dependency; `make e2e` 30, `make web-e2e` 13, `make admin-e2e` 5,
+unchanged tests (an upload goes through scan, extract over TCP to the isolated extractor, index and search). The
+Ingress routes `api.giodat.test`, `app.giodat.test`, `admin.giodat.test`; the operator console and the internal API
+answer 404 through it (invariant 11: never internet-facing).
+
+What it taught:
+- **A headless Service publishes only ready pods in DNS:** Kafka dials its own controller (`kafka:9093`) to become
+  ready, so it never did ("UnknownHostException: kafka") until `publishNotReadyAddresses: true`.
+- **Limits are real:** the embedder was OOM-killed at 2 GiB while loading (compose sets none): 3 GiB.
+- **Elasticsearch watches the disk:** past 90% used it places no shards (index "red", `/readyz` "degraded"); the
+  node shares the VM's disk, so loading ~8 GB of images pushed it over. `_cluster/allocation/explain` said so.
+- **Order comes from retries:** the Jobs ran 5-8 times while Kafka and storage came up; SeaweedFS restarted until
+  `kafka` resolved. Nothing needs a start order if everything retries.
+- **ingress-nginx answers `/healthz` itself** for any unrouted host: test a route with a path only your app serves.
+
+## Later
+
+Not done here: Prometheus and the alerts; NetworkPolicies for the other services (only the extractor has one);
+Helm or Kustomize overlays per environment; a real secret store.

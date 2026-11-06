@@ -1,6 +1,6 @@
 # The schema, as compose's `migrate` service: a Job runs a pod until it succeeds once (a Deployment would restart it
 # forever). No depends_on in Kubernetes: while Postgres isn't up yet, migrate fails and the Job retries with back-off.
-# ttlSecondsAfterFinished removes the finished Job, so the next `kubectl apply -k` creates it again and migrations run
+# ttlSecondsAfterFinished removes the finished Job, so the next apply creates it again and migrations run
 # on every apply (they're idempotent: applied ones are skipped). A Job's pod template can't be changed in place.
 apiVersion: batch/v1
 kind: Job

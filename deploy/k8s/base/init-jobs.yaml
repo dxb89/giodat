@@ -1,0 +1,87 @@
+# One-off setup, as compose's init-* services: each Job retries (back-off) until the service it needs answers, and
+# is safe to run again (topics --if-not-exists, buckets "|| true", the index only when the alias is missing).
+# Removed when finished (ttlSecondsAfterFinished), so the next apply runs them again, harmlessly.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: init-topics
+spec:
+  backoffLimit: 20
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: topics
+          image: apache/kafka:3.8.0
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c"]
+          args:
+            - |
+              set -e
+              for t in seaweedfs_filer s3-events files.uploaded files.scanned files.extracted files.deleted files.acl \
+                       files.dlq files.retry.10s files.retry.1m files.retry.3m files.retry.30s files.retry.2m files.retry.10m; do
+                /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists \
+                  --topic "$t" --partitions 3 --replication-factor 1
+              done
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: init-buckets
+spec:
+  backoffLimit: 20
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: buckets
+          image: amazon/aws-cli:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: AWS_DEFAULT_REGION, value: us-east-1}
+            - {name: AWS_ACCESS_KEY_ID, valueFrom: {secretKeyRef: {name: s3-setup, key: access-key}}}
+            - {name: AWS_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: s3-setup, key: secret-key}}}
+          command: ["sh", "-c"]
+          args:
+            - |
+              S3="aws --endpoint-url http://seaweedfs:8333"
+              $S3 s3 ls >/dev/null || exit 1                     # storage not up yet: the Job retries
+              for b in uploads-untrusted uploads-clean uploads-quarantine; do $S3 s3 mb "s3://$b" || true; done
+              $S3 s3api put-bucket-cors --bucket uploads-untrusted --cors-configuration file:///setup/cors.json || true
+              $S3 s3api put-bucket-lifecycle-configuration --bucket uploads-untrusted \
+                --lifecycle-configuration file:///setup/lifecycle.json || echo "no lifecycle rules: the housekeeping sweep"
+              $S3 s3api put-bucket-lifecycle-configuration --bucket uploads-quarantine \
+                --lifecycle-configuration file:///setup/quarantine-lifecycle.json || echo "no lifecycle rules: expire it another way"
+          volumeMounts: [{name: setup, mountPath: /setup, readOnly: true}]
+      volumes:
+        - {name: setup, configMap: {name: bucket-setup}}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: init-es
+spec:
+  backoffLimit: 20
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: index
+          image: curlimages/curl:latest
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c"]
+          args:
+            - |
+              # first start only: once `chunks` exists it may point elsewhere (reindex --swap)
+              if curl -sf http://elasticsearch:9200/_alias/chunks >/dev/null; then echo "alias chunks exists"; exit 0; fi
+              curl -sf http://elasticsearch:9200/ >/dev/null || exit 1     # not up yet: the Job retries
+              curl -sf -X PUT http://elasticsearch:9200/chunks-v1 -H 'Content-Type: application/json' \
+                -d @/setup/chunks-index.json || true
+              curl -sf -X POST http://elasticsearch:9200/_aliases -H 'Content-Type: application/json' \
+                -d '{"actions":[{"add":{"index":"chunks-v1","alias":"chunks"}}]}'
+          volumeMounts: [{name: setup, mountPath: /setup, readOnly: true}]
+      volumes:
+        - {name: setup, configMap: {name: es-mapping}}

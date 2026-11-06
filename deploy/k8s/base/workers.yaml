@@ -1,0 +1,263 @@
+# The pipeline's workers, as compose: each its own Deployment (scale one stage alone) with only its own storage key
+# (invariant 7b: relay, retrier and acl get none). worker-extract wears the label the extractor's NetworkPolicy
+# admits and reaches it over TCP (DESIGN_LOG 28). No probes: they serve no HTTP; a crash restarts the container,
+# and the reconciler counts a stage's outage (outage.py). Generated from one template: change them together.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker-finalizer
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: worker-finalizer}}
+  template:
+    metadata: {labels: {app: worker-finalizer}}
+    spec:
+      securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
+      containers:
+        - name: worker-finalizer
+          image: giodat:dev
+          imagePullPolicy: Never
+          command: ["python", "-m", "giodat", "worker", "finalizer"]
+          envFrom: [{configMapRef: {name: app-config}}]
+          env:
+            - {name: DATABASE_URL, valueFrom: {secretKeyRef: {name: app-db, key: url}}}
+            - {name: S3_ACCESS_KEY, valueFrom: {secretKeyRef: {name: s3-finalizer, key: access-key}}}
+            - {name: S3_SECRET_KEY, valueFrom: {secretKeyRef: {name: s3-finalizer, key: secret-key}}}
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker-relay
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: worker-relay}}
+  template:
+    metadata: {labels: {app: worker-relay}}
+    spec:
+      securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
+      containers:
+        - name: worker-relay
+          image: giodat:dev
+          imagePullPolicy: Never
+          command: ["python", "-m", "giodat", "relay"]
+          envFrom: [{configMapRef: {name: app-config}}]
+          env:
+            - {name: DATABASE_URL, valueFrom: {secretKeyRef: {name: app-db, key: url}}}
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker-retrier
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: worker-retrier}}
+  template:
+    metadata: {labels: {app: worker-retrier}}
+    spec:
+      securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
+      containers:
+        - name: worker-retrier
+          image: giodat:dev
+          imagePullPolicy: Never
+          command: ["python", "-m", "giodat", "retrier"]
+          envFrom: [{configMapRef: {name: app-config}}]
+          env:
+            - {name: DATABASE_URL, valueFrom: {secretKeyRef: {name: app-db, key: url}}}
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker-reconciler
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: worker-reconciler}}
+  template:
+    metadata: {labels: {app: worker-reconciler}}
+    spec:
+      securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
+      containers:
+        - name: worker-reconciler
+          image: giodat:dev
+          imagePullPolicy: Never
+          command: ["python", "-m", "giodat", "reconciler", "--interval", "15"]
+          envFrom: [{configMapRef: {name: app-config}}]
+          env:
+            - {name: DATABASE_URL, valueFrom: {secretKeyRef: {name: app-db, key: url}}}
+            - {name: S3_ACCESS_KEY, valueFrom: {secretKeyRef: {name: s3-finalizer, key: access-key}}}
+            - {name: S3_SECRET_KEY, valueFrom: {secretKeyRef: {name: s3-finalizer, key: secret-key}}}
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker-acl
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: worker-acl}}
+  template:
+    metadata: {labels: {app: worker-acl}}
+    spec:
+      securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
+      containers:
+        - name: worker-acl
+          image: giodat:dev
+          imagePullPolicy: Never
+          command: ["python", "-m", "giodat", "worker", "acl"]
+          envFrom: [{configMapRef: {name: app-config}}]
+          env:
+            - {name: DATABASE_URL, valueFrom: {secretKeyRef: {name: app-db, key: url}}}
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker-housekeeping
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: worker-housekeeping}}
+  template:
+    metadata: {labels: {app: worker-housekeeping}}
+    spec:
+      securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
+      containers:
+        - name: worker-housekeeping
+          image: giodat:dev
+          imagePullPolicy: Never
+          command: ["python", "-m", "giodat", "housekeeping", "--interval", "3600"]
+          envFrom: [{configMapRef: {name: app-config}}]
+          env:
+            - {name: DATABASE_URL, valueFrom: {secretKeyRef: {name: app-db, key: url}}}
+            - {name: S3_ACCESS_KEY, valueFrom: {secretKeyRef: {name: s3-finalizer, key: access-key}}}
+            - {name: S3_SECRET_KEY, valueFrom: {secretKeyRef: {name: s3-finalizer, key: secret-key}}}
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker-scan
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: worker-scan}}
+  template:
+    metadata: {labels: {app: worker-scan}}
+    spec:
+      securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
+      containers:
+        - name: worker-scan
+          image: giodat:dev
+          imagePullPolicy: Never
+          command: ["python", "-m", "giodat", "worker", "scan"]
+          envFrom: [{configMapRef: {name: app-config}}]
+          env:
+            - {name: DATABASE_URL, valueFrom: {secretKeyRef: {name: app-db, key: url}}}
+            - {name: S3_ACCESS_KEY, valueFrom: {secretKeyRef: {name: s3-scan, key: access-key}}}
+            - {name: S3_SECRET_KEY, valueFrom: {secretKeyRef: {name: s3-scan, key: secret-key}}}
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker-extract
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: worker-extract}}
+  template:
+    metadata: {labels: {app: worker-extract, role: extract-worker}}
+    spec:
+      securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
+      containers:
+        - name: worker-extract
+          image: giodat:dev
+          imagePullPolicy: Never
+          command: ["python", "-m", "giodat", "worker", "extract"]
+          envFrom: [{configMapRef: {name: app-config}}]
+          env:
+            - {name: DATABASE_URL, valueFrom: {secretKeyRef: {name: app-db, key: url}}}
+            - {name: S3_ACCESS_KEY, valueFrom: {secretKeyRef: {name: s3-extract, key: access-key}}}
+            - {name: S3_SECRET_KEY, valueFrom: {secretKeyRef: {name: s3-extract, key: secret-key}}}
+            - {name: EXTRACT_SOCKET, value: "tcp://extractor:9000"}
+            - {name: OCR, value: tesseract}
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker-index
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: worker-index}}
+  template:
+    metadata: {labels: {app: worker-index}}
+    spec:
+      securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
+      containers:
+        - name: worker-index
+          image: giodat:dev
+          imagePullPolicy: Never
+          command: ["python", "-m", "giodat", "worker", "index"]
+          envFrom: [{configMapRef: {name: app-config}}]
+          env:
+            - {name: DATABASE_URL, valueFrom: {secretKeyRef: {name: app-db, key: url}}}
+            - {name: S3_ACCESS_KEY, valueFrom: {secretKeyRef: {name: s3-index, key: access-key}}}
+            - {name: S3_SECRET_KEY, valueFrom: {secretKeyRef: {name: s3-index, key: secret-key}}}
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker-deleter
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: worker-deleter}}
+  template:
+    metadata: {labels: {app: worker-deleter}}
+    spec:
+      securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
+      containers:
+        - name: worker-deleter
+          image: giodat:dev
+          imagePullPolicy: Never
+          command: ["python", "-m", "giodat", "worker", "deleter"]
+          envFrom: [{configMapRef: {name: app-config}}]
+          env:
+            - {name: DATABASE_URL, valueFrom: {secretKeyRef: {name: app-db, key: url}}}
+            - {name: S3_ACCESS_KEY, valueFrom: {secretKeyRef: {name: s3-deleter, key: access-key}}}
+            - {name: S3_SECRET_KEY, valueFrom: {secretKeyRef: {name: s3-deleter, key: secret-key}}}
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+---
+# The storage-event adapter (adapter/): SeaweedFS filer events -> S3-style events on Kafka, as compose
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: s3-event-adapter
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: s3-event-adapter}}
+  template:
+    metadata: {labels: {app: s3-event-adapter}}
+    spec:
+      securityContext: {seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: adapter
+          image: giodat-adapter:dev
+          imagePullPolicy: Never
+          env:
+            - {name: KAFKA_BOOTSTRAP, value: "kafka:9092"}
+            - {name: IN_TOPIC, value: seaweedfs_filer}
+            - {name: OUT_TOPIC, value: s3-events}
+            - {name: WATCH_BUCKET, value: uploads-untrusted}
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}

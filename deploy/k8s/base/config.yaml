@@ -1,0 +1,42 @@
+# Settings every app service shares (compose: x-app-env), minus credentials: those are Secrets (secrets.yaml),
+# one per service (invariant 7b). Pods take them all with envFrom; a service's own extras are set on it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+data:
+  API_DOCS_ENABLED: "true"
+  API_THREADS: "64"
+  CLAMD_HOST: "clamav"
+  DB_POOL_MAX: "10"
+  DB_POOL_TIMEOUT_S: "5"
+  DB_STATEMENT_TIMEOUT_MS: "5000"
+  EMBEDDER: "http"
+  EMBEDDING_DIMS: "384"
+  EMBEDDING_DOCUMENT_PREFIX: "passage: "
+  EMBEDDING_MODEL: "intfloat/multilingual-e5-small"
+  EMBEDDING_QUERY_PREFIX: "query: "
+  EMBEDDING_URL: "http://embeddings:80"
+  EMBED_BUDGET_S: "180"
+  ES_SEARCH_TIMEOUT_S: "5"
+  ES_URL: "http://elasticsearch:9200"
+  EXTRACT_MEM_BYTES: "1073741824"
+  EXTRACT_TIMEOUT_S: "60"
+  KAFKA_BOOTSTRAP: "kafka:9092"
+  LOG_FORMAT: "json"
+  MAX_FILE_BYTES: "25000000"
+  METRICS_PORT: "9100"
+  MULTIPART_THRESHOLD: "8388608"
+  OCR_BUDGET_S: "180"
+  PART_SIZE: "5242880"
+  RATE_LIMIT_BACKEND: "redis"
+  RATE_LIMIT_FAIL_OPEN: "true"
+  RECONCILE_AFTER_S: "30"
+  REDIS_URL: "redis://redis:6379/0"
+  RETRY_TIERS: "10s,1m,3m"
+  S3_DOWNLOAD_ENDPOINT: "http://localhost:8334"
+  S3_ENDPOINT: "http://seaweedfs:8333"
+  S3_PUBLIC_ENDPOINT: "http://localhost:8333"
+  S3_SIGN_CHECKSUM: "false"
+  STUCK_AFTER_S: "300"
+  TRUSTED_PROXIES: "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"

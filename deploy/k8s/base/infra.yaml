@@ -1,0 +1,227 @@
+# The shared infrastructure, as compose runs it. Stateful ones are StatefulSets with a claim each (their data
+# survives a pod restart); Redis holds only rate-limit counters and runs as a Deployment. Images come from the
+# local Docker (minikube image load): imagePullPolicy IfNotPresent, nothing is pulled over the network.
+# --- Kafka: one KRaft node (broker and controller), as compose -------------------------------------------------
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka
+spec:
+  clusterIP: None                     # headless: "kafka" is the pod itself, which is what it advertises
+  # list the pod in DNS before it's ready: Kafka dials its own controller (kafka:9093) to become ready, and a headless
+  # Service normally publishes only ready pods (a chicken-and-egg: "UnknownHostException: kafka")
+  publishNotReadyAddresses: true
+  selector: {app: kafka}
+  ports:
+    - {name: broker, port: 9092}
+    - {name: controller, port: 9093}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: kafka
+spec:
+  serviceName: kafka
+  replicas: 1
+  selector: {matchLabels: {app: kafka}}
+  template:
+    metadata: {labels: {app: kafka}}
+    spec:
+      securityContext: {seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: kafka
+          image: apache/kafka:3.8.0
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: KAFKA_NODE_ID, value: "1"}
+            - {name: KAFKA_PROCESS_ROLES, value: "broker,controller"}
+            - {name: KAFKA_LISTENERS, value: "INTERNAL://:9092,CONTROLLER://:9093"}
+            - {name: KAFKA_ADVERTISED_LISTENERS, value: "INTERNAL://kafka:9092"}   # what clients are told to dial
+            - {name: KAFKA_LISTENER_SECURITY_PROTOCOL_MAP, value: "INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT"}
+            - {name: KAFKA_INTER_BROKER_LISTENER_NAME, value: INTERNAL}
+            - {name: KAFKA_CONTROLLER_LISTENER_NAMES, value: CONTROLLER}
+            - {name: KAFKA_CONTROLLER_QUORUM_VOTERS, value: "1@kafka:9093"}
+            - {name: KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR, value: "1"}
+            - {name: KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR, value: "1"}
+            - {name: KAFKA_TRANSACTION_STATE_LOG_MIN_ISR, value: "1"}
+            - {name: KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS, value: "0"}
+          readinessProbe:
+            exec: {command: ["sh", "-c", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]}
+            periodSeconds: 10
+            timeoutSeconds: 10
+          resources: {requests: {cpu: 100m, memory: 512Mi}, limits: {memory: 1536Mi}}
+          volumeMounts: [{name: data, mountPath: /var/lib/kafka/data}]
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 2Gi}}}
+---
+# --- Redis: rate-limit counters only (no persistence, as compose) -----------------------------------------------
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+spec:
+  selector: {app: redis}
+  ports: [{port: 6379}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: redis}}
+  template:
+    metadata: {labels: {app: redis}}
+    spec:
+      securityContext: {seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          imagePullPolicy: IfNotPresent
+          args: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "volatile-ttl"]
+          readinessProbe: {exec: {command: ["redis-cli", "ping"]}, periodSeconds: 5}
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 320Mi}}
+---
+# --- Elasticsearch: one node, security off (dev), a 1 GiB heap as compose ---------------------------------------
+apiVersion: v1
+kind: Service
+metadata:
+  name: elasticsearch
+spec:
+  selector: {app: elasticsearch}
+  ports: [{port: 9200}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: elasticsearch
+spec:
+  serviceName: elasticsearch
+  replicas: 1
+  selector: {matchLabels: {app: elasticsearch}}
+  template:
+    metadata: {labels: {app: elasticsearch}}
+    spec:
+      securityContext: {seccompProfile: {type: RuntimeDefault}, fsGroup: 1000}   # the data volume writable by ES's user
+      containers:
+        - name: elasticsearch
+          image: docker.elastic.co/elasticsearch/elasticsearch:8.15.0
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: discovery.type, value: single-node}
+            - {name: xpack.security.enabled, value: "false"}
+            - {name: ES_JAVA_OPTS, value: "-Xms1g -Xmx1g"}
+          readinessProbe:
+            httpGet: {path: /_cluster/health, port: 9200}
+            periodSeconds: 10
+          resources: {requests: {cpu: 200m, memory: 1536Mi}, limits: {memory: 2Gi}}
+          volumeMounts: [{name: data, mountPath: /usr/share/elasticsearch/data}]
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 4Gi}}}
+---
+# --- SeaweedFS: S3 (8333), its filer publishes upload events to Kafka (notification.toml) -----------------------
+apiVersion: v1
+kind: Service
+metadata:
+  name: seaweedfs
+spec:
+  selector: {app: seaweedfs}
+  ports: [{name: s3, port: 8333}, {name: filer, port: 8888}, {name: master, port: 9333}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: seaweedfs
+spec:
+  serviceName: seaweedfs
+  replicas: 1
+  selector: {matchLabels: {app: seaweedfs}}
+  template:
+    metadata: {labels: {app: seaweedfs}}
+    spec:
+      securityContext: {seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: seaweedfs
+          image: chrislusf/seaweedfs:latest
+          imagePullPolicy: IfNotPresent
+          args: ["server", "-dir=/data", "-filer", "-s3", "-s3.config=/etc/seaweedfs/s3.json", "-master.volumeSizeLimitMB=64"]
+          readinessProbe: {tcpSocket: {port: 8333}, periodSeconds: 5}
+          resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 1Gi}}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: identities, mountPath: /etc/seaweedfs/s3.json, subPath: s3.json, readOnly: true}
+            - {name: notification, mountPath: /etc/seaweedfs/notification.toml, subPath: notification.toml, readOnly: true}
+      volumes:
+        - {name: identities, secret: {secretName: seaweedfs-identities}}   # the per-service keys: a Secret, not a ConfigMap
+        - {name: notification, configMap: {name: seaweedfs-notification}}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 4Gi}}}
+---
+# --- ClamAV: its signature database on a claim, seeded from the dev stack (a fresh download breaks on this network);
+# freshclam then only fetches small updates -------------------------------------------------------------------------
+apiVersion: v1
+kind: Service
+metadata:
+  name: clamav
+spec:
+  selector: {app: clamav}
+  ports: [{port: 3310}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: clamav
+spec:
+  serviceName: clamav
+  replicas: 1
+  selector: {matchLabels: {app: clamav}}
+  template:
+    metadata: {labels: {app: clamav}}
+    spec:
+      securityContext: {seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: clamav
+          image: clamav/clamav:stable
+          imagePullPolicy: IfNotPresent
+          readinessProbe: {tcpSocket: {port: 3310}, periodSeconds: 10, failureThreshold: 60}   # loading signatures takes minutes
+          resources: {requests: {cpu: 100m, memory: 1Gi}, limits: {memory: 2Gi}}
+          volumeMounts: [{name: db, mountPath: /var/lib/clamav}]
+  volumeClaimTemplates:
+    - metadata: {name: db}
+      spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}
+---
+# --- The embedder: its model on a claim, seeded from the dev stack (docs/RUNBOOK.md "Embedding service down") -----
+apiVersion: v1
+kind: Service
+metadata:
+  name: embeddings
+spec:
+  selector: {app: embeddings}
+  ports: [{port: 80}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: embeddings
+spec:
+  serviceName: embeddings
+  replicas: 1
+  selector: {matchLabels: {app: embeddings}}
+  template:
+    metadata: {labels: {app: embeddings}}
+    spec:
+      securityContext: {seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: embeddings
+          image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.4
+          imagePullPolicy: IfNotPresent
+          args: ["--model-id", "intfloat/multilingual-e5-small", "--revision", "614241f622f53c4eeff9890bdc4f31cfecc418b3"]
+          readinessProbe: {httpGet: {path: /health, port: 80}, periodSeconds: 10, failureThreshold: 60}
+          resources: {requests: {cpu: 200m, memory: 1Gi}, limits: {memory: 3Gi}}   # 2Gi was OOM-killed while loading
+          volumeMounts: [{name: models, mountPath: /data}]
+  volumeClaimTemplates:
+    - metadata: {name: models}
+      spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 2Gi}}}
