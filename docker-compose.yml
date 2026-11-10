@@ -294,8 +294,11 @@ services:
         (umask 077; printf 'user = "elastic:%s"\n' "$$ELASTIC_PASSWORD" > /tmp/es.cfg)
         es() { curl -sf -K /tmp/es.cfg -H 'Content-Type: application/json' "$$@"; }
         # the roles from es/roles.json (the kind lab's Terraform reads the same file), then one user per job
-        printf '{"roles": %s}' "$$(cat /roles.json)" | es -X POST http://elasticsearch:9200/_security/role -d @- >/dev/null
-        for u in search index acl deleter admin; do
+        # (the bulk API answers 200 even when a role fails: it lists failures under "errors")
+        r=$$(printf '{"roles": %s}' "$$(cat /roles.json)" | es -X POST http://elasticsearch:9200/_security/role -d @-)
+        case "$$r" in *'"errors"'*) echo "roles failed: $$r"; exit 1;; esac
+        # the users: one per ES_PW_<NAME> above (the test checks they match es/roles.json)
+        for u in $$(env | sed -n 's/^ES_PW_\([A-Z]*\)=.*/\1/p' | tr A-Z a-z); do
           pw=$$(printenv "ES_PW_$$(echo "$$u" | tr a-z A-Z)")
           printf '{"password": "%s", "roles": ["giodat_%s"]}' "$$pw" "$$u" \
             | es -X PUT "http://elasticsearch:9200/_security/user/giodat-$$u" -d @- >/dev/null

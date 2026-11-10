@@ -430,7 +430,7 @@ its own values in `docker-compose.yml`.
 | `ES_URL` | `http://localhost:9200` | Elasticsearch |
 | `ES_INDEX_ALIAS` | `chunks` | the alias searches and writes go through (`reindex --swap` moves it) |
 | `ES_CA_CERT` | empty | the CA file Elasticsearch's certificate is checked against, for an `https://` `ES_URL` with a private CA (the kind lab's ECK); empty: the system's CAs. Checked at start: the file must exist |
-| `ES_USERNAME`, `ES_PASSWORD` | empty | this service's own Elasticsearch user, when Elasticsearch has security on (the kind lab's ECK cluster; compose runs it off): set both or neither, each service its own user with only the rights it needs |
+| `ES_USERNAME`, `ES_PASSWORD` | empty | this service's own Elasticsearch user, (Elasticsearch has security on: compose's users come from `init-es`, the kind lab's from Terraform): set both or neither, each service its own user with only the rights it needs |
 | `ES_TIMEOUT_S` | 30 | timeout for index writes and deletes (workers); searches use `ES_SEARCH_TIMEOUT_S` |
 | `REDIS_URL` | `redis://localhost:6379/0` | Redis, for rate limits |
 | `RATE_LIMIT_BACKEND` | `redis` | `redis`, `memory` (per process) or `off` |

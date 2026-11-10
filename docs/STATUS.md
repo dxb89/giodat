@@ -82,7 +82,8 @@ security on (DESIGN_LOG 33): one user per job, checked (no password 401; each us
 the stack tests pass, `reindex` works as the admin user. TLS on its HTTP since (ECK's CA, `ES_CA_CERT`): plain
 HTTP and an untrusted CA refused, the stack tests and `reindex` pass over it. Compose's Elasticsearch has security
 on too (plain HTTP; the users and roles from the same `es/roles.json`, created by `init-es`): no password 401, each
-user refused outside its job. Practice, not production; not in CI.
+user refused outside its job (compose's stack tests, and so `e2e.yml`, run with it). The kind lab: practice, not
+production; not in CI.
 `e2e.yml` green (2026-11-06, `2079f95`, run by hand): API e2e 30, web 13, admin 5, about 9 minutes. It runs on a
 second runner in host mode (label `vm-host`, `~/gitea/host-runner`, a user service with the VM's uv and Node),
 borrows the dev stack (project `giodat-dev`, its volumes and loaded model) and leaves it stopped; it fetches
