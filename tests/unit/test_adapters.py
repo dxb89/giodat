@@ -347,6 +347,15 @@ from giodat.ports import FacetBucket  # noqa: E402
 FILTERS = {"tenant_id": "acme", "principal": "alice"}
 
 
+def test_es_requests_carry_the_services_credentials_when_given():
+    import requests
+    def auth_header(index):
+        return index.http.prepare_request(requests.Request("GET", "http://es:9200/chunks")).headers.get("Authorization")
+    assert auth_header(ElasticIndex("http://es:9200", "chunks", auth=("giodat-search", "pw"))) == \
+        "Basic Z2lvZGF0LXNlYXJjaDpwdw=="                              # base64("giodat-search:pw")
+    assert auth_header(ElasticIndex("http://es:9200", "chunks")) is None   # security off: no header
+
+
 def test_es_bulk_ndjson():
     s = FakeSession({"errors": False, "items": []})
     ElasticIndex("http://es:9200/", "chunks", session=s).bulk_index([{"_id": "a:1:0", "text": "hi"}])

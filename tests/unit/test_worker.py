@@ -265,6 +265,17 @@ def test_an_unusable_llm_setting_stops_the_process_at_start(bad, match):
         Settings(**bad)
 
 
+@pytest.mark.parametrize("half", [{"es_username": "giodat-search"}, {"es_password": "x" * 32}])
+def test_elasticsearch_credentials_come_as_a_pair(half):
+    with pytest.raises(ValueError, match="ES_USERNAME and ES_PASSWORD"):
+        Settings(**half)
+
+
+def test_the_elasticsearch_password_is_never_printed():
+    s = Settings(es_username="giodat-search", es_password="hunter2-but-longer")
+    assert "hunter2" not in repr(s) and "giodat-search" in repr(s)
+
+
 def test_retry_settings_parsing_and_validation():
     assert [(t.topic, t.delay_s) for t in parse_retry_tiers("30s, 2m,1h")] == [
         ("files.retry.30s", 30), ("files.retry.2m", 120), ("files.retry.1h", 3600)]

@@ -105,7 +105,8 @@ class Container:
         s = self.settings
         return ElasticIndex(s.es_url, s.es_index_alias, refresh=os.environ.get("ES_REFRESH", "false"),
                             timeout=s.es_timeout_s, search_timeout=s.es_search_timeout_s,
-                            route_by_tenant=s.es_route_by_tenant)
+                            route_by_tenant=s.es_route_by_tenant,
+                            auth=(s.es_username, s.es_password) if s.es_username else None)
 
     @cached_property
     def authenticator(self):

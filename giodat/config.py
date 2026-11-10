@@ -179,6 +179,9 @@ class Settings:
     database_url: str = field(default="postgresql://postgres:dev@localhost:5432/search", repr=False)
     es_url: str = "http://localhost:9200"
     es_index_alias: str = "chunks"
+    # this service's own Elasticsearch user (invariant 7b); both empty when security is off (compose)
+    es_username: str = ""
+    es_password: str = field(default="", repr=False)  # a secret, or holds one: never printed
     clamd_host: str = "localhost"
     clamd_port: int = 3310
     upload_method: str = "post"  # "post" (size-enforcing policy) | "put" (stores without POST policy)
@@ -297,6 +300,8 @@ class Settings:
             raise ValueError("OLLAMA_URL must be the Ollama server's http(s) URL for LLM_BACKEND=ollama")
         if self.llm_backend == "ollama" and not self.ollama_model:
             raise ValueError("OLLAMA_MODEL is required for LLM_BACKEND=ollama")
+        if bool(self.es_username) != bool(self.es_password):
+            raise ValueError("ES_USERNAME and ES_PASSWORD go together: set both or neither")
         # The reconciler re-publishes files stuck for stuck_after_s. If a retry
         # could still be waiting in a tier by then, the file would get a second,
         # parallel retry chain. Keep the whole retry window inside it.
@@ -390,6 +395,8 @@ class Settings:
             database_url=_env("DATABASE_URL", d.database_url),
             es_url=_env("ES_URL", d.es_url),
             es_index_alias=_env("ES_INDEX_ALIAS", d.es_index_alias),
+            es_username=_env("ES_USERNAME", d.es_username),
+            es_password=_env("ES_PASSWORD", d.es_password),
             clamd_host=_env("CLAMD_HOST", d.clamd_host),
             clamd_port=_env_int("CLAMD_PORT", d.clamd_port),
             upload_method=_env("UPLOAD_METHOD", d.upload_method),

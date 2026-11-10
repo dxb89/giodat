@@ -429,6 +429,7 @@ its own values in `docker-compose.yml`.
 | `KAFKA_BOOTSTRAP` | `localhost:19092` | Kafka brokers |
 | `ES_URL` | `http://localhost:9200` | Elasticsearch |
 | `ES_INDEX_ALIAS` | `chunks` | the alias searches and writes go through (`reindex --swap` moves it) |
+| `ES_USERNAME`, `ES_PASSWORD` | empty | this service's own Elasticsearch user, when Elasticsearch has security on (the kind lab's ECK cluster; compose runs it off): set both or neither, each service its own user with only the rights it needs |
 | `ES_TIMEOUT_S` | 30 | timeout for index writes and deletes (workers); searches use `ES_SEARCH_TIMEOUT_S` |
 | `REDIS_URL` | `redis://localhost:6379/0` | Redis, for rate limits |
 | `RATE_LIMIT_BACKEND` | `redis` | `redis`, `memory` (per process) or `off` |
