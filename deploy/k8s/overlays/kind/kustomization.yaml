@@ -1,5 +1,6 @@
-# The base on the kind cluster, applied by Terraform (deploy/terraform): Terraform owns the namespace and the
-# credentials (from TF_VAR_*), so they're deleted here; the Ingress uses Terraform's Traefik.
+# The base on the kind cluster, applied by Terraform (deploy/terraform): Terraform owns the namespace and every
+# credential (from TF_VAR_*), so they're deleted here (the storage identities too: the base generates them from
+# seaweedfs/s3.json's dev keys); the Ingress uses Terraform's Traefik.
 #   kubectl kustomize --load-restrictor LoadRestrictionsNone deploy/k8s/overlays/kind     (to look at it)
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -41,6 +42,46 @@ patches:
       apiVersion: v1
       kind: Secret
       metadata: {name: operator-web-auth, namespace: giodat}
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Secret
+      metadata: {name: s3-api, namespace: giodat}
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Secret
+      metadata: {name: s3-scan, namespace: giodat}
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Secret
+      metadata: {name: s3-extract, namespace: giodat}
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Secret
+      metadata: {name: s3-index, namespace: giodat}
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Secret
+      metadata: {name: s3-finalizer, namespace: giodat}
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Secret
+      metadata: {name: s3-deleter, namespace: giodat}
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Secret
+      metadata: {name: s3-setup, namespace: giodat}
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Secret
+      metadata: {name: seaweedfs-identities, namespace: giodat}
   - target: {kind: Ingress, name: public}
     patch: |-
       - {op: replace, path: /spec/ingressClassName, value: traefik}

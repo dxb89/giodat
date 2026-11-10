@@ -76,7 +76,8 @@ Terraform on kind (2026-11-11, `deploy/terraform`, DESIGN_LOG 32): a 3-node kind
 namespace, the credentials (from `TF_VAR_*`) and Traefik, and applied the app from `deploy/k8s/overlays/kind`
 (67 objects); `/readyz` "ok" through the Ingress, the operator console not routed; the stack tests passed against it
 (`make e2e` 30, web 13, admin 5) and a second plan showed no changes. kind's network plugin enforced the deny
-NetworkPolicy. Practice, not production; not in CI.
+NetworkPolicy. Every credential from `TF_VAR_*` since (the storage keys too, permissions still from
+`seaweedfs/s3.json`): the old dev storage key refused, the stack tests green again. Practice, not production; not in CI.
 `e2e.yml` green (2026-11-06, `2079f95`, run by hand): API e2e 30, web 13, admin 5, about 9 minutes. It runs on a
 second runner in host mode (label `vm-host`, `~/gitea/host-runner`, a user service with the VM's uv and Node),
 borrows the dev stack (project `giodat-dev`, its volumes and loaded model) and leaves it stopped; it fetches
@@ -143,9 +144,7 @@ version); there is no "unlimited" value.
 
 - **Terraform on kind, next steps (DESIGN_LOG 32):** the shared services through operators or official charts, as
   agreed (Elasticsearch through ECK first, then Postgres through CloudNativePG, Kafka through Strimzi; Redis and
-  SeaweedFS after); today only the ingress (Traefik) comes from a chart. The storage keys are still the committed dev
-  identities (`seaweedfs/s3.json` + the base's `s3-*` Secrets), not `TF_VAR_*`: Terraform would have to generate
-  `s3.json` too. Remote state (a local S3 bucket).
+  SeaweedFS after); today only the ingress (Traefik) comes from a chart. Remote state (a local S3 bucket).
 - **Production deployment config (not started; target platform undecided: Kubernetes/Helm, ECS, …):** the repo
   has only the dev compose file and the untested `deploy/edge-nginx.conf`. Needed: manifests per service carrying the
   per-service credentials and env split from compose; the extract sandbox with no network and gVisor (`runsc`) or

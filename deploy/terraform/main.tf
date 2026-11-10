@@ -13,7 +13,7 @@ resource "kubernetes_namespace_v1" "giodat" {
 }
 
 # The same Secrets deploy/k8s/base/secrets.yaml has with compose's dev values (the kind overlay deletes those):
-# one per job to do (invariant 7b). The storage keys stay there: they must match seaweedfs/s3.json.
+# one per job to do (invariant 7b).
 resource "kubernetes_secret_v1" "postgres_owner" {
   metadata {
     name      = "postgres-owner"
@@ -47,6 +47,43 @@ resource "kubernetes_secret_v1" "web_auth" {
   data = { auth-secret = var.web_auth_secrets[each.value] }
 }
 
+# The storage identities: who may do what comes from the committed seaweedfs/s3.json (compose's file, one source of
+# truth for the permissions); each secret key from TF_VAR_storage_secret_keys. The access keys are ids, not secrets.
+locals {
+  s3_identities = jsondecode(file("${path.module}/../../seaweedfs/s3.json")).identities
+  s3_names      = [for i in local.s3_identities : i.name]
+  s3_access_key = { for i in local.s3_identities : i.name => i.credentials[0].accessKey }
+}
+
+resource "kubernetes_secret_v1" "storage_identities" {
+  metadata {
+    name      = "seaweedfs-identities"
+    namespace = kubernetes_namespace_v1.giodat.metadata[0].name
+  }
+  data = {
+    "s3.json" = jsonencode({ identities = [for i in local.s3_identities : merge(i, {
+      credentials = [{ accessKey = local.s3_access_key[i.name], secretKey = var.storage_secret_keys[i.name] }]
+    })] })
+  }
+  lifecycle {
+    precondition {
+      condition     = toset(keys(var.storage_secret_keys)) == toset(local.s3_names)
+      error_message = "storage_secret_keys: one key per identity in seaweedfs/s3.json, no more."
+    }
+  }
+}
+
+# each service's own key pair, as the base names them (s3-<identity>)
+resource "kubernetes_secret_v1" "storage_keys" {
+  for_each = toset(local.s3_names)
+  metadata {
+    name      = "s3-${each.key}"
+    namespace = kubernetes_namespace_v1.giodat.metadata[0].name
+  }
+  data       = { access-key = local.s3_access_key[each.key], secret-key = var.storage_secret_keys[each.key] }
+  depends_on = [kubernetes_secret_v1.storage_identities] # its precondition checks the keys first
+}
+
 # The ingress controller: Traefik from its official chart (ingress-nginx, minikube's add-on, was retired upstream in
 # March 2026). It reads our Ingress (deploy/k8s/base/ingress.yaml) unchanged but for the class. Its NodePort 30080
 # is kind.yaml's port mapping: http://<host>.giodat.test:8088 from this machine.
@@ -71,27 +108,26 @@ data "kustomization_build" "app" {
   kustomize_options { load_restrictor = "none" }
 }
 
-# The provider's documented order: namespaces and CRDs first, then everything, then webhooks. Secrets (s3.json's
-# identities, the storage keys) show as sensitive in plans.
+# The provider's documented order: namespaces and CRDs first, then everything, then webhooks. No Secret comes this
+# way: Terraform owns them all (tests/unit/test_deploy_config.py), so none shows unmasked in a plan.
 locals {
-  app      = data.kustomization_build.app
-  secret_k = "_/Secret"
+  app = data.kustomization_build.app
 }
 
 resource "kustomization_resource" "p0" {
   for_each   = local.app.ids_prio[0]
-  manifest   = startswith(each.value, local.secret_k) ? sensitive(local.app.manifests[each.value]) : local.app.manifests[each.value]
-  depends_on = [kubernetes_secret_v1.postgres_owner, kubernetes_secret_v1.app_db, kubernetes_secret_v1.api_auth, kubernetes_secret_v1.web_auth]
+  manifest   = local.app.manifests[each.value]
+  depends_on = [kubernetes_secret_v1.postgres_owner, kubernetes_secret_v1.app_db, kubernetes_secret_v1.api_auth, kubernetes_secret_v1.web_auth, kubernetes_secret_v1.storage_keys]
 }
 
 resource "kustomization_resource" "p1" {
   for_each   = local.app.ids_prio[1]
-  manifest   = startswith(each.value, local.secret_k) ? sensitive(local.app.manifests[each.value]) : local.app.manifests[each.value]
+  manifest   = local.app.manifests[each.value]
   depends_on = [kustomization_resource.p0]
 }
 
 resource "kustomization_resource" "p2" {
   for_each   = local.app.ids_prio[2]
-  manifest   = startswith(each.value, local.secret_k) ? sensitive(local.app.manifests[each.value]) : local.app.manifests[each.value]
+  manifest   = local.app.manifests[each.value]
   depends_on = [kustomization_resource.p1]
 }

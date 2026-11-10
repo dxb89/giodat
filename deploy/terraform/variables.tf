@@ -41,3 +41,13 @@ variable "web_auth_secrets" {
     error_message = "web_auth_secrets: each at least 32 characters."
   }
 }
+
+variable "storage_secret_keys" {
+  description = "Each storage identity's secret key, by its name in seaweedfs/s3.json (setup, api, finalizer, ...)."
+  type        = map(string)
+  sensitive   = true
+  validation {
+    condition     = alltrue([for k in values(var.storage_secret_keys) : length(k) >= 32])
+    error_message = "storage_secret_keys: each at least 32 characters."
+  }
+}

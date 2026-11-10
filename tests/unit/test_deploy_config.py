@@ -165,17 +165,22 @@ def test_the_web_app_waits_for_an_answer_longer_than_the_api_lets_the_llm_take()
 
 
 
-def test_on_kind_each_credential_has_one_owner_terraform_or_the_base():
-    # deploy/terraform creates some of the base's Secrets from TF_VAR_*; the kind overlay must delete exactly those,
-    # or two owners write one Secret (a value flipping on every apply) or a Secret goes missing
+def test_on_kind_terraform_owns_every_credential_and_the_overlay_deletes_the_bases():
+    # deploy/terraform makes every Secret (from TF_VAR_*); the kind overlay must delete each of the base's, or two
+    # owners write one Secret (a value flipping on every apply) and compose's dev keys come back
     base = {d["metadata"]["name"] for d in yaml.safe_load_all((ROOT / "deploy/k8s/base/secrets.yaml").read_text())
             if d and d["kind"] == "Secret"}
-    main_tf = (ROOT / "deploy/terraform/main.tf").read_text()
-    made_by_terraform = {n for n in base if f'"{n}"' in main_tf}
+    generated = {g["name"] for g in yaml.safe_load((ROOT / "deploy/k8s/base/kustomization.yaml").read_text())
+                 ["secretGenerator"]}
     overlay = yaml.safe_load((ROOT / "deploy/k8s/overlays/kind/kustomization.yaml").read_text())
     deleted = {d["metadata"]["name"] for p in overlay["patches"] if "$patch: delete" in p["patch"]
                for d in [yaml.safe_load(p["patch"])] if d["kind"] == "Secret"}
-    assert made_by_terraform and deleted == made_by_terraform
+    assert deleted == base | generated
+    # and Terraform makes each: by name, or the storage ones from s3.json's identities (s3-<name>)
+    main_tf = (ROOT / "deploy/terraform/main.tf").read_text()
+    storage = {"s3-" + i["name"] for i in json.loads((ROOT / "seaweedfs/s3.json").read_text())["identities"]}
+    assert '"s3-${each.key}"' in main_tf and storage <= base
+    assert all(f'"{n}"' in main_tf for n in (base | generated) - storage)
 
 
 def test_on_kind_the_ingress_nodeport_is_the_one_kind_maps_to_the_host():

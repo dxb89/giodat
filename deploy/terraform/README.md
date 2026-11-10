@@ -7,7 +7,7 @@ explains the manifests themselves (written for minikube, the cluster before this
 | Layer | Owned by | Where |
 |---|---|---|
 | The cluster | the kind CLI (production: an infra layer, EKS etc.) | `kind.yaml` |
-| Namespace, credentials, ingress controller (Traefik) | Terraform | `main.tf`, `variables.tf` |
+| Namespace, every credential (database, tokens, sessions, storage keys), ingress controller (Traefik) | Terraform | `main.tf`, `variables.tf` |
 | The app (every Deployment, StatefulSet, Job, the Ingress, the extractor's NetworkPolicy) | Kustomize, applied by Terraform | `deploy/k8s/base` via `deploy/k8s/overlays/kind` |
 
 ## Up (verified 2026-11-11)
@@ -27,7 +27,8 @@ for i in $(grep -h "image:" deploy/k8s/base/*.yaml | awk '{print $NF}' | sort -u
 
 # 3. the credentials: TF_VAR_* in your shell, never in a file in git. One way: a file outside the repo, mode 600,
 #    with random values (TF_VAR_postgres_password, TF_VAR_app_db_password, TF_VAR_jwt_secret,
-#    TF_VAR_web_auth_secrets='{"web":"...","admin_web":"...","operator_web":"..."}')
+#    TF_VAR_web_auth_secrets='{"web":"...","admin_web":"...","operator_web":"..."}',
+#    TF_VAR_storage_secret_keys='{"setup":"...","api":"...",...}': one per identity in seaweedfs/s3.json)
 set -a; . ~/.config/giodat/lab.env; set +a
 
 # 4. the namespace alone first
@@ -106,9 +107,18 @@ kind delete cluster --name lab               # everything, including the data
   plain text (git-ignored). Production keeps state in an encrypted remote backend.
 - **Who owns what:** the overlay deletes the base's namespace and credential Secrets, so each object has one owner;
   a Secret in both would flip between two values on every apply.
+- **Moving a Secret between owners races:** the old owner's delete and the new owner's create of the same name run
+  in parallel, and a delete landing last removes the new Secret. Moving the storage keys from the base to Terraform
+  went in two applies: first `-target` the old ones (which also made the new ones, their dependency; checked
+  afterwards that all eight held the new keys), then the rest.
+- **A new Secret value reaches no running pod:** environment variables are read at start, so the services kept the
+  old storage keys until `kubectl rollout restart deployment`; SeaweedFS rolled by itself (its Secret's name
+  changed in its spec). The old dev key then got `SignatureDoesNotMatch`.
+- **Jobs that delete themselves show as drift:** the setup Jobs remove themselves 10 minutes after finishing
+  (`ttlSecondsAfterFinished`), so a later plan wants to create them again; applying runs migrate and the setup
+  again, harmlessly (they're idempotent). That is the intended "every deploy migrates".
 
 ## Next practice steps
 
 The shared services through operators, one at a time: Elasticsearch through ECK, then Postgres (CloudNativePG),
-Kafka (Strimzi). Then remote state (a local S3 bucket), and Argo CD for the app. The storage keys are still the
-committed dev identities (`seaweedfs/s3.json`).
+Kafka (Strimzi). Then remote state (a local S3 bucket), and Argo CD for the app.

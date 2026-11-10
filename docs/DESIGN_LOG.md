@@ -537,7 +537,9 @@ through the `kbst/kustomization` provider via an overlay (`deploy/k8s/overlays/k
 owns: one description of the app, not a second copy in HCL to keep in step. The ingress controller is Traefik:
 ingress-nginx (minikube's add-on) was retired upstream in March 2026, and Traefik reads our Ingress unchanged but for
 the class. Not yet: the shared services through operators (Elasticsearch through ECK first, then Postgres, Kafka),
-one practice step each; the storage keys stay the committed dev identities (`seaweedfs/s3.json`); remote state.
+one practice step each; remote state. The storage keys moved to Terraform too (the user's call): it reads who may do
+what from the committed `seaweedfs/s3.json` (compose's file: one source of truth for the permissions) and puts each
+secret key from `TF_VAR_storage_secret_keys` in; the access keys are ids and stay.
 The cluster is made with the kind CLI, not Terraform: in production an infra layer (EKS etc.) would make it, and only
 the providers' block would change.
 
