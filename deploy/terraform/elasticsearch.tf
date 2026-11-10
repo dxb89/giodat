@@ -13,15 +13,15 @@ resource "helm_release" "eck_operator" {
 }
 
 locals {
-  # what each user may do on the chunk indices (chunks-vN and the `chunks` alias); every one may read cluster health
-  # (readiness) and the index metadata (EmbeddingCheck reads the model from the mapping). The *_by_query calls
+  # what each user may do on the chunk indices (chunks-vN and the `chunks` alias); every one may read the index
+  # metadata (EmbeddingCheck reads the model from the mapping) and, below, cluster health (readiness). The *_by_query calls
   # refresh the index first (ElasticIndex._by_query), which takes `maintenance`.
   es_roles = {
-    search  = ["read", "view_index_metadata", "monitor"]                          # the APIs: search, facets
-    index   = ["read", "write", "maintenance", "view_index_metadata", "monitor"]  # bulk; older versions' chunks out
-    acl     = ["read", "index", "maintenance", "view_index_metadata", "monitor"]  # update_by_query (sharing)
-    deleter = ["read", "delete", "maintenance", "view_index_metadata", "monitor"] # delete_by_query (deletes)
-    admin   = ["all"]                                                             # indices, the alias (init, reindex)
+    search  = ["read", "view_index_metadata"]                          # the APIs: search, facets
+    index   = ["read", "write", "maintenance", "view_index_metadata"]  # bulk; older versions' chunks out
+    acl     = ["read", "index", "maintenance", "view_index_metadata"]  # update_by_query (sharing)
+    deleter = ["read", "delete", "maintenance", "view_index_metadata"] # delete_by_query (deletes)
+    admin   = ["all"]                                                  # indices, the alias (init, reindex)
   }
 }
 

@@ -77,7 +77,8 @@ spec:
             - |
               # first start only: once `chunks` exists it may point elsewhere (reindex --swap)
               # with security on (the kind overlay gives ES_USERNAME/ES_PASSWORD), as the admin user
-              es() { if [ -n "$ES_USERNAME" ]; then curl -sf -u "$ES_USERNAME:$ES_PASSWORD" "$@"; else curl -sf "$@"; fi; }
+              # (the password goes to curl on stdin, -K-, not in its arguments: those show in the process list)
+              es() { if [ -n "$ES_USERNAME" ]; then printf 'user = "%s:%s"\n' "$ES_USERNAME" "$ES_PASSWORD" | curl -sf -K- "$@"; else curl -sf "$@"; fi; }
               if es http://elasticsearch:9200/_alias/chunks >/dev/null; then echo "alias chunks exists"; exit 0; fi
               es http://elasticsearch:9200/ >/dev/null || exit 1     # not up yet: the Job retries
               es -X PUT http://elasticsearch:9200/chunks-v1 -H 'Content-Type: application/json' \

@@ -104,8 +104,9 @@ Checked 2026-11-11: no password 401; the search user may search (200) but not wr
 **Reindex** needs the admin user (the APIs' search user may not create indices):
 
 ```bash
-P=$(kubectl -n giodat get secret es-user-admin -o jsonpath='{.data.password}' | base64 -d)
-kubectl -n giodat exec deploy/api -- env ES_USERNAME=giodat-admin ES_PASSWORD="$P" python -m giodat reindex --into chunks-v2 --swap
+# the password goes over stdin, never into a command line (those show in `ps`, here and in the pod)
+kubectl -n giodat get secret es-user-admin -o jsonpath='{.data.password}' | base64 -d | kubectl -n giodat exec -i deploy/api -- \
+  sh -c 'read -r P; ES_USERNAME=giodat-admin ES_PASSWORD="$P" exec python -m giodat reindex --into chunks-v2 --swap'
 ```
 
 ## The tools
