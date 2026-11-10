@@ -7,7 +7,7 @@ from giodat.adapters.llm import AnthropicLLM, ExtractiveLLM, OllamaLLM
 from giodat.ask import AskService
 from giodat.domain import Forbidden, User, ValidationError
 from giodat.ports import LLMResult, LLMUnavailable
-from giodat.prompting import NO_ANSWER, build_prompt, fence, quote_top
+from giodat.prompting import CITE, NO_ANSWER, build_prompt, fence, quote_top
 from giodat.search import SearchFilters
 
 ALICE = User("alice", "acme", email="alice@acme.com", name="Alice")
@@ -445,13 +445,14 @@ def _passages(*texts):
 def test_a_quoted_passage_keeps_its_bracketed_numbers_as_text_and_cites_only_itself():
     quote = quote_top(_passages("See note [2] and [7] for the totals.", "other"))
     assert quote == "See note ［2］ and ［7］ for the totals. [1]"
-    assert AskService._validate_citations(quote, 2)[1] == [1]     # not taken for citations of source 2, nor cut
+    assert CITE.findall(quote) == ["1"]                            # not taken for citations of source 2, nor cut
 
 
 def test_the_quote_skips_blank_passages_and_cuts_long_ones_at_a_word():
     assert quote_top(_passages("   ", "the second passage has words")) == "the second passage has words [2]"
     assert quote_top(_passages(" \n ")) is None
-    assert quote_top(_passages("alpha beta gamma"), limit=12) == "alpha beta … [1]"
+    long = quote_top(_passages("word " * 100))                     # 500 characters
+    assert long == ("word " * 60).strip() + " … [1]"                 # cut at 300, at a word
 
 
 def _outcomes() -> dict:
