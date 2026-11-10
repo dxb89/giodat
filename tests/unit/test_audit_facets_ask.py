@@ -451,8 +451,8 @@ def test_a_quoted_passage_keeps_its_bracketed_numbers_as_text_and_cites_only_its
 def test_the_quote_skips_blank_passages_and_cuts_long_ones_at_a_word():
     assert quote_top(_passages("   ", "the second passage has words")) == "the second passage has words [2]"
     assert quote_top(_passages(" \n ")) is None
-    long = quote_top(_passages("word " * 100))                     # 500 characters
-    assert long == ("word " * 60).strip() + " … [1]"                 # cut at 300, at a word
+    long = quote_top(_passages("eight_8 " * 100))                  # 800 characters; the cut at 300 is inside word 38
+    assert long == ("eight_8 " * 37).strip() + " … [1]"             # the partial word dropped
 
 
 def _outcomes() -> dict:
