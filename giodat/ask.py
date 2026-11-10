@@ -18,7 +18,7 @@ from . import metrics
 from .config import Settings
 from .domain import User, ValidationError
 from .ports import LLM, LLMResult, LLMUnavailable
-from .prompting import CITE, NO_ANSWER, quotable
+from .prompting import CITE, NO_ANSWER, quote_top
 from .search import SearchFilters, SearchService, snippet
 
 if TYPE_CHECKING:  # for annotations only
@@ -120,13 +120,11 @@ class AskService:
     def _degrade(fallback: LLM, question: str, sources: Sequence[dict], why: str) -> LLMResult:
         """The model is busy or down: quote the most relevant passages instead (counted and logged: a fallback)."""
         result = fallback.answer(question, sources)
-        top = next((s for s in sources if s["text"].strip()), None)
-        if result.text == NO_ANSWER and top:
+        quote = quote_top(sources) if result.text == NO_ANSWER else None
+        if quote:
             # no word of the question in them, but retrieval ranked them most relevant: quote the top one
             # (GLOSSARY "Answer": quoted passages, never "not found" over passages we have)
-            text = quotable(" ".join(top["text"].split()))
-            quote = text if len(text) <= 300 else text[:300].rsplit(" ", 1)[0] + " …"
-            result = LLMResult(text=f"{quote} [{top['n']}]", model=result.model)
+            result = LLMResult(text=quote, model=result.model)
         ASK_REQUESTS.inc(outcome=f"fallback_{why}")   # counted once it answered: a failing fallback isn't one
         log.warning("ask answered by quoting the passages: the model is %s", why)
         return result

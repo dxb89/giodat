@@ -7,7 +7,7 @@ from giodat.adapters.llm import AnthropicLLM, ExtractiveLLM, OllamaLLM
 from giodat.ask import AskService
 from giodat.domain import Forbidden, User, ValidationError
 from giodat.ports import LLMResult, LLMUnavailable
-from giodat.prompting import NO_ANSWER, build_prompt, fence
+from giodat.prompting import NO_ANSWER, build_prompt, fence, quote_top
 from giodat.search import SearchFilters
 
 ALICE = User("alice", "acme", email="alice@acme.com", name="Alice")
@@ -181,7 +181,7 @@ def test_ask_with_no_sources(c):
     corpus(c)
     out = c.ask.ask(ALICE, "zzzz qqqq", SearchFilters.parse(after="2099-01-01"))
     assert out["answer"] == NO_ANSWER and out["citations"] == [] and out["grounded"] is False
-    assert out["degraded"] is None   # the shape always carries it: nothing to quote is not a degraded answer
+    assert out["degraded"] is None   # the shape always carries it: no passages, the model isn't asked
 
 
 def test_ask_validation_and_audit(c):
@@ -433,28 +433,25 @@ def test_a_degraded_answer_quotes_a_passage_even_when_no_word_of_the_question_ma
     assert out["answer"] != NO_ANSWER and out["citations"] and "[1]" in out["answer"]
 
 
-def _no_match_ask(c, monkeypatch, texts):
-    """A degraded ask over these passages (retrieval's choice, fixed) for a question none of their words match."""
-    monkeypatch.setattr(c.search, "retrieve", lambda *a, **k: [
-        (f"f{i}", 1.0, {"file_id": f"f{i}", "filename": f"f{i}.txt", "page": 1, "version": 1, "text": t,
-                        "highlight": None}) for i, t in enumerate(texts)])
-    return AskService(c.settings, c.search, DownLLM("unused"), fallback=ExtractiveLLM()).ask(ALICE, "zzqx wvvy")
-
-
-def test_numbers_in_brackets_inside_a_quoted_passage_are_not_taken_for_citations(c, monkeypatch):
-    out = _no_match_ask(c, monkeypatch, ["See note [2] and [7] for the totals.", "other passage"])
-    assert [x["n"] for x in out["citations"]] == [1]                  # only the marker we added
-    assert "2" in out["answer"] and "7" in out["answer"]              # the passage's own text is kept, not cut
-
-
 def test_quoted_sentences_keep_their_bracketed_numbers_as_text():
     out = ExtractiveLLM().answer("totals", [{"n": 1, "text": "The totals are in table [3]."}])
-    assert out.text.endswith("[1]") and "[3]" not in out.text and "3" in out.text
+    assert out.text == "The totals are in table ［3］. [1]"
 
 
-def test_a_blank_top_passage_is_skipped_when_quoting(c, monkeypatch):
-    out = _no_match_ask(c, monkeypatch, ["   ", "the second passage has words"])
-    assert out["answer"].startswith("the second passage has words") and [x["n"] for x in out["citations"]] == [2]
+def _passages(*texts):
+    return [{"n": i + 1, "text": t} for i, t in enumerate(texts)]
+
+
+def test_a_quoted_passage_keeps_its_bracketed_numbers_as_text_and_cites_only_itself():
+    quote = quote_top(_passages("See note [2] and [7] for the totals.", "other"))
+    assert quote == "See note ［2］ and ［7］ for the totals. [1]"
+    assert AskService._validate_citations(quote, 2)[1] == [1]     # not taken for citations of source 2, nor cut
+
+
+def test_the_quote_skips_blank_passages_and_cuts_long_ones_at_a_word():
+    assert quote_top(_passages("   ", "the second passage has words")) == "the second passage has words [2]"
+    assert quote_top(_passages(" \n ")) is None
+    assert quote_top(_passages("alpha beta gamma"), limit=12) == "alpha beta … [1]"
 
 
 def _outcomes() -> dict:
