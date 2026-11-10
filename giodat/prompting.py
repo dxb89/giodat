@@ -11,6 +11,13 @@ import unicodedata
 from typing import Sequence
 
 NO_ANSWER = "I couldn't find anything about that in the documents you have access to."
+CITE = re.compile(r"\[(\d{1,3})\]")   # a citation marker in an answer: [2]
+
+
+def quotable(text: str) -> str:
+    """A passage quoted in an answer: its own "[3]" stays text, never a citation (full-width brackets look alike)."""
+    return CITE.sub(r"［\1］", text)
+
 # Invisible format characters (zero-width space, soft hyphen, BOM, ...) a model reads straight through:
 # "<\u200b/source>" still closes a block. Allowed anywhere in the tag; the text itself keeps them
 # (zero-width joiners matter in Persian and in emoji).

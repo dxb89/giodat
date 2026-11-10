@@ -18,7 +18,7 @@ from . import metrics
 from .config import Settings
 from .domain import User, ValidationError
 from .ports import LLM, LLMResult, LLMUnavailable
-from .prompting import NO_ANSWER
+from .prompting import CITE, NO_ANSWER, quotable
 from .search import SearchFilters, SearchService, snippet
 
 if TYPE_CHECKING:  # for annotations only
@@ -31,8 +31,6 @@ LLM_LATENCY = metrics.Histogram("giodat_llm_duration_seconds", "LLM call latency
 LLM_TOKENS = metrics.Counter("giodat_llm_tokens_total", "LLM tokens used", ["backend", "kind"])
 
 MAX_QUESTION_CHARS = 1000
-_CITE = re.compile(r"\[(\d{1,3})\]")
-
 
 
 class AskService:
@@ -121,15 +119,16 @@ class AskService:
     @staticmethod
     def _degrade(fallback: LLM, question: str, sources: Sequence[dict], why: str) -> LLMResult:
         """The model is busy or down: quote the most relevant passages instead (counted and logged: a fallback)."""
-        ASK_REQUESTS.inc(outcome=f"fallback_{why}")
-        log.warning("ask answered by quoting the passages: the model is %s", why)
         result = fallback.answer(question, sources)
-        if result.text == NO_ANSWER and sources:
+        top = next((s for s in sources if s["text"].strip()), None)
+        if result.text == NO_ANSWER and top:
             # no word of the question in them, but retrieval ranked them most relevant: quote the top one
             # (GLOSSARY "Answer": quoted passages, never "not found" over passages we have)
-            top = " ".join(sources[0]["text"].split())
-            quote = top if len(top) <= 300 else top[:300].rsplit(" ", 1)[0] + " …"
-            result = LLMResult(text=f"{quote} [{sources[0]['n']}]", model=result.model)
+            text = quotable(" ".join(top["text"].split()))
+            quote = text if len(text) <= 300 else text[:300].rsplit(" ", 1)[0] + " …"
+            result = LLMResult(text=f"{quote} [{top['n']}]", model=result.model)
+        ASK_REQUESTS.inc(outcome=f"fallback_{why}")   # counted once it answered: a failing fallback isn't one
+        log.warning("ask answered by quoting the passages: the model is %s", why)
         return result
 
     @staticmethod
@@ -144,7 +143,7 @@ class AskService:
                     cited.append(n)
                 return m.group(0)
             return ""
-        cleaned = _CITE.sub(keep, text)
+        cleaned = CITE.sub(keep, text)
         return re.sub(r"[ \t]{2,}", " ", cleaned).strip(), cited
 
     def _audit(self, user: User, question: str, sources: int, grounded: bool, tokens: int = 0) -> None:

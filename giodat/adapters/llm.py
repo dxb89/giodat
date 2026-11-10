@@ -7,7 +7,7 @@ import re
 from typing import Any, Sequence
 
 from ..ports import LLMResult, LLMUnavailable
-from ..prompting import NO_ANSWER, SYSTEM_PROMPT, build_prompt
+from ..prompting import NO_ANSWER, SYSTEM_PROMPT, build_prompt, quotable
 
 log = logging.getLogger(__name__)
 
@@ -125,7 +125,7 @@ class ExtractiveLLM:
         for _, _, sentence, n in scored:
             if sentence not in used:
                 used.add(sentence)
-                picked.append(f"{sentence} [{n}]")
+                picked.append(f"{quotable(sentence)} [{n}]")
             if len(picked) == 2:
                 break
         return LLMResult(text=" ".join(picked), model="extractive")

@@ -181,6 +181,7 @@ def test_ask_with_no_sources(c):
     corpus(c)
     out = c.ask.ask(ALICE, "zzzz qqqq", SearchFilters.parse(after="2099-01-01"))
     assert out["answer"] == NO_ANSWER and out["citations"] == [] and out["grounded"] is False
+    assert out["degraded"] is None   # the shape always carries it: nothing to quote is not a degraded answer
 
 
 def test_ask_validation_and_audit(c):
@@ -428,9 +429,32 @@ def test_a_degraded_answer_quotes_a_passage_even_when_no_word_of_the_question_ma
     from giodat.prompting import NO_ANSWER
     corpus(c)
     out = AskService(c.settings, c.search, DownLLM("unused"), fallback=ExtractiveLLM()).ask(ALICE, "zzqx wvvy")
-    if out["degraded"] is None:
-        pytest.skip("retrieval returned no passages for this question here")   # the no-sources path, not this one
+    assert out["degraded"] == "unavailable"   # hybrid retrieval always returns the nearest passages
     assert out["answer"] != NO_ANSWER and out["citations"] and "[1]" in out["answer"]
+
+
+def _no_match_ask(c, monkeypatch, texts):
+    """A degraded ask over these passages (retrieval's choice, fixed) for a question none of their words match."""
+    monkeypatch.setattr(c.search, "retrieve", lambda *a, **k: [
+        (f"f{i}", 1.0, {"file_id": f"f{i}", "filename": f"f{i}.txt", "page": 1, "version": 1, "text": t,
+                        "highlight": None}) for i, t in enumerate(texts)])
+    return AskService(c.settings, c.search, DownLLM("unused"), fallback=ExtractiveLLM()).ask(ALICE, "zzqx wvvy")
+
+
+def test_numbers_in_brackets_inside_a_quoted_passage_are_not_taken_for_citations(c, monkeypatch):
+    out = _no_match_ask(c, monkeypatch, ["See note [2] and [7] for the totals.", "other passage"])
+    assert [x["n"] for x in out["citations"]] == [1]                  # only the marker we added
+    assert "2" in out["answer"] and "7" in out["answer"]              # the passage's own text is kept, not cut
+
+
+def test_quoted_sentences_keep_their_bracketed_numbers_as_text():
+    out = ExtractiveLLM().answer("totals", [{"n": 1, "text": "The totals are in table [3]."}])
+    assert out.text.endswith("[1]") and "[3]" not in out.text and "3" in out.text
+
+
+def test_a_blank_top_passage_is_skipped_when_quoting(c, monkeypatch):
+    out = _no_match_ask(c, monkeypatch, ["   ", "the second passage has words"])
+    assert out["answer"].startswith("the second passage has words") and [x["n"] for x in out["citations"]] == [2]
 
 
 def _outcomes() -> dict:
@@ -459,8 +483,10 @@ def test_a_failing_fallback_still_gives_the_answer_slot_back(c):
     from dataclasses import replace
     one_slot = replace(c.settings, ask_max_concurrent=1)
     ask = AskService(one_slot, c.search, DownLLM("unused"), fallback=BrokenFallback("x"))
+    before = _outcomes()
     with pytest.raises(RuntimeError):
         ask.ask(ALICE, "kraken budget")
+    assert _outcomes().get("fallback_unavailable", 0) == before.get("fallback_unavailable", 0)  # it didn't answer
     ask.llm = FakeLLM("ok [1]")                    # the same service, its one slot must be free again
     assert ask.ask(ALICE, "kraken budget")["model"] == "fake-1"
 
