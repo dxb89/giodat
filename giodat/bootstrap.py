@@ -101,11 +101,16 @@ class Container:
         if self.memory:
             from .adapters.memory import MemorySearchIndex
             return MemorySearchIndex()
+        return self.elastic_index(self.settings.es_index_alias, self.settings.es_route_by_tenant)
+
+    def elastic_index(self, name: str, route_by_tenant: bool):
+        """An Elasticsearch client for one index or alias (the app's alias, a reindex target), with this service's
+        credentials: the one place that builds them."""
         from .adapters.elastic import ElasticIndex
         s = self.settings
-        return ElasticIndex(s.es_url, s.es_index_alias, refresh=os.environ.get("ES_REFRESH", "false"),
+        return ElasticIndex(s.es_url, name, refresh=os.environ.get("ES_REFRESH", "false"),
                             timeout=s.es_timeout_s, search_timeout=s.es_search_timeout_s,
-                            route_by_tenant=s.es_route_by_tenant,
+                            route_by_tenant=route_by_tenant,
                             auth=(s.es_username, s.es_password) if s.es_username else None)
 
     @cached_property

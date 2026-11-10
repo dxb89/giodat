@@ -356,6 +356,18 @@ def test_es_requests_carry_the_services_credentials_when_given():
     assert auth_header(ElasticIndex("http://es:9200", "chunks")) is None   # security off: no header
 
 
+def test_every_elasticsearch_client_the_container_builds_carries_the_credentials(monkeypatch):
+    # the app's index and a reindex target alike (a target without them gets 401 on a secured cluster)
+    from giodat.bootstrap import Container
+    from giodat.config import Settings
+    monkeypatch.setenv("ES_USERNAME", "giodat-admin")
+    monkeypatch.setenv("ES_PASSWORD", "x" * 32)
+    c = Container(Settings.from_env())
+    assert c.index.http.auth == ("giodat-admin", "x" * 32)
+    target = c.elastic_index("chunks-v9", route_by_tenant=True)
+    assert target.http.auth == ("giodat-admin", "x" * 32) and target.alias == "chunks-v9" and target.route_by_tenant
+
+
 def test_es_bulk_ndjson():
     s = FakeSession({"errors": False, "items": []})
     ElasticIndex("http://es:9200/", "chunks", session=s).bulk_index([{"_id": "a:1:0", "text": "hi"}])

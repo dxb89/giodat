@@ -126,7 +126,6 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         import logging
         from pathlib import Path
 
-        from .adapters.elastic import ElasticIndex
         from .reindex import Reindexer, ReindexError, index_body, rebuild
         logging.basicConfig(level=logging.INFO)
         container = Container(Settings.from_env())
@@ -136,7 +135,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         template = Path(args.mapping) if args.mapping else default
         body = index_body(json.loads(template.read_text()), container.embedder.model, s.embedding_dims,
                           args.shards, routed)
-        target = ElasticIndex(s.es_url, args.into, timeout=s.es_timeout_s, route_by_tenant=routed)
+        target = container.elastic_index(args.into, routed)
         reindexer = Reindexer(s, container.repo, container.store, container.embedder, target)
         try:
             report = rebuild(container.index, reindexer, args.into, body, args.swap,
