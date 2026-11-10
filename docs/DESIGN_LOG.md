@@ -553,7 +553,8 @@ setup and `reindex`. The app gained `ES_USERNAME`/`ES_PASSWORD` (empty: no auth,
 place builds every Elasticsearch client (`Container.elastic_index`) so a reindex target can't miss them. Separate
 settings rather than credentials in `ES_URL`: URLs end up in error messages. HTTP TLS followed the same day: ECK's
 own CA signs the certificate (it also names our `elasticsearch` Service), the pods mount the CA and `ES_CA_CERT`
-points the client at it (checked at start; verification is never switched off). Compose keeps security off for
-now (STATUS).
+points the client at it (checked at start; verification is never switched off). Compose has security on as well
+(plain HTTP, dev passwords): `init-es` creates the roles from `es/roles.json`, the file Terraform reads too, and the
+users; one definition of who may do what.
 
 ## Known gaps (see docs/STATUS.md)

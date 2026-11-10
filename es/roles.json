@@ -1,0 +1,7 @@
+{
+  "giodat_search": {"cluster": ["monitor"], "indices": [{"names": ["chunks*"], "privileges": ["read", "view_index_metadata"]}]},
+  "giodat_index": {"cluster": ["monitor"], "indices": [{"names": ["chunks*"], "privileges": ["read", "write", "maintenance", "view_index_metadata"]}]},
+  "giodat_acl": {"cluster": ["monitor"], "indices": [{"names": ["chunks*"], "privileges": ["read", "index", "maintenance", "view_index_metadata"]}]},
+  "giodat_deleter": {"cluster": ["monitor"], "indices": [{"names": ["chunks*"], "privileges": ["read", "delete", "maintenance", "view_index_metadata"]}]},
+  "giodat_admin": {"cluster": ["monitor"], "indices": [{"names": ["chunks*"], "privileges": ["all"]}]}
+}

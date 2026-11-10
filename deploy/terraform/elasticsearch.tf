@@ -13,16 +13,11 @@ resource "helm_release" "eck_operator" {
 }
 
 locals {
-  # what each user may do on the chunk indices (chunks-vN and the `chunks` alias); every one may read the index
-  # metadata (EmbeddingCheck reads the model from the mapping) and, below, cluster health (readiness). The *_by_query calls
-  # refresh the index first (ElasticIndex._by_query), which takes `maintenance`.
-  es_roles = {
-    search  = ["read", "view_index_metadata"]                          # the APIs: search, facets
-    index   = ["read", "write", "maintenance", "view_index_metadata"]  # bulk; older versions' chunks out
-    acl     = ["read", "index", "maintenance", "view_index_metadata"]  # update_by_query (sharing)
-    deleter = ["read", "delete", "maintenance", "view_index_metadata"] # delete_by_query (deletes)
-    admin   = ["all"]                                                  # indices, the alias (init, reindex)
-  }
+  # es/roles.json: what each user may do on the chunk indices (chunks-vN and the `chunks` alias), the one definition
+  # compose's init-es uses too. All read the mapping (EmbeddingCheck: the model) and cluster health (readiness); the
+  # *_by_query calls refresh the index first (ElasticIndex._by_query), which takes `maintenance`.
+  es_roles = jsondecode(file("${path.module}/../../es/roles.json"))
+  es_users = toset([for role in keys(local.es_roles) : trimprefix(role, "giodat_")]) # search, index, acl, ...
 }
 
 resource "kubernetes_secret_v1" "es_roles" {
@@ -31,16 +26,13 @@ resource "kubernetes_secret_v1" "es_roles" {
     namespace = kubernetes_namespace_v1.giodat.metadata[0].name
   }
   data = {
-    "roles.yml" = yamlencode({ for user, privileges in local.es_roles : "giodat_${user}" => {
-      cluster = ["monitor"]
-      indices = [{ names = ["chunks*"], privileges = privileges }]
-    } })
+    "roles.yml" = yamlencode(local.es_roles)
   }
 }
 
 # ECK's file realm: one basic-auth Secret per user (username, password, roles); the app pods read the same Secret
 resource "kubernetes_secret_v1" "es_user" {
-  for_each = local.es_roles
+  for_each = local.es_users
   metadata {
     name      = "es-user-${each.key}"
     namespace = kubernetes_namespace_v1.giodat.metadata[0].name

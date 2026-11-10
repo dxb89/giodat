@@ -52,7 +52,9 @@ Kafka until the index is back (the index workers report the outage: nothing fail
 2. Stop the index writers and the reconciler (the rebuild can take hours, see above):
    `docker compose stop worker-index worker-acl worker-deleter worker-reconciler`.
 3. Rebuild from Postgres + artifacts and point the `chunks` alias at it:
-   `docker compose run --rm worker-index python -m giodat reindex --into chunks-v<N> --swap`
+   `docker compose run --rm -e ES_USERNAME=giodat-admin -e ES_PASSWORD=<the admin user's password> worker-index python -m giodat reindex --into chunks-v<N> --swap`
+   (as Elasticsearch's admin user: the index worker's own may not create indices; compose's dev password is in
+   `init-es`, the kind lab's in the `es-user-admin` Secret)
    (on an empty cluster there's no alias yet: `--swap` creates it). Add `--route-by-tenant --shards N`
    if the old index was routed (`ES_ROUTE_BY_TENANT=true`).
 4. Start them again: `docker compose start worker-index worker-acl worker-deleter worker-reconciler`.
@@ -64,7 +66,7 @@ report's `missing_artifacts` lists files whose extracted text is gone from stora
 to upload again.
 
 The same procedure fixes an index that drifted (stale ACLs, chunks of deleted files): rebuild into a
-new index, swap, delete the old one (`curl -X DELETE localhost:9200/<old>`).
+new index, swap, delete the old one (`curl -u giodat-admin -X DELETE localhost:9200/<old>`: as the admin user, curl asks for its password).
 
 ## Postgres lost: restore from backup
 

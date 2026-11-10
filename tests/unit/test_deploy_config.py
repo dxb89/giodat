@@ -58,7 +58,8 @@ def test_init_es_never_touches_an_existing_alias():
     # compose re-runs one-shot services on every `up` / `run`: after `reindex --swap`, re-adding
     # chunks-v1 put two indexes behind `chunks`, and every write to it failed (2026-11-03)
     script = COMPOSE["init-es"]["command"][0]
-    assert script.index("_alias/chunks") < script.index("-X PUT") and "exit 0" in script
+    create = script.index("-X PUT http://elasticsearch:9200/chunks-v1")
+    assert script.index("_alias/chunks") < create and "exit 0" in script[script.index("_alias/chunks"):create]
 
 
 def test_queries_and_chunks_are_embedded_with_the_same_model():
@@ -191,18 +192,40 @@ def test_on_kind_the_ingress_nodeport_is_the_one_kind_maps_to_the_host():
     assert node_port and mapped == {int(node_port.group(1))}
 
 
-def test_on_kind_every_elasticsearch_user_a_pod_gets_has_a_role():
-    # the overlay gives pods es-user-<name>; deploy/terraform/elasticsearch.tf makes one per entry of es_roles
+ES_ROLES = json.loads((ROOT / "es/roles.json").read_text())        # who may do what: the one definition
+ES_USERS = {r.removeprefix("giodat_") for r in ES_ROLES}            # search, index, acl, deleter, admin
+ES_CLIENTS = {"api", "api-internal", "worker-index", "worker-acl", "worker-deleter"}   # the code that calls it
+
+
+def test_on_kind_every_elasticsearch_client_gets_a_user_with_a_role_and_ecks_ca():
     import re
-    overlay = (ROOT / "deploy/k8s/overlays/kind/kustomization.yaml").read_text()
-    given = set(re.findall(r"name: es-user-([a-z]+)", overlay))
-    es_tf = (ROOT / "deploy/terraform/elasticsearch.tf").read_text()
-    roles_block = es_tf.split("es_roles = {", 1)[1].split("\n  }", 1)[0]
-    roles = set(re.findall(r"^\s+([a-z]+)\s+=\s+\[", roles_block, re.M))
-    assert given and given <= roles and {"search", "index", "acl", "deleter", "admin"} == roles
-    # with TLS on: each of those pods also gets ECK's CA, and ES_URL is https
-    patches = [yaml.safe_load(p["patch"]) for p in yaml.safe_load(overlay)["patches"] if "es-user-" in p["patch"]]
-    for p in patches:
-        env = {e["name"] for e in p["spec"]["template"]["spec"]["containers"][0]["env"]}
-        assert "ES_CA_CERT" in env, p["metadata"]["name"]
-    assert 'value: "https://elasticsearch:9200"' in overlay
+    assert 'file("${path.module}/../../es/roles.json")' in (ROOT / "deploy/terraform/elasticsearch.tf").read_text()
+    overlay = yaml.safe_load((ROOT / "deploy/k8s/overlays/kind/kustomization.yaml").read_text())
+    given = {}
+    for p in overlay["patches"]:
+        if "es-user-" not in p["patch"]:
+            continue
+        doc = yaml.safe_load(p["patch"])
+        spec = doc["spec"]["template"]["spec"]
+        container = spec["containers"][0]
+        env = {e["name"]: e for e in container["env"]}
+        secret = env["ES_USERNAME"]["valueFrom"]["secretKeyRef"]["name"]
+        given[doc["metadata"]["name"]] = secret.removeprefix("es-user-")
+        # with TLS on: the CA file it points at is mounted from ECK's public CA Secret
+        mount = {m["name"]: m["mountPath"] for m in container["volumeMounts"]}["es-ca"]
+        assert env["ES_CA_CERT"]["value"].startswith(mount + "/"), doc["metadata"]["name"]
+        assert {v["name"]: v for v in spec["volumes"]}["es-ca"]["secret"]["secretName"] == "giodat-es-http-certs-public"
+    assert set(given) == ES_CLIENTS | {"init-es"} and set(given.values()) <= ES_USERS
+    url = [p["patch"] for p in overlay["patches"] if p.get("target", {}).get("name") == "app-config"]
+    assert url and re.search(r"/data/ES_URL, value: \"https://", url[0])
+
+
+def test_in_compose_every_elasticsearch_client_has_a_user_init_es_creates():
+    users = {name: svc["environment"].get("ES_USERNAME") for name, svc in COMPOSE.items()
+             if isinstance(svc.get("environment"), dict) and "ES_USERNAME" in svc["environment"]}
+    assert set(users) == ES_CLIENTS and {u.removeprefix("giodat-") for u in users.values()} <= ES_USERS
+    init_env = COMPOSE["init-es"]["environment"]
+    assert {k.removeprefix("ES_PW_").lower() for k in init_env if k.startswith("ES_PW_")} == ES_USERS
+    for name, user in users.items():   # the password it uses is the one init-es sets
+        assert COMPOSE[name]["environment"]["ES_PASSWORD"] == init_env["ES_PW_" + user.removeprefix("giodat-").upper()]
+    assert COMPOSE["elasticsearch"]["environment"]["xpack.security.enabled"] == "true"
