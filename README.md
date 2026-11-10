@@ -65,7 +65,7 @@ The full map, with the rules for each part, is in `CLAUDE.md` ("Layout", "Layere
 | `packages/shared` | TypeScript shared by the web apps: API client, formatting, types, the upload engine, sign-in helpers (dev tokens, OIDC refresh) |
 | `apps/web` | end-user Next.js app (http://localhost:3001) |
 | `apps/admin-web` | admin console, deployed twice: tenant console (http://localhost:3000) and operator console (http://localhost:3002) |
-| `adapter/`, `files-proxy/`, `seaweedfs/`, `es/`, `observability/`, `deploy/` | storage events → S3-style events, the download origin, storage identities and lifecycle rules, the index mapping, Prometheus config and alerts, an example edge proxy, the Kubernetes practice sandboxes (`deploy/k8s`: the manifests on minikube; `deploy/terraform`: kind + Terraform) |
+| `adapter/`, `files-proxy/`, `seaweedfs/`, `es/`, `observability/`, `deploy/` | storage events → S3-style events, the download origin, storage identities and lifecycle rules, the index mapping, Prometheus config and alerts, an example edge proxy, the Kubernetes practice sandboxes (`deploy/k8s`: the Kustomize manifests; `deploy/terraform`: kind + Terraform, which applies them) |
 | `docs/` | `DESIGN_LOG.md` (why), `RUNBOOK.md` (outages), `STATUS.md` (verified, open), the design review |
 
 ## Run

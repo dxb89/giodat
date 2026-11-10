@@ -176,3 +176,11 @@ def test_on_kind_each_credential_has_one_owner_terraform_or_the_base():
     deleted = {d["metadata"]["name"] for p in overlay["patches"] if "$patch: delete" in p["patch"]
                for d in [yaml.safe_load(p["patch"])] if d["kind"] == "Secret"}
     assert made_by_terraform and deleted == made_by_terraform
+
+
+def test_on_kind_the_ingress_nodeport_is_the_one_kind_maps_to_the_host():
+    import re
+    kind = yaml.safe_load((ROOT / "deploy/terraform/kind.yaml").read_text())
+    mapped = {m["containerPort"] for n in kind["nodes"] for m in n.get("extraPortMappings", [])}
+    node_port = re.search(r"web\s*=\s*\{\s*nodePort\s*=\s*(\d+)", (ROOT / "deploy/terraform/main.tf").read_text())
+    assert node_port and mapped == {int(node_port.group(1))}

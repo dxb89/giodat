@@ -141,6 +141,11 @@ version); there is no "unlimited" value.
 
 ### Tasks
 
+- **Terraform on kind, next steps (DESIGN_LOG 32):** the shared services through operators or official charts, as
+  agreed (Elasticsearch through ECK first, then Postgres through CloudNativePG, Kafka through Strimzi; Redis and
+  SeaweedFS after); today only the ingress (Traefik) comes from a chart. The storage keys are still the committed dev
+  identities (`seaweedfs/s3.json` + the base's `s3-*` Secrets), not `TF_VAR_*`: Terraform would have to generate
+  `s3.json` too. Remote state (a local S3 bucket).
 - **Production deployment config (not started; target platform undecided: Kubernetes/Helm, ECS, …):** the repo
   has only the dev compose file and the untested `deploy/edge-nginx.conf`. Needed: manifests per service carrying the
   per-service credentials and env split from compose; the extract sandbox with no network and gVisor (`runsc`) or
