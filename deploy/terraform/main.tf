@@ -65,12 +65,6 @@ resource "kubernetes_secret_v1" "storage_identities" {
       credentials = [{ accessKey = local.s3_access_key[i.name], secretKey = var.storage_secret_keys[i.name] }]
     })] })
   }
-  lifecycle {
-    precondition {
-      condition     = toset(keys(var.storage_secret_keys)) == toset(local.s3_names)
-      error_message = "storage_secret_keys: one key per identity in seaweedfs/s3.json, no more."
-    }
-  }
 }
 
 # each service's own key pair, as the base names them (s3-<identity>)
@@ -80,8 +74,7 @@ resource "kubernetes_secret_v1" "storage_keys" {
     name      = "s3-${each.key}"
     namespace = kubernetes_namespace_v1.giodat.metadata[0].name
   }
-  data       = { access-key = local.s3_access_key[each.key], secret-key = var.storage_secret_keys[each.key] }
-  depends_on = [kubernetes_secret_v1.storage_identities] # its precondition checks the keys first
+  data = { access-key = local.s3_access_key[each.key], secret-key = var.storage_secret_keys[each.key] }
 }
 
 # The ingress controller: Traefik from its official chart (ingress-nginx, minikube's add-on, was retired upstream in

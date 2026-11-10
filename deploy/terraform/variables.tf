@@ -47,6 +47,10 @@ variable "storage_secret_keys" {
   type        = map(string)
   sensitive   = true
   validation {
+    condition     = toset(keys(var.storage_secret_keys)) == toset(local.s3_names)
+    error_message = "storage_secret_keys: one key per identity in seaweedfs/s3.json, no more."
+  }
+  validation {
     condition     = alltrue([for k in values(var.storage_secret_keys) : length(k) >= 32])
     error_message = "storage_secret_keys: each at least 32 characters."
   }
