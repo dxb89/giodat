@@ -94,11 +94,12 @@ security on: no request without a password (401). Each job has its own user, lim
 | `giodat-admin` | the `init-es` Job, `reindex` | everything on the chunk indices |
 
 All may read cluster health (readiness) and the mapping (the embedding model). The base's own Elasticsearch
-(security off) is deleted by the overlay; its `elasticsearch` Service selects ECK's pods, so `ES_URL` stays. HTTP is
-plain inside the cluster for now (passwords, no TLS: the app would have to trust ECK's CA); transport between nodes
-is always TLS.
+(security off) is deleted by the overlay; its `elasticsearch` Service selects ECK's pods, so `ES_URL` stays. HTTP is TLS
+from ECK's own CA (`ES_URL=https://elasticsearch:9200`; the certificate also names our Service; the six pods mount
+the CA, `ES_CA_CERT`); transport between nodes is always TLS.
 
-Checked 2026-11-11: no password 401; the search user may search (200) but not write, delete or read another index
+Checked 2026-11-11: plain HTTP refused (empty reply), HTTPS against the system's CAs refused (certificate not
+trusted), with ECK's CA accepted; no password 401; the search user may search (200) but not write, delete or read another index
 (403); the deleter may `delete_by_query` but not write; the index user may not create an index; the stack tests pass.
 
 **Reindex** needs the admin user (the APIs' search user may not create indices):
@@ -161,5 +162,5 @@ kind delete cluster --name lab               # everything, including the data
 
 ## Next practice steps
 
-TLS on Elasticsearch's HTTP (the app trusting ECK's CA). The other shared services through operators: Postgres
+The other shared services through operators: Postgres
 (CloudNativePG), Kafka (Strimzi). Then remote state (a local S3 bucket), and Argo CD for the app.

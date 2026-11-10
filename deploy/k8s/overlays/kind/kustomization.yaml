@@ -1,7 +1,8 @@
 # The base on the kind cluster, applied by Terraform (deploy/terraform): Terraform owns the namespace and every
 # credential (from TF_VAR_*), so they're deleted here (the storage identities too: the base generates them from
 # seaweedfs/s3.json's dev keys); the Ingress uses Terraform's Traefik. Elasticsearch is Terraform's ECK cluster
-# (security on): the base's is deleted, its Service selects ECK's pods, each user's credentials go to its pods.
+# (security and TLS on): the base's is deleted, its Service selects ECK's pods, each user's credentials and ECK's CA
+# go to its pods, and ES_URL is https.
 #   kubectl kustomize --load-restrictor LoadRestrictionsNone deploy/k8s/overlays/kind     (to look at it)
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -103,6 +104,9 @@ patches:
                 env:
                   - {name: ES_USERNAME, valueFrom: {secretKeyRef: {name: es-user-search, key: username}}}
                   - {name: ES_PASSWORD, valueFrom: {secretKeyRef: {name: es-user-search, key: password}}}
+                  - {name: ES_CA_CERT, value: /etc/es-ca/ca.crt}
+                volumeMounts: [{name: es-ca, mountPath: /etc/es-ca, readOnly: true}]
+            volumes: [{name: es-ca, secret: {secretName: giodat-es-http-certs-public, items: [{key: ca.crt, path: ca.crt}]}}]
   - patch: |-
       apiVersion: apps/v1
       kind: Deployment
@@ -115,6 +119,9 @@ patches:
                 env:
                   - {name: ES_USERNAME, valueFrom: {secretKeyRef: {name: es-user-search, key: username}}}
                   - {name: ES_PASSWORD, valueFrom: {secretKeyRef: {name: es-user-search, key: password}}}
+                  - {name: ES_CA_CERT, value: /etc/es-ca/ca.crt}
+                volumeMounts: [{name: es-ca, mountPath: /etc/es-ca, readOnly: true}]
+            volumes: [{name: es-ca, secret: {secretName: giodat-es-http-certs-public, items: [{key: ca.crt, path: ca.crt}]}}]
   - patch: |-
       apiVersion: apps/v1
       kind: Deployment
@@ -127,6 +134,9 @@ patches:
                 env:
                   - {name: ES_USERNAME, valueFrom: {secretKeyRef: {name: es-user-index, key: username}}}
                   - {name: ES_PASSWORD, valueFrom: {secretKeyRef: {name: es-user-index, key: password}}}
+                  - {name: ES_CA_CERT, value: /etc/es-ca/ca.crt}
+                volumeMounts: [{name: es-ca, mountPath: /etc/es-ca, readOnly: true}]
+            volumes: [{name: es-ca, secret: {secretName: giodat-es-http-certs-public, items: [{key: ca.crt, path: ca.crt}]}}]
   - patch: |-
       apiVersion: apps/v1
       kind: Deployment
@@ -139,6 +149,9 @@ patches:
                 env:
                   - {name: ES_USERNAME, valueFrom: {secretKeyRef: {name: es-user-acl, key: username}}}
                   - {name: ES_PASSWORD, valueFrom: {secretKeyRef: {name: es-user-acl, key: password}}}
+                  - {name: ES_CA_CERT, value: /etc/es-ca/ca.crt}
+                volumeMounts: [{name: es-ca, mountPath: /etc/es-ca, readOnly: true}]
+            volumes: [{name: es-ca, secret: {secretName: giodat-es-http-certs-public, items: [{key: ca.crt, path: ca.crt}]}}]
   - patch: |-
       apiVersion: apps/v1
       kind: Deployment
@@ -151,6 +164,9 @@ patches:
                 env:
                   - {name: ES_USERNAME, valueFrom: {secretKeyRef: {name: es-user-deleter, key: username}}}
                   - {name: ES_PASSWORD, valueFrom: {secretKeyRef: {name: es-user-deleter, key: password}}}
+                  - {name: ES_CA_CERT, value: /etc/es-ca/ca.crt}
+                volumeMounts: [{name: es-ca, mountPath: /etc/es-ca, readOnly: true}]
+            volumes: [{name: es-ca, secret: {secretName: giodat-es-http-certs-public, items: [{key: ca.crt, path: ca.crt}]}}]
   - patch: |-
       apiVersion: batch/v1
       kind: Job
@@ -163,6 +179,13 @@ patches:
                 env:
                   - {name: ES_USERNAME, valueFrom: {secretKeyRef: {name: es-user-admin, key: username}}}
                   - {name: ES_PASSWORD, valueFrom: {secretKeyRef: {name: es-user-admin, key: password}}}
+                  - {name: ES_URL, value: "https://elasticsearch:9200"}   # curl has no app-config
+                  - {name: ES_CA_CERT, value: /etc/es-ca/ca.crt}
+                volumeMounts: [{name: es-ca, mountPath: /etc/es-ca, readOnly: true}]
+            volumes: [{name: es-ca, secret: {secretName: giodat-es-http-certs-public, items: [{key: ca.crt, path: ca.crt}]}}]
+  - target: {kind: ConfigMap, name: app-config}
+    patch: |-
+      - {op: replace, path: /data/ES_URL, value: "https://elasticsearch:9200"}
   - target: {kind: Ingress, name: public}
     patch: |-
       - {op: replace, path: /spec/ingressClassName, value: traefik}

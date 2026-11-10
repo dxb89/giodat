@@ -36,12 +36,14 @@ def query_filters(filters: dict) -> list[dict]:
 class ElasticIndex:
     def __init__(self, url: str, alias: str, session: Any = None, refresh: str = "false",
                  timeout: float = 30, search_timeout: float = 5, route_by_tenant: bool = False,
-                 auth: Optional[tuple[str, str]] = None):
+                 auth: Optional[tuple[str, str]] = None, ca_cert: Optional[str] = None):
         if session is None:
             import requests
             session = requests.Session()
         if auth:
             session.auth = auth   # basic auth on every request: this service's own user
+        if ca_cert:
+            session.verify = ca_cert   # TLS checked against this CA (never switched off)
         self.url = url.rstrip("/")
         self.alias = alias
         self.http = session

@@ -78,12 +78,16 @@ spec:
               # first start only: once `chunks` exists it may point elsewhere (reindex --swap)
               # with security on (the kind overlay gives ES_USERNAME/ES_PASSWORD), as the admin user
               # (the password goes to curl on stdin, -K-, not in its arguments: those show in the process list)
-              es() { if [ -n "$ES_USERNAME" ]; then printf 'user = "%s:%s"\n' "$ES_USERNAME" "$ES_PASSWORD" | curl -sf -K- "$@"; else curl -sf "$@"; fi; }
-              if es http://elasticsearch:9200/_alias/chunks >/dev/null; then echo "alias chunks exists"; exit 0; fi
-              es http://elasticsearch:9200/ >/dev/null || exit 1     # not up yet: the Job retries
-              es -X PUT http://elasticsearch:9200/chunks-v1 -H 'Content-Type: application/json' \
+              # ES_URL and ES_CA_CERT: https with ECK's CA (the kind overlay); plain http otherwise
+              es() { set -- ${ES_CA_CERT:+--cacert "$ES_CA_CERT"} "$@"
+                     if [ -n "$ES_USERNAME" ]; then printf 'user = "%s:%s"\n' "$ES_USERNAME" "$ES_PASSWORD" | curl -sf -K- "$@"
+                     else curl -sf "$@"; fi; }
+              U=${ES_URL:-http://elasticsearch:9200}
+              if es $U/_alias/chunks >/dev/null; then echo "alias chunks exists"; exit 0; fi
+              es $U/ >/dev/null || exit 1     # not up yet: the Job retries
+              es -X PUT $U/chunks-v1 -H 'Content-Type: application/json' \
                 -d @/setup/chunks-index.json || true
-              es -X POST http://elasticsearch:9200/_aliases -H 'Content-Type: application/json' \
+              es -X POST $U/_aliases -H 'Content-Type: application/json' \
                 -d '{"actions":[{"add":{"index":"chunks-v1","alias":"chunks"}}]}'
           volumeMounts: [{name: setup, mountPath: /setup, readOnly: true}]
       volumes:

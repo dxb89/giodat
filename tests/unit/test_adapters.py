@@ -368,6 +368,19 @@ def test_every_elasticsearch_client_the_container_builds_carries_the_credentials
     assert target.http.auth == ("giodat-admin", "x" * 32) and target.alias == "chunks-v9" and target.route_by_tenant
 
 
+def test_elasticsearch_clients_trust_the_configured_ca(monkeypatch, tmp_path):
+    # TLS with a private CA (ECK's): verify against it; never verify=False
+    from giodat.bootstrap import Container
+    from giodat.config import Settings
+    ca = tmp_path / "ca.crt"
+    ca.write_text("-----BEGIN CERTIFICATE-----\n")
+    monkeypatch.setenv("ES_CA_CERT", str(ca))
+    c = Container(Settings.from_env())
+    assert c.index.http.verify == str(ca) and c.elastic_index("chunks-v9", False).http.verify == str(ca)
+    monkeypatch.delenv("ES_CA_CERT")
+    assert Container(Settings.from_env()).index.http.verify is True   # the system's CAs
+
+
 def test_es_bulk_ndjson():
     s = FakeSession({"errors": False, "items": []})
     ElasticIndex("http://es:9200/", "chunks", session=s).bulk_index([{"_id": "a:1:0", "text": "hi"}])

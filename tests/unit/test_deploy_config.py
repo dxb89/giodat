@@ -200,3 +200,9 @@ def test_on_kind_every_elasticsearch_user_a_pod_gets_has_a_role():
     roles_block = es_tf.split("es_roles = {", 1)[1].split("\n  }", 1)[0]
     roles = set(re.findall(r"^\s+([a-z]+)\s+=\s+\[", roles_block, re.M))
     assert given and given <= roles and {"search", "index", "acl", "deleter", "admin"} == roles
+    # with TLS on: each of those pods also gets ECK's CA, and ES_URL is https
+    patches = [yaml.safe_load(p["patch"]) for p in yaml.safe_load(overlay)["patches"] if "es-user-" in p["patch"]]
+    for p in patches:
+        env = {e["name"] for e in p["spec"]["template"]["spec"]["containers"][0]["env"]}
+        assert "ES_CA_CERT" in env, p["metadata"]["name"]
+    assert 'value: "https://elasticsearch:9200"' in overlay

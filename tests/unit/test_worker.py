@@ -271,6 +271,11 @@ def test_elasticsearch_credentials_come_as_a_pair(half):
         Settings(**half)
 
 
+def test_a_missing_elasticsearch_ca_file_stops_the_process_at_start():
+    with pytest.raises(ValueError, match="ES_CA_CERT"):
+        Settings(es_ca_cert="/nonexistent/ca.crt")
+
+
 def test_the_elasticsearch_password_is_never_printed():
     s = Settings(es_username="giodat-search", es_password="hunter2-but-longer")
     assert "hunter2" not in repr(s) and "giodat-search" in repr(s)

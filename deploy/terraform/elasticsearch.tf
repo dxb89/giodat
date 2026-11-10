@@ -59,8 +59,11 @@ resource "helm_release" "elasticsearch" {
     fullnameOverride = "giodat" # the cluster's name (else "<release>-eck-elasticsearch"): pods giodat-es-default-0,
     # label elasticsearch.k8s.elastic.co/cluster-name=giodat, which the overlay's `elasticsearch` Service selects
     version = "8.15.0" # the image the base used, already loaded into kind
-    # passwords now, TLS on HTTP in a later step (the app would have to trust ECK's CA); transport TLS is always on
-    http = { tls = { selfSignedCertificate = { disabled = true } } }
+    # TLS on HTTP from ECK's own CA (giodat-es-http-certs-public: the pods trust it, ES_CA_CERT), valid for our
+    # `elasticsearch` Service as well as ECK's names; transport between nodes is always TLS
+    http = { tls = { selfSignedCertificate = { subjectAltNames = [
+      { dns = "elasticsearch" }, { dns = "elasticsearch.giodat.svc" }, { dns = "elasticsearch.giodat.svc.cluster.local" },
+    ] } } }
     auth = {
       roles     = [{ secretName = kubernetes_secret_v1.es_roles.metadata[0].name }]
       fileRealm = [for s in kubernetes_secret_v1.es_user : { secretName = s.metadata[0].name }]

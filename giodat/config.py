@@ -182,6 +182,8 @@ class Settings:
     # this service's own Elasticsearch user (invariant 7b); both empty when security is off (compose)
     es_username: str = ""
     es_password: str = field(default="", repr=False)  # a secret, or holds one: never printed
+    # the CA that signed Elasticsearch's certificate (https ES_URL, a private CA like ECK's); empty: the system's
+    es_ca_cert: str = ""
     clamd_host: str = "localhost"
     clamd_port: int = 3310
     upload_method: str = "post"  # "post" (size-enforcing policy) | "put" (stores without POST policy)
@@ -302,6 +304,8 @@ class Settings:
             raise ValueError("OLLAMA_MODEL is required for LLM_BACKEND=ollama")
         if bool(self.es_username) != bool(self.es_password):
             raise ValueError("ES_USERNAME and ES_PASSWORD go together: set both or neither")
+        if self.es_ca_cert and not os.path.isfile(self.es_ca_cert):
+            raise ValueError(f"ES_CA_CERT {self.es_ca_cert!r}: no such file")
         # The reconciler re-publishes files stuck for stuck_after_s. If a retry
         # could still be waiting in a tier by then, the file would get a second,
         # parallel retry chain. Keep the whole retry window inside it.
@@ -397,6 +401,7 @@ class Settings:
             es_index_alias=_env("ES_INDEX_ALIAS", d.es_index_alias),
             es_username=_env("ES_USERNAME", d.es_username),
             es_password=_env("ES_PASSWORD", d.es_password),
+            es_ca_cert=_env("ES_CA_CERT", d.es_ca_cert),
             clamd_host=_env("CLAMD_HOST", d.clamd_host),
             clamd_port=_env_int("CLAMD_PORT", d.clamd_port),
             upload_method=_env("UPLOAD_METHOD", d.upload_method),
