@@ -72,6 +72,11 @@ Kubernetes practice sandbox (2026-11-06, `deploy/k8s`, minikube): the whole stac
 cluster and the unchanged stack tests pass against it through port-forwards (`make e2e` 30, web 13, admin 5); the
 Ingress exposes the public API and the two public web apps, not the operator console or api-internal. Practice, not
 production; not in CI.
+Terraform on kind (2026-11-11, `deploy/terraform`, DESIGN_LOG 32): a 3-node kind cluster; Terraform made the
+namespace, the credentials (from `TF_VAR_*`) and Traefik, and applied the app from `deploy/k8s/overlays/kind`
+(67 objects); `/readyz` "ok" through the Ingress, the operator console not routed; the stack tests passed against it
+(`make e2e` 30, web 13, admin 5) and a second plan showed no changes. kind's network plugin enforced the deny
+NetworkPolicy. Practice, not production; not in CI.
 `e2e.yml` green (2026-11-06, `2079f95`, run by hand): API e2e 30, web 13, admin 5, about 9 minutes. It runs on a
 second runner in host mode (label `vm-host`, `~/gitea/host-runner`, a user service with the VM's uv and Node),
 borrows the dev stack (project `giodat-dev`, its volumes and loaded model) and leaves it stopped; it fetches

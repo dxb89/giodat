@@ -96,7 +96,8 @@ behaviour. Then run the unit + integration suite, `make lint` and `make typechec
 **Infrastructure:** `docker-compose.yml`; `docker-compose.oidc.yml` + `oidc/config.json` (opt-in mock OIDC provider,
 a second `staff` issuer for the operator console); `seaweedfs/` (per-service identities `s3.json`, CORS, lifecycle
 rules); `es/` (index mapping); `adapter/` (SeaweedFS filer events → S3-style events); `files-proxy/` (nginx download
-origin); `observability/` (Prometheus config + alert rules); `deploy/edge-nginx.conf` (example edge, untested).
+origin); `observability/` (Prometheus config + alert rules); `deploy/edge-nginx.conf` (example edge, untested);
+`deploy/k8s` (Kustomize manifests, practice) + `deploy/terraform` (kind + Terraform, applies `deploy/k8s/overlays/kind`).
 
 **Locks and CI:** `uv.lock`, `package-lock.json`, `adapter/requirements.txt` (hashed); `renovate.json`;
 `.github/workflows/ci.yml` (locks, unit + integration with Postgres, npm checks) and `e2e.yml` (stack + Playwright).

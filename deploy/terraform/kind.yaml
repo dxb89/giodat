@@ -1,0 +1,14 @@
+# The practice cluster: one control plane, two workers, in rootless Docker (deploy/terraform/README.md).
+#   kind create cluster --config deploy/terraform/kind.yaml      (context: kind-lab)
+#   kind delete cluster --name lab                               (everything in it is gone)
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: lab
+nodes:
+  - role: control-plane
+    # the ingress controller's NodePort, reachable only from this machine (8080 is Gitea's; rootless Docker can't
+    # bind below 1024): http://app.giodat.test:8088 etc.
+    extraPortMappings:
+      - {containerPort: 30080, hostPort: 8088, listenAddress: 127.0.0.1, protocol: TCP}
+  - role: worker
+  - role: worker

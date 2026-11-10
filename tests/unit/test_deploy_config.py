@@ -163,3 +163,16 @@ def test_the_web_app_waits_for_an_answer_longer_than_the_api_lets_the_llm_take()
     llm_timeout_s = float(overlay["x-local-llm"]["LLM_TIMEOUT_S"])
     assert int(overlay["services"]["web"]["environment"]["ASK_TIMEOUT_MS"]) / 1000 > llm_timeout_s
 
+
+
+def test_on_kind_each_credential_has_one_owner_terraform_or_the_base():
+    # deploy/terraform creates some of the base's Secrets from TF_VAR_*; the kind overlay must delete exactly those,
+    # or two owners write one Secret (a value flipping on every apply) or a Secret goes missing
+    base = {d["metadata"]["name"] for d in yaml.safe_load_all((ROOT / "deploy/k8s/base/secrets.yaml").read_text())
+            if d and d["kind"] == "Secret"}
+    main_tf = (ROOT / "deploy/terraform/main.tf").read_text()
+    made_by_terraform = {n for n in base if f'"{n}"' in main_tf}
+    overlay = yaml.safe_load((ROOT / "deploy/k8s/overlays/kind/kustomization.yaml").read_text())
+    deleted = {d["metadata"]["name"] for p in overlay["patches"] if "$patch: delete" in p["patch"]
+               for d in [yaml.safe_load(p["patch"])] if d["kind"] == "Secret"}
+    assert made_by_terraform and deleted == made_by_terraform

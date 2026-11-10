@@ -1,0 +1,43 @@
+variable "kubeconfig" {
+  type    = string
+  default = "~/.kube/config"
+}
+
+variable "kube_context" {
+  type    = string
+  default = "kind-lab"
+}
+
+# The credentials: from TF_VAR_* in your shell (README), never in a file in git. Sensitive: plan and apply print
+# "(sensitive value)". They still sit in plain text in terraform.tfstate (ignored by git): state is a secret too.
+variable "postgres_password" {
+  description = "The database owner's password (Postgres itself and the migrate Job)."
+  type        = string
+  sensitive   = true
+}
+
+variable "app_db_password" {
+  description = "The services' login (giodat, member of giodat_app: rows only, no DDL)."
+  type        = string
+  sensitive   = true
+}
+
+variable "jwt_secret" {
+  description = "The APIs' token key (HS256); the web apps' dev login signs with it too."
+  type        = string
+  sensitive   = true
+  validation {
+    condition     = length(var.jwt_secret) >= 32
+    error_message = "jwt_secret: at least 32 characters."
+  }
+}
+
+variable "web_auth_secrets" {
+  description = "Each web app's session cookie key: web, admin-web, operator-web."
+  type        = object({ web = string, admin_web = string, operator_web = string })
+  sensitive   = true
+  validation {
+    condition     = alltrue([for s in values(var.web_auth_secrets) : length(s) >= 32])
+    error_message = "web_auth_secrets: each at least 32 characters."
+  }
+}

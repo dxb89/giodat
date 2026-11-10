@@ -527,4 +527,18 @@ and logged as a warning; the web app says so. Citations are validated as for any
 503 (with Retry-After) stays. GLOSSARY "Answer" says what such an answer is (the user agreed the wording). The API
 response gains an optional field (expand: older clients ignore it).
 
+## 32. Terraform owns the platform, Kustomize the app (2026-11-11)
+
+With the user, to imitate production on a local cluster: a 3-node kind cluster (`deploy/terraform/kind.yaml`,
+chosen over minikube for its multi-node, disposable clusters) and Terraform (`deploy/terraform/`) for the platform
+layer: the namespace, the credentials (from `TF_VAR_*`, never in git; the state holds them, so it's ignored too), the
+ingress controller from its official chart. The app stays in Kustomize (`deploy/k8s/base`), applied by Terraform
+through the `kbst/kustomization` provider via an overlay (`deploy/k8s/overlays/kind`) that deletes what Terraform
+owns: one description of the app, not a second copy in HCL to keep in step. The ingress controller is Traefik:
+ingress-nginx (minikube's add-on) was retired upstream in March 2026, and Traefik reads our Ingress unchanged but for
+the class. Not yet: the shared services through operators (Elasticsearch through ECK first, then Postgres, Kafka),
+one practice step each; the storage keys stay the committed dev identities (`seaweedfs/s3.json`); remote state.
+The cluster is made with the kind CLI, not Terraform: in production an infra layer (EKS etc.) would make it, and only
+the providers' block would change.
+
 ## Known gaps (see docs/STATUS.md)

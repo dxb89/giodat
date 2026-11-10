@@ -33,3 +33,11 @@ playwright/.cache/
 .vscode/
 *.swp
 .DS_Store
+
+# Terraform (deploy/terraform): state holds the secrets in plain text; the lock file is committed
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfplan
+crash.log

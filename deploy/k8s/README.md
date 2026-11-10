@@ -1,5 +1,8 @@
 # Kubernetes practice sandbox (minikube)
 
+The manifests here are the app's one description. Since 2026-11-11 they run on a kind cluster built by Terraform
+(`deploy/terraform/README.md`); the minikube cluster below was deleted then, and its steps stay as the explanation.
+
 **Practice, not production.** A local cluster to learn Kubernetes on this project; Docker Compose stays the dev
 stack and what CI's stack tests use. Nothing here is supported or tested in CI yet. The rules still apply: the
 invariants in `CLAUDE.md` (credentials per service, the no-egress extractor of `docs/DESIGN_LOG.md` 28) hold here
