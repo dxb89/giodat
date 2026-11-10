@@ -76,11 +76,13 @@ spec:
           args:
             - |
               # first start only: once `chunks` exists it may point elsewhere (reindex --swap)
-              if curl -sf http://elasticsearch:9200/_alias/chunks >/dev/null; then echo "alias chunks exists"; exit 0; fi
-              curl -sf http://elasticsearch:9200/ >/dev/null || exit 1     # not up yet: the Job retries
-              curl -sf -X PUT http://elasticsearch:9200/chunks-v1 -H 'Content-Type: application/json' \
+              # with security on (the kind overlay gives ES_USERNAME/ES_PASSWORD), as the admin user
+              es() { if [ -n "$ES_USERNAME" ]; then curl -sf -u "$ES_USERNAME:$ES_PASSWORD" "$@"; else curl -sf "$@"; fi; }
+              if es http://elasticsearch:9200/_alias/chunks >/dev/null; then echo "alias chunks exists"; exit 0; fi
+              es http://elasticsearch:9200/ >/dev/null || exit 1     # not up yet: the Job retries
+              es -X PUT http://elasticsearch:9200/chunks-v1 -H 'Content-Type: application/json' \
                 -d @/setup/chunks-index.json || true
-              curl -sf -X POST http://elasticsearch:9200/_aliases -H 'Content-Type: application/json' \
+              es -X POST http://elasticsearch:9200/_aliases -H 'Content-Type: application/json' \
                 -d '{"actions":[{"add":{"index":"chunks-v1","alias":"chunks"}}]}'
           volumeMounts: [{name: setup, mountPath: /setup, readOnly: true}]
       volumes:

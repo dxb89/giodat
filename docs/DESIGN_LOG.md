@@ -543,4 +543,15 @@ secret key from `TF_VAR_storage_secret_keys` in; the access keys are ids and sta
 The cluster is made with the kind CLI, not Terraform: in production an infra layer (EKS etc.) would make it, and only
 the providers' block would change.
 
+## 33. Elasticsearch through ECK, security on, one user per job (2026-11-11)
+
+With the user: Elasticsearch ran with security off everywhere, so any process that could reach it read every
+tenant's chunks; Postgres's access re-check (invariant 3) protects the app's answers, not the index. On the kind lab
+the ECK operator now runs it (Terraform, Elastic's charts) with security on, and each job has its own user limited
+to the chunk indices (invariant 7b): search for the APIs, index, acl and deleter for those workers, admin for index
+setup and `reindex`. The app gained `ES_USERNAME`/`ES_PASSWORD` (empty: no auth, so compose is unchanged), and one
+place builds every Elasticsearch client (`Container.elastic_index`) so a reindex target can't miss them. Separate
+settings rather than credentials in `ES_URL`: URLs end up in error messages. HTTP TLS is a later step (the app would
+have to trust ECK's CA); compose keeps security off for now (STATUS).
+
 ## Known gaps (see docs/STATUS.md)

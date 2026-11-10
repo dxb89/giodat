@@ -8,6 +8,7 @@ explains the manifests themselves (written for minikube, the cluster before this
 |---|---|---|
 | The cluster | the kind CLI (production: an infra layer, EKS etc.) | `kind.yaml` |
 | Namespace, every credential (database, tokens, sessions, storage keys), ingress controller (Traefik) | Terraform | `main.tf`, `variables.tf` |
+| Elasticsearch: the ECK operator, the cluster (security on), one user per job | Terraform (Elastic's charts) | `elasticsearch.tf` |
 | The app (every Deployment, StatefulSet, Job, the Ingress, the extractor's NetworkPolicy) | Kustomize, applied by Terraform | `deploy/k8s/base` via `deploy/k8s/overlays/kind` |
 
 ## Up (verified 2026-11-11)
@@ -17,6 +18,7 @@ explains the manifests themselves (written for minikube, the cluster before this
 #    deploy/k8s/checks: with the deny policy a pod reached nothing, not by name, IP or the internet)
 kind create cluster --config deploy/terraform/kind.yaml
 
+# (with ECK: also its operator image, docker.elastic.co/eck/eck-operator:3.5.0, the same way)
 # 2. the images, from your local Docker (nothing pulled by the nodes; this network breaks big downloads).
 #    The web and adapter images are compose's builds: `make up` once first (then `docker compose stop`).
 docker build -t giodat:dev . && docker tag giodat-dev-web:latest giodat-web:dev \
@@ -28,7 +30,8 @@ for i in $(grep -h "image:" deploy/k8s/base/*.yaml | awk '{print $NF}' | sort -u
 # 3. the credentials: TF_VAR_* in your shell, never in a file in git. One way: a file outside the repo, mode 600,
 #    with random values (TF_VAR_postgres_password, TF_VAR_app_db_password, TF_VAR_jwt_secret,
 #    TF_VAR_web_auth_secrets='{"web":"...","admin_web":"...","operator_web":"..."}',
-#    TF_VAR_storage_secret_keys='{"setup":"...","api":"...",...}': one per identity in seaweedfs/s3.json)
+#    TF_VAR_storage_secret_keys='{"setup":"...","api":"...",...}': one per identity in seaweedfs/s3.json,
+#    TF_VAR_es_passwords='{"search":"...","index":"...","acl":"...","deleter":"...","admin":"..."}')
 set -a; . ~/.config/giodat/lab.env; set +a
 
 # 4. the namespace alone first
@@ -76,6 +79,35 @@ forward them as in `deploy/k8s/README.md` and pass the JWT key: `E2E_JWT_SECRET=
 `make web-e2e` and `make admin-e2e`. Verified 2026-11-11: 30, 13 and 5 passed; a second `terraform plan`: "No
 changes".
 
+## Elasticsearch through ECK (2026-11-11)
+
+The ECK operator (Elastic's chart, watching only `giodat`) runs an Elasticsearch 8.15 cluster named `giodat` with
+security on: no request without a password (401). Each job has its own user, limited to the `chunks*` indices
+(invariant 7b; roles in `elasticsearch.tf`):
+
+| User | Pods | May |
+|---|---|---|
+| `giodat-search` | `api`, `api-internal` | read (search, facets) |
+| `giodat-index` | `worker-index` | read, write, refresh (bulk; older versions' chunks out) |
+| `giodat-acl` | `worker-acl` | read, update, refresh (`update_by_query`) |
+| `giodat-deleter` | `worker-deleter` | read, delete, refresh (`delete_by_query`) |
+| `giodat-admin` | the `init-es` Job, `reindex` | everything on the chunk indices |
+
+All may read cluster health (readiness) and the mapping (the embedding model). The base's own Elasticsearch
+(security off) is deleted by the overlay; its `elasticsearch` Service selects ECK's pods, so `ES_URL` stays. HTTP is
+plain inside the cluster for now (passwords, no TLS: the app would have to trust ECK's CA); transport between nodes
+is always TLS.
+
+Checked 2026-11-11: no password 401; the search user may search (200) but not write, delete or read another index
+(403); the deleter may `delete_by_query` but not write; the index user may not create an index; the stack tests pass.
+
+**Reindex** needs the admin user (the APIs' search user may not create indices):
+
+```bash
+P=$(kubectl -n giodat get secret es-user-admin -o jsonpath='{.data.password}' | base64 -d)
+kubectl -n giodat exec deploy/api -- env ES_USERNAME=giodat-admin ES_PASSWORD="$P" python -m giodat reindex --into chunks-v2 --swap
+```
+
 ## The tools
 
 In `~/.local/bin`, each downloaded as its release file and checked against the publisher's SHA-256 list before
@@ -114,11 +146,19 @@ kind delete cluster --name lab               # everything, including the data
 - **A new Secret value reaches no running pod:** environment variables are read at start, so the services kept the
   old storage keys until `kubectl rollout restart deployment`; SeaweedFS rolled by itself (its Secret's name
   changed in its spec). The old dev key then got `SignatureDoesNotMatch`.
+- **A chart names things its own way:** `eck-elasticsearch` called the cluster `<release>-eck-elasticsearch`, so the
+  Service selected no pods; `fullnameOverride` fixed it. Read what a chart renders (`helm template`) before
+  pointing anything at its names.
+- **Least privilege finds the calls you forgot:** the roles allowed the writes but not the `_refresh` the
+  `*_by_query` calls make first (that takes `maintenance`); sharing failed with 403 and the stack test caught it.
+  Elasticsearch re-read the roles Secret within about a minute, no restart.
+- **The image is part of the change:** the cluster ran a `giodat:dev` built before the credentials code, so the
+  app sent none (401) though its pods had them. Rebuild, `kind load`, restart.
 - **Jobs that delete themselves show as drift:** the setup Jobs remove themselves 10 minutes after finishing
   (`ttlSecondsAfterFinished`), so a later plan wants to create them again; applying runs migrate and the setup
   again, harmlessly (they're idempotent). That is the intended "every deploy migrates".
 
 ## Next practice steps
 
-The shared services through operators, one at a time: Elasticsearch through ECK, then Postgres (CloudNativePG),
-Kafka (Strimzi). Then remote state (a local S3 bucket), and Argo CD for the app.
+TLS on Elasticsearch's HTTP (the app trusting ECK's CA). The other shared services through operators: Postgres
+(CloudNativePG), Kafka (Strimzi). Then remote state (a local S3 bucket), and Argo CD for the app.

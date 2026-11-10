@@ -189,3 +189,14 @@ def test_on_kind_the_ingress_nodeport_is_the_one_kind_maps_to_the_host():
     mapped = {m["containerPort"] for n in kind["nodes"] for m in n.get("extraPortMappings", [])}
     node_port = re.search(r"web\s*=\s*\{\s*nodePort\s*=\s*(\d+)", (ROOT / "deploy/terraform/main.tf").read_text())
     assert node_port and mapped == {int(node_port.group(1))}
+
+
+def test_on_kind_every_elasticsearch_user_a_pod_gets_has_a_role():
+    # the overlay gives pods es-user-<name>; deploy/terraform/elasticsearch.tf makes one per entry of es_roles
+    import re
+    overlay = (ROOT / "deploy/k8s/overlays/kind/kustomization.yaml").read_text()
+    given = set(re.findall(r"name: es-user-([a-z]+)", overlay))
+    es_tf = (ROOT / "deploy/terraform/elasticsearch.tf").read_text()
+    roles_block = es_tf.split("es_roles = {", 1)[1].split("\n  }", 1)[0]
+    roles = set(re.findall(r"^\s+([a-z]+)\s+=\s+\[", roles_block, re.M))
+    assert given and given <= roles and {"search", "index", "acl", "deleter", "admin"} == roles

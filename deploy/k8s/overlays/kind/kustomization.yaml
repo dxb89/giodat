@@ -1,6 +1,7 @@
 # The base on the kind cluster, applied by Terraform (deploy/terraform): Terraform owns the namespace and every
 # credential (from TF_VAR_*), so they're deleted here (the storage identities too: the base generates them from
-# seaweedfs/s3.json's dev keys); the Ingress uses Terraform's Traefik.
+# seaweedfs/s3.json's dev keys); the Ingress uses Terraform's Traefik. Elasticsearch is Terraform's ECK cluster
+# (security on): the base's is deleted, its Service selects ECK's pods, each user's credentials go to its pods.
 #   kubectl kustomize --load-restrictor LoadRestrictionsNone deploy/k8s/overlays/kind     (to look at it)
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -82,6 +83,86 @@ patches:
       apiVersion: v1
       kind: Secret
       metadata: {name: seaweedfs-identities, namespace: giodat}
+  - patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: elasticsearch, namespace: giodat}
+  - target: {kind: Service, name: elasticsearch}
+    patch: |-
+      - {op: replace, path: /spec/selector, value: {elasticsearch.k8s.elastic.co/cluster-name: giodat}}
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: api, namespace: giodat}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: api
+                env:
+                  - {name: ES_USERNAME, valueFrom: {secretKeyRef: {name: es-user-search, key: username}}}
+                  - {name: ES_PASSWORD, valueFrom: {secretKeyRef: {name: es-user-search, key: password}}}
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: api-internal, namespace: giodat}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: api-internal
+                env:
+                  - {name: ES_USERNAME, valueFrom: {secretKeyRef: {name: es-user-search, key: username}}}
+                  - {name: ES_PASSWORD, valueFrom: {secretKeyRef: {name: es-user-search, key: password}}}
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: worker-index, namespace: giodat}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: worker-index
+                env:
+                  - {name: ES_USERNAME, valueFrom: {secretKeyRef: {name: es-user-index, key: username}}}
+                  - {name: ES_PASSWORD, valueFrom: {secretKeyRef: {name: es-user-index, key: password}}}
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: worker-acl, namespace: giodat}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: worker-acl
+                env:
+                  - {name: ES_USERNAME, valueFrom: {secretKeyRef: {name: es-user-acl, key: username}}}
+                  - {name: ES_PASSWORD, valueFrom: {secretKeyRef: {name: es-user-acl, key: password}}}
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: worker-deleter, namespace: giodat}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: worker-deleter
+                env:
+                  - {name: ES_USERNAME, valueFrom: {secretKeyRef: {name: es-user-deleter, key: username}}}
+                  - {name: ES_PASSWORD, valueFrom: {secretKeyRef: {name: es-user-deleter, key: password}}}
+  - patch: |-
+      apiVersion: batch/v1
+      kind: Job
+      metadata: {name: init-es, namespace: giodat}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: index
+                env:
+                  - {name: ES_USERNAME, valueFrom: {secretKeyRef: {name: es-user-admin, key: username}}}
+                  - {name: ES_PASSWORD, valueFrom: {secretKeyRef: {name: es-user-admin, key: password}}}
   - target: {kind: Ingress, name: public}
     patch: |-
       - {op: replace, path: /spec/ingressClassName, value: traefik}

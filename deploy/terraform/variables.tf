@@ -55,3 +55,13 @@ variable "storage_secret_keys" {
     error_message = "storage_secret_keys: each at least 32 characters."
   }
 }
+
+variable "es_passwords" {
+  description = "Each Elasticsearch user's password: search (the APIs), index, acl, deleter (the workers), admin (index setup, reindex)."
+  type        = object({ search = string, index = string, acl = string, deleter = string, admin = string })
+  sensitive   = true
+  validation {
+    condition     = alltrue([for p in values(var.es_passwords) : length(p) >= 32])
+    error_message = "es_passwords: each at least 32 characters."
+  }
+}
