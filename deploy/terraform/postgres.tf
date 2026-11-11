@@ -23,6 +23,25 @@ resource "kubernetes_secret_v1" "postgres_superuser" {
   data = { username = "postgres", password = var.postgres_password }
 }
 
+# Backups (DESIGN_LOG 40): the cluster streams its WAL and takes a daily base backup into the pg-backups bucket of the
+# cluster's own SeaweedFS (practice: a real deployment backs up to storage outside the cluster's failure domain). Its
+# own storage identity, the bucket only, appended to the app's identities (s3.json is the app's; compose takes none).
+locals {
+  pg_backup_identity = {
+    name        = "pgbackup"
+    credentials = [{ accessKey = "pgbackup-key", secretKey = var.pg_backup_secret_key }]
+    actions     = ["Read:pg-backups", "Write:pg-backups", "List:pg-backups"]
+  }
+}
+
+resource "kubernetes_secret_v1" "postgres_backup" {
+  metadata {
+    name      = "postgres-backup"
+    namespace = kubernetes_namespace_v1.giodat.metadata[0].name
+  }
+  data = { ACCESS_KEY_ID = "pgbackup-key", ACCESS_SECRET_KEY = var.pg_backup_secret_key } # the chart's key names
+}
+
 resource "helm_release" "postgres" {
   name       = "giodat-pg"
   repository = "https://cloudnative-pg.github.io/charts"
@@ -44,7 +63,24 @@ resource "helm_release" "postgres" {
       initdb    = { database = "search", owner = "search", postInitSQL = ["ALTER ROLE search NOLOGIN"] }
       resources = { requests = { cpu = "100m", memory = "256Mi" }, limits = { memory = "1Gi" } }
     }
-    backups = { enabled = false } # a later step: base backups + WAL to the object store
+    backups = {
+      enabled         = true
+      method          = "barmanObjectStore" # built in, deprecated for the Barman Cloud plugin (needs cert-manager)
+      target          = "prefer-standby"    # base backups from the replica: the primary keeps serving
+      provider        = "s3"
+      endpointURL     = "http://seaweedfs:8333"
+      destinationPath = "s3://pg-backups/giodat-pg"
+      secret          = { create = false, name = kubernetes_secret_v1.postgres_backup.metadata[0].name }
+      wal             = { compression = "gzip", encryption = "" } # SeaweedFS has no server-side encryption
+      data            = { compression = "gzip", encryption = "" }
+      scheduledBackups = [{
+        name                 = "daily"
+        schedule             = "0 0 2 * * *" # 02:00 (seconds first)
+        backupOwnerReference = "self"
+        method               = "barmanObjectStore"
+      }]
+      retentionPolicy = "7d"
+    }
   })]
   depends_on = [helm_release.cnpg_operator] # its CRDs first
 }

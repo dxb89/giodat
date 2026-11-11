@@ -85,7 +85,9 @@ on too (plain HTTP; the users and roles from the same `es/roles.json`, created b
 user refused outside its job (compose's stack tests, and so `e2e.yml`, run with it). Postgres through CloudNativePG
 on the kind lab (DESIGN_LOG 34): a primary and a replica; the stack tests pass; failover measured (a graceful pod
 delete 183 s, a crash 20 s; data intact, the API recovered by itself). Kafka through Strimzi (DESIGN_LOG 35): Kafka
-4.2.1, one KRaft node; the stack tests pass. The kind lab: practice, not
+4.2.1, one KRaft node; the stack tests pass. Postgres backups (DESIGN_LOG 40): WAL archived continuously, daily base
+backups; a restore drill into a new cluster matched the live database (219 files, 654 users, 910 audit events, a
+row written after the base backup) in 41 s; a backup that began before archiving worked couldn't be restored. The kind lab: practice, not
 production; not in CI.
 `e2e.yml` green (2026-11-06, `2079f95`, run by hand): API e2e 30, web 13, admin 5, about 9 minutes, then on a
 second runner in host mode on the dev VM (label `vm-host`). Since 2026-11-11 both workflows ask for the isolated
@@ -159,7 +161,8 @@ version); there is no "unlimited" value.
 ### Tasks
 
 - **Terraform on kind, next steps (DESIGN_LOG 32):** the shared services through operators or official charts, as
-  agreed: Redis and SeaweedFS. Postgres backups (CNPG, to the object store). Kafka has no authentication anywhere
+  agreed: Redis and SeaweedFS. Postgres backups through the Barman Cloud plugin (with cert-manager) **before upgrading
+  CloudNativePG to 1.31**, which removes the built-in method the lab uses; backups outside the cluster. Kafka has no authentication anywhere
   (compose, kind): a user per service (Strimzi `KafkaUser`, SCRAM) and TLS, like Elasticsearch. Remote state (a local S3
   bucket).
 - **Production deployment config (not started; target platform undecided: Kubernetes/Helm, ECS, …):** the repo

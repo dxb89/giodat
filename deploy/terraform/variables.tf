@@ -65,3 +65,13 @@ variable "es_passwords" {
     error_message = "es_passwords: each at least 32 characters."
   }
 }
+
+variable "pg_backup_secret_key" {
+  description = "The storage key Postgres backs up with (identity pgbackup: the pg-backups bucket only)."
+  type        = string
+  sensitive   = true
+  validation {
+    condition     = length(var.pg_backup_secret_key) >= 32
+    error_message = "pg_backup_secret_key: at least 32 characters."
+  }
+}

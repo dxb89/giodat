@@ -61,9 +61,9 @@ resource "kubernetes_secret_v1" "storage_identities" {
     namespace = kubernetes_namespace_v1.giodat.metadata[0].name
   }
   data = {
-    "s3.json" = jsonencode({ identities = [for i in local.s3_identities : merge(i, {
+    "s3.json" = jsonencode({ identities = concat([for i in local.s3_identities : merge(i, {
       credentials = [{ accessKey = local.s3_access_key[i.name], secretKey = var.storage_secret_keys[i.name] }]
-    })] })
+    })], [local.pg_backup_identity]) })
   }
 }
 

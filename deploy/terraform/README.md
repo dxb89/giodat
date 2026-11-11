@@ -34,6 +34,7 @@ explains the manifests themselves (written for minikube, the cluster before this
    TF_VAR_web_auth_secrets='{"web":"$(r)","admin_web":"$(r)","operator_web":"$(r)"}'
    TF_VAR_storage_secret_keys='{"setup":"$(r)","api":"$(r)","finalizer":"$(r)","scan":"$(r)","extract":"$(r)","index":"$(r)","deleter":"$(r)"}'
    TF_VAR_es_passwords='{"search":"$(r)","index":"$(r)","acl":"$(r)","deleter":"$(r)","admin":"$(r)"}'
+   TF_VAR_pg_backup_secret_key=$(r)
    EOT
    )
    ```
@@ -163,7 +164,16 @@ after):
   for its clients to disconnect, up to CNPG's `smartShutdownTimeout` (180 s); the app's pool keeps its connections.
 - `kubectl delete pod <primary> --grace-period=0 --force` (a crash): **20 s**, the API ready after 32 s.
 
-A planned move is `kubectl cnpg promote` (the plugin) or a switchover, not a pod delete. The measurements above
+A planned move is `kubectl cnpg promote` (the plugin) or a switchover, not a pod delete.
+
+**Backups** (DESIGN_LOG 40): WAL streamed continuously and a base backup daily at 02:00 (from the replica,
+`prefer-standby`), kept 7 days, gzip, into `s3://pg-backups/giodat-pg` with their own storage identity (`pgbackup`:
+that bucket only, appended by Terraform to the app's identities). In the cluster's own SeaweedFS: practice only, a real
+deployment backs up outside the cluster's failure domain. **After the first apply**, once archiving works, take a
+base backup and run the restore drill (`docs/RUNBOOK.md` "Postgres lost"): verified 2026-11-11, a new cluster
+recovered in 41 s with every count equal and a row written after the base backup. CNPG warns that its built-in backups
+(`barmanObjectStore`) go away in **1.31.0**: move to the Barman Cloud plugin (it needs cert-manager) before upgrading
+the operator. The measurements above
 were with `postgres` selecting the primary's pod directly (headless: clients could get its old IP from DNS for a
 while); it's a name for `giodat-pg-rw` since: the same crash, the API ready after 28 s (32 s before). CNPG's owner role `search` (its password in `giodat-pg-app`) is set
 `NOLOGIN`: nothing uses it.
@@ -235,4 +245,4 @@ kind delete cluster --name lab               # everything, including the data
 ## Next practice steps
 
 Kafka: users and TLS (Strimzi's `KafkaUser`, SCRAM per service, as Elasticsearch has), topics as `KafkaTopic`, three
-brokers. Postgres backups to the object store. Then remote state (a local S3 bucket), and Argo CD for the app.
+brokers. Postgres: the Barman Cloud plugin (before CNPG 1.31), backups outside the cluster. Then remote state (a local S3 bucket), and Argo CD for the app.

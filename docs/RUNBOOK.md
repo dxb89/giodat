@@ -84,6 +84,42 @@ means starting over). After restoring to time T:
 4. Start the services. Unsent outbox rows from before T are re-published (idempotent); Kafka messages
    about files from after T find no record and are skipped.
 
+**On the kind lab** (CloudNativePG, `deploy/terraform/postgres.tf`): WAL is archived continuously and a base backup
+taken daily into `s3://pg-backups/giodat-pg`; restore into a **new** cluster, check it, then point `postgres` at it
+(the overlay's ExternalName) or copy back. The drill, verified 2026-11-11 (41 s, every count equal, a row written
+after the base backup present):
+
+```bash
+kubectl -n giodat get backups          # completed base backups; the restore needs one taken after archiving worked
+kubectl -n giodat apply -f - <<'YAML'
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata: {name: giodat-pg-drill, namespace: giodat}
+spec:
+  instances: 1
+  imageName: ghcr.io/cloudnative-pg/postgresql:16
+  storage: {size: 2Gi}
+  bootstrap:
+    recovery: {source: origin}          # latest point; add recoveryTarget: {targetTime: "..."} for time T
+  externalClusters:
+    - name: origin
+      barmanObjectStore:
+        destinationPath: s3://pg-backups/giodat-pg
+        endpointURL: http://seaweedfs:8333
+        serverName: giodat-pg
+        s3Credentials:
+          accessKeyId: {name: postgres-backup, key: ACCESS_KEY_ID}
+          secretAccessKey: {name: postgres-backup, key: ACCESS_SECRET_KEY}
+        wal: {compression: gzip}
+YAML
+```
+
+A base backup can only be restored if every WAL segment from its start was archived: "WAL file ... does not exist"
+means it began before archiving worked (on the lab, the first segments after enabling backups were lost while the
+bucket and its identity were being set up). Take a new backup (a `Backup` resource) once
+`kubectl -n giodat get cluster.postgresql.cnpg.io giodat-pg -o jsonpath='{.status.conditions}'` shows
+ContinuousArchiving True, and restore from that.
+
 What is lost: everything after T (uploads, new versions, shares, audit events). Files uploaded after T
 stay in storage with no record (orphans: nothing deletes them yet, see "Gaps"). Files deleted after T
 come back as records whose bytes are gone: downloads fail, and `reindex` lists them under

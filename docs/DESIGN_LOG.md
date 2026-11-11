@@ -637,4 +637,16 @@ runs its own stack (project `giodat-ci`) and removes it. Chosen over Docker-in-D
 a VM boundary, and the stack's own Docker without nesting. Written but not built or tested yet, at the user's
 request; a static test keeps the workflows on the runner's labels and every download checksummed.
 
+## 40. Postgres backups on the kind lab, proven by a restore (2026-11-11)
+
+With the user (design review item 8 named backups and recovery undesigned). CloudNativePG archives the WAL
+continuously and takes a daily base backup from the replica into the object store, with its own storage identity
+limited to that bucket (Terraform appends it to the app's identities: `seaweedfs/s3.json` stays the app's, compose
+takes no backups). The built-in method, though CNPG deprecates it for the Barman Cloud plugin (removed in 1.31): the
+plugin needs cert-manager, a step of its own before the next operator upgrade. A backup counts only once restored:
+the drill restores into a new cluster and compares it with the live one. It found the first base backup useless:
+its starting WAL segment was lost while archiving began in the same apply that created the bucket and its identity.
+So the rule is a fresh base backup once archiving works, then the drill. The bucket is in the cluster's own
+SeaweedFS (practice); production backs up outside the cluster's failure domain.
+
 ## Known gaps (see docs/STATUS.md)
