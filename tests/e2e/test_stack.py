@@ -504,7 +504,9 @@ def test_readyz_checks_every_dependency_of_the_stack():
     r = requests.get(API + "/readyz", timeout=10)
     assert r.status_code == 200, r.text
     body = r.json()
-    assert set(body["checks"]) == {"postgres", "elasticsearch", "kafka", "storage", "redis", "embedder"}
+    every = {"postgres", "elasticsearch", "kafka", "storage", "redis", "embedder"}
+    # postgres_read only where DATABASE_READ_URL is set (the kind lab's replica reads; not compose)
+    assert set(body["checks"]) - {"postgres_read"} == every
     # the whole stack is up (embedder: the service answers and the index holds its model's vectors)
     assert all(c["ok"] for c in body["checks"].values()), body
     assert body["status"] == "ok"

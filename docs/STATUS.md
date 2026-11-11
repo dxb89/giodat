@@ -8,7 +8,7 @@ Update this file when something gets verified, found unverified, or a task opens
 
 2026-11-11 (latest): unit + integration 988 passed, 9 skipped (tools absent here, e.g. tesseract) on both backends;
 `make e2e` 31, `make web-e2e` 13, `make admin-e2e` 5 on the rebuilt compose stack (PgBouncer, Jaeger: 66 of 71 recent pipeline
-traces hold all four stages) and on the kind lab (below; tracing not applied there yet).
+traces hold all four stages) and on the kind lab (below).
 
 2026-11-04: unit + integration 716 passed on both backends; `make e2e` 30/30, `make web-e2e` 13/13,
 `make admin-e2e` 5/5 against the stack rebuilt with the 2026-11-04 audit fixes; a 2 MB unauthenticated POST gets 413.
@@ -107,6 +107,8 @@ piece stands (each step ended with the stack tests passing on the cluster: `make
   connection on the primary comes from it (3 server connections for the whole app), sessions get the login role's 5 s
   timeout; the APIs' read URL reaches the replica and the primary (`-r`). Compose too: one PgBouncer, 13 service
   processes on 3 server connections, the stack tests pass.
+- **Tracing** (DESIGN_LOG 48): Jaeger (in memory, capped) receives from all 10 traced services; a trace_id from an
+  API log line opens its trace; a pod can't reach the UI (the NetworkPolicy), only `kubectl port-forward` can.
 `e2e.yml` green (2026-11-06, `2079f95`, run by hand): API e2e 30, web 13, admin 5, about 9 minutes, then on a
 second runner in host mode on the dev VM (label `vm-host`). Since 2026-11-11 both workflows ask for the isolated
 runner VM's labels instead (`e2e-vm`, `ubuntu-latest`; `deploy/ci-runner`, DESIGN_LOG 39), which isn't built yet:
