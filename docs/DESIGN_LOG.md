@@ -605,4 +605,17 @@ step may write the final audit entry twice. Contract order: the deleter must und
 sends it (deploy the workers first; an older deleter dead-letters it and the user stays deactivated, not purged:
 purge again after the rollout).
 
+## 38. The web apps' token refreshes shared through Redis (2026-11-11)
+
+Design review item 7 (b), the user's order. An IdP that rotates refresh tokens may end the session when one is
+presented twice, so refreshes were shared per process and several instances of a web app needed sticky sessions.
+Now `refresherFromEnv` shares them through Redis when the app has `REDIS_URL` (and `AUTH_SECRET`): one instance
+claims the refresh (`SET NX PX`), the others poll for its result, which is kept 60 s for callers still holding the
+old token; a claimer that fails releases the claim and a waiter takes over. Redis holds tokens that could act as the
+user, so what it stores is encrypted (AES-GCM) with a key derived from the app's own `AUTH_SECRET` (HKDF), and its
+keys are HMACs of the refresh token: reading Redis reveals no token and can't confirm one; another app's entries
+don't open. Degrade, don't fail: a store error falls back to this process alone (a warning), as before; sticky
+sessions remain the fallback for that case. The client is node-redis's core (`@redis/client`), one connection per
+process, failing fast while Redis is down (no offline queue).
+
 ## Known gaps (see docs/STATUS.md)

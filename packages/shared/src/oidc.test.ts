@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { mintDevToken } from "./auth.ts";
-import { RefreshError, type SessionToken, createRefresher, needsRefresh, updateSessionToken } from "./oidc.ts";
+import {
+  type RedisLike, type RefreshStore, RefreshError, type SessionToken, createRefresher, needsRefresh, redisRefreshStore,
+  refresherFromEnv, updateSessionToken,
+} from "./oidc.ts";
 
 /** A fake IdP: discovery + a token endpoint with rotating refresh tokens. */
 function fakeIdp(opts: { fail?: number; down?: boolean } = {}) {
@@ -87,6 +90,137 @@ test("failures aren't cached, so the next request can retry", async () => {
   await assert.rejects(refresh("rt0"));
   fail = false;
   assert.equal((await refresh("rt0")).accessToken, "at1");
+});
+
+/** A shared store like Redis (expiring keys), for the app's instances in one test. */
+function fakeStore(now: () => number) {
+  const data = new Map<string, { value: string; until: number }>();
+  const live = (k: string) => {
+    const e = data.get(k);
+    if (e && e.until <= now()) data.delete(k);
+    return data.get(k);
+  };
+  const store: RefreshStore = {
+    get: async (k) => live(k)?.value ?? null,
+    claim: async (k, ttl) => (live(k) ? false : (data.set(k, { value: "1", until: now() + ttl }), true)),
+    put: async (k, v, ttl) => void data.set(k, { value: v, until: now() + ttl }),
+    release: async (k) => void data.delete(k),
+  };
+  return { store, data };
+}
+
+const SECRET = "app-auth-secret-0123456789abcdef0123456789";
+
+test("the app's instances share a refresh through the store: the IdP sees the refresh token once", async () => {
+  const idp = fakeIdp();
+  const t = { now: 0 };
+  const { store, data } = fakeStore(() => t.now);
+  // two instances: each its own process (own in-flight map), one store, no sticky sessions
+  const instance = () => createRefresher({ issuer: "https://idp.test", clientId: "web", fetch: idp.fetchImpl,
+    now: () => t.now, store, storeSecret: SECRET, pollMs: 1 });
+  const [a, b] = [instance(), instance()];
+  const [ra, rb] = await Promise.all([a("rt0"), b("rt0")]);
+  assert.equal(idp.tokenCalls().length, 1);
+  assert.deepEqual(ra, rb);
+  t.now += 30_000;
+  assert.equal((await instance()("rt0")).accessToken, "at1", "a third instance, later, reuses the result too");
+  assert.equal(idp.tokenCalls().length, 1);
+  // what the store holds says nothing: no token in keys or values
+  for (const [k, v] of data) for (const secret of ["rt0", "rt1", "at1"]) {
+    assert.ok(!k.includes(secret) && !v.value.includes(secret), `${secret} visible in the store`);
+  }
+});
+
+test("with the store down, each instance refreshes alone (as without one)", async () => {
+  const idp = fakeIdp();
+  const down = async () => { throw new Error("redis down"); };
+  const store: RefreshStore = { get: down, claim: down, put: down, release: down };
+  const refresh = createRefresher({ issuer: "https://idp.test", clientId: "web", fetch: idp.fetchImpl,
+    store, storeSecret: SECRET });
+  assert.equal((await refresh("rt0")).accessToken, "at1");
+  assert.equal(idp.tokenCalls().length, 1);
+});
+
+test("an instance waiting for another's refresh takes over when that one fails", async () => {
+  const t = { now: 0 };
+  const { store } = fakeStore(() => t.now);
+  let calls = 0;
+  const flaky = (async (input: string | URL | Request) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (url.endsWith("/.well-known/openid-configuration")) return Response.json({ token_endpoint: "https://idp.test/token" });
+    calls += 1;
+    if (calls === 1) { await new Promise((r) => setTimeout(r, 5)); return new Response("", { status: 503 }); }
+    return Response.json({ access_token: "at2", expires_in: 600, refresh_token: "rt2" });
+  }) as typeof fetch;
+  const instance = () => createRefresher({ issuer: "https://idp.test", clientId: "web", fetch: flaky,
+    now: () => t.now, store, storeSecret: SECRET, pollMs: 1 });
+  const [first, second] = await Promise.allSettled([instance()("rt0"), instance()("rt0")]);
+  assert.equal(first.status, "rejected");                       // the IdP was busy for the claimer
+  assert.equal(second.status === "fulfilled" && second.value.accessToken, "at2"); // the waiter claimed and refreshed
+});
+
+test("an instance waiting too long gives up with a retryable error", async () => {
+  const t = { now: 0 };
+  const { store } = fakeStore(() => t.now);
+  await store.claim("lock:" + "x", 1); // shape only; the real lock below is held by a stuck instance
+  const stuck: RefreshStore = { ...store, claim: async () => false, get: async () => null };
+  const refresh = createRefresher({ issuer: "https://idp.test", clientId: "web", fetch: fakeIdp().fetchImpl,
+    now: () => t.now, store: stuck, storeSecret: SECRET, timeoutMs: 10,
+    sleep: async () => { t.now += 5_000; } });
+  await assert.rejects(refresh("rt0"), (e: RefreshError) => !e.permanent && /didn't finish/.test(e.message));
+});
+
+test("a sealed result from another secret (another app) counts as absent", async () => {
+  const idp = fakeIdp();
+  const { store } = fakeStore(() => 0);
+  const other = createRefresher({ issuer: "https://idp.test", clientId: "web", fetch: idp.fetchImpl, now: () => 0,
+    store, storeSecret: "another-apps-secret-0123456789abcdef0123" });
+  await other("rt0");
+  const mine = createRefresher({ issuer: "https://idp.test", clientId: "web", fetch: idp.fetchImpl, now: () => 0,
+    store, storeSecret: SECRET });
+  await assert.rejects(mine("rt0")); // its own key: the IdP is asked, sees the reused token and refuses
+  assert.equal(idp.tokenCalls().length, 2);
+});
+
+test("the Redis store claims with NX and an expiry, under its prefix", async () => {
+  const calls: unknown[][] = [];
+  const held = new Set<string>();
+  const client: RedisLike = {
+    get: async (k) => (calls.push(["get", k]), null),
+    set: async (k, v, o) => {
+      calls.push(["set", k, v, o]);
+      if (o.condition === "NX" && held.has(k)) return null;
+      held.add(k);
+      return "OK";
+    },
+    del: async (k) => (calls.push(["del", k]), held.delete(k) ? 1 : 0),
+  };
+  const s = redisRefreshStore(client, "p:");
+  assert.equal(await s.claim("lock:a", 500), true);
+  assert.equal(await s.claim("lock:a", 500), false);
+  await s.put("done:a", "v", 60_000);
+  await s.release("lock:a");
+  assert.equal(await s.get("done:a"), null);
+  assert.deepEqual(calls, [
+    ["set", "p:lock:a", "1", { condition: "NX", expiration: { type: "PX", value: 500 } }],
+    ["set", "p:lock:a", "1", { condition: "NX", expiration: { type: "PX", value: 500 } }],
+    ["set", "p:done:a", "v", { expiration: { type: "PX", value: 60_000 } }],
+    ["del", "p:lock:a"],
+    ["get", "p:done:a"],
+  ]);
+});
+
+test("refresherFromEnv shares through Redis only with REDIS_URL and AUTH_SECRET", () => {
+  assert.equal(refresherFromEnv({}), null);
+  assert.ok(refresherFromEnv({ OIDC_ISSUER: "https://idp.test", OIDC_CLIENT_ID: "web" }));
+  // a client is made (connecting in the background, failing fast while nothing answers); close it, or its
+  // reconnect timer keeps the test process alive
+  assert.ok(refresherFromEnv({ OIDC_ISSUER: "https://idp.test", OIDC_CLIENT_ID: "web",
+    REDIS_URL: "redis://127.0.0.1:1", AUTH_SECRET: SECRET }));
+  const clients = (globalThis as { __giodatRedis?: Map<string, { destroy(): void }> }).__giodatRedis ?? new Map<string, { destroy(): void }>();
+  assert.equal(clients.size, 1);
+  for (const c of clients.values()) c.destroy();
+  clients.clear();
 });
 
 test("needsRefresh uses a safety margin", () => {

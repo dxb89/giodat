@@ -378,6 +378,8 @@ services:
     environment: &admin-web-env
       API_URL: http://api:8000         # public API (platform routes disabled)
       AUTH_SECRET: dev-only-auth-secret-change-me-0123456789
+      # OIDC token refreshes shared by the app's instances (no sticky sessions); encrypted with AUTH_SECRET
+      REDIS_URL: redis://redis:6379/0
       AUTH_TRUST_HOST: "true"
       AUTH_URL: http://localhost:3000
       # dev login form (mints tokens with the API's dev secret); production: set OIDC_* instead
@@ -419,6 +421,7 @@ services:
     environment:
       API_URL: http://api:8000         # public API (platform routes disabled)
       AUTH_SECRET: dev-only-web-auth-secret-change-me-0123456789
+      REDIS_URL: redis://redis:6379/0   # OIDC token refreshes shared by the app's instances
       AUTH_TRUST_HOST: "true"
       AUTH_URL: http://localhost:3001
       ALLOW_DEV_LOGIN: "true"

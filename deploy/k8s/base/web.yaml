@@ -22,6 +22,7 @@ spec:
             - {name: AUTH_URL, value: "http://localhost:3001"}
             - {name: AUTH_TRUST_HOST, value: "true"}
             - {name: AUTH_SECRET, valueFrom: {secretKeyRef: {name: web-auth, key: auth-secret}}}
+            - {name: REDIS_URL, value: "redis://redis:6379/0"}   # OIDC refreshes shared by its instances
             - {name: ALLOW_DEV_LOGIN, value: "true"}
             - {name: DEV_LOGIN_IN_PRODUCTION_BUILD, value: "true"}
             - {name: DEV_JWT_SECRET, valueFrom: {secretKeyRef: {name: api-auth, key: jwt-secret}}}
@@ -60,6 +61,7 @@ spec:
             - {name: AUTH_URL, value: "http://localhost:3000"}
             - {name: AUTH_TRUST_HOST, value: "true"}
             - {name: AUTH_SECRET, valueFrom: {secretKeyRef: {name: admin-web-auth, key: auth-secret}}}
+            - {name: REDIS_URL, value: "redis://redis:6379/0"}   # OIDC refreshes shared by its instances
             - {name: ALLOW_DEV_LOGIN, value: "true"}
             - {name: DEV_LOGIN_IN_PRODUCTION_BUILD, value: "true"}
             - {name: DEV_JWT_SECRET, valueFrom: {secretKeyRef: {name: api-auth, key: jwt-secret}}}
@@ -98,6 +100,7 @@ spec:
             - {name: AUTH_URL, value: "http://localhost:3002"}
             - {name: AUTH_TRUST_HOST, value: "true"}
             - {name: AUTH_SECRET, valueFrom: {secretKeyRef: {name: operator-web-auth, key: auth-secret}}}
+            - {name: REDIS_URL, value: "redis://redis:6379/0"}   # OIDC refreshes shared by its instances
             - {name: ALLOW_DEV_LOGIN, value: "true"}
             - {name: DEV_LOGIN_IN_PRODUCTION_BUILD, value: "true"}
             - {name: DEV_JWT_SECRET, valueFrom: {secretKeyRef: {name: api-auth, key: jwt-secret}}}

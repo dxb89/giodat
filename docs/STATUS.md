@@ -107,9 +107,10 @@ Per-service credentials (2026-11-03): unit + integration pass as the `searchsvc_
 - OIDC refresh against a real IdP (refresh logic is unit-tested with a fake IdP; the Auth.js wiring isn't).
   With the mock-provider overlay (`docker-compose.oidc.yml`) SSO sign-in and quiet refresh work in both apps
   (local builds against the overlay stack, across two token expiries; refresh tokens rotate). Real IdPs differ.
-  Several Next instances need sticky sessions for refresh dedupe (see `packages/shared/src/oidc.ts`); the
-  `deploy/edge-nginx.conf` web upstream does that (`hash $remote_addr consistent`), untested with real nginx;
-  other front ends need their own affinity. Check against the mock-provider overlay first, then your IdP.
+  Several Next instances share refreshes through Redis (`REDIS_URL`, DESIGN_LOG 38): checked with two processes
+  on compose's Redis and a counting token endpoint (one request, both got its result; without Redis two), not yet
+  with two Next instances behind a load balancer and the mock provider. Sticky sessions (`deploy/edge-nginx.conf`,
+  untested with real nginx) are only the fallback while Redis is down. Check against the mock-provider overlay first, then your IdP.
 - Consumer-lag alerts: fire/no-fire cases are unit-tested (`make alerts-test`), but they've never fired on real lag;
   the thresholds (over 100 messages for 15 min) are untuned until there's production traffic.
 - Downloads in WebKit/Safari: skipped in the browser tests (see above); Safari on macOS is expected
@@ -180,9 +181,8 @@ version); there is no "unlimited" value.
 
 From the design review 2026-11-02 (`docs/DESIGN_REVIEW_2026-11.md`; items 1, 2, 3, 5 and 8 are done):
 
-- 4: partition the audit log. 6: PgBouncer / a read replica. 7: a Redis refresh cache (it would also remove the need
-  for sticky sessions, see "Unverified": OIDC). (Shared identity invalidation and purge as a job are done: DESIGN_LOG
-  36, 37.)
+- 4: partition the audit log. 6: PgBouncer / a read replica. 7 is done (shared identity invalidation, purge as a
+  job, the Redis refresh cache: DESIGN_LOG 36-38).
 - 9, smaller points: distributed tracing (OpenTelemetry; trace ids exist in logs and messages only); sharing
   needs the recipient's prior sign-in (SCIM or invitations, see the product ideas); a share change rewrites all of a
   file's chunks (store ACLs per file or batch, if share changes become frequent); search fetches 250 chunks per
@@ -227,3 +227,5 @@ From the design review 2026-11-02 (`docs/DESIGN_REVIEW_2026-11.md`; items 1, 2, 
   (neither used here). Left open, not exploitable here: `postcss` (high) bundled by Next 15 (8.4.31): build-time,
   only our own CSS; the fix is Next 16 (major). Dev-only moderates (`minimatch` ReDoS via eslint, typescript-eslint,
   openapi-typescript): tooling over our own files. Re-run: the commands in CLAUDE.md "Security audits".
+- Dependency scan (2026-11-11, `@redis/client` 6.3.1 added to `packages/shared`): `npm audit --omit=dev`: nothing new,
+  the same two (`postcss` high via `next` 15, `next` moderate through it), left open as above. Python locks unchanged.

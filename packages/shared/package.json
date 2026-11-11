@@ -16,6 +16,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json"
   },
   "dependencies": {
+    "@redis/client": "^6.3.1",
     "jose": "^5.9.6"
   },
   "devDependencies": {

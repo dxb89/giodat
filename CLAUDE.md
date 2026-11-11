@@ -185,7 +185,8 @@ origin); `observability/` (Prometheus config + alert rules); `deploy/edge-nginx.
     `resumeAfterSignIn()`. Re-auth happens in a popup (`/login?expired=1&next=/signed-in` →
     `/signed-in` posts a message / BroadcastChannel) so the page and its in-memory files survive.
     OIDC tokens are refreshed in both apps' jwt callback via `updateSessionToken` in `@giodat/shared/oidc` (one refresh per
-    refresh token per process, reused for 60 s: rotating tokens must never be presented twice). Both apps'
+    refresh token, reused for 60 s: rotating tokens must never be presented twice; shared by the app's instances
+    through Redis when `REDIS_URL` is set, encrypted with `AUTH_SECRET`, else per process). Both apps'
     `middleware.ts` run on the Node.js runtime so middleware and pages share that cache (`refresherFromEnv`
     keeps it on `globalThis`); on the edge runtime both would present the token and the IdP rejects one.
 16. **Migrations**: never edit one that's been applied (checksums refuse it); add a new file.

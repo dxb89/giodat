@@ -1,5 +1,7 @@
 // OIDC access-token refresh (refresh_token grant), framework-free so it can be
 // unit-tested; apps/*/auth.ts call it from the Auth.js jwt callback.
+import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes } from "node:crypto";
+import { createClient } from "@redis/client";
 import { type Env, uiClaims } from "./auth.ts";
 import { text } from "./format.ts";
 
@@ -27,6 +29,22 @@ export type RefresherOptions = {
   timeoutMs?: number;
   /** refreshes in flight or just done, shared with other refreshers (default: this one's own) */
   inflight?: Inflight;
+  /** shares refreshes with the app's other instances (Redis); without it, per process only (sticky sessions) */
+  store?: RefreshStore;
+  /** the app's own secret (AUTH_SECRET): what the store holds is encrypted and keyed with keys derived from it */
+  storeSecret?: string;
+  /** how often an instance waiting for another's refresh looks for the result */
+  pollMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+};
+
+/** What the refresh cache needs from a store shared by the app's instances (Redis: `redisRefreshStore`). */
+export type RefreshStore = {
+  get(key: string): Promise<string | null>;
+  /** true if this caller now holds `key` (absent before), for `ttlMs` */
+  claim(key: string, ttlMs: number): Promise<boolean>;
+  put(key: string, value: string, ttlMs: number): Promise<void>;
+  release(key: string): Promise<void>;
 };
 
 /**
@@ -35,8 +53,9 @@ export type RefresherOptions = {
  * in middleware and again in the page/action behind it (which still sees the
  * old cookie), and parallel uploads make several requests at once. With
  * rotating refresh tokens, presenting an old one twice can make the IdP revoke
- * the session. Per process only: run several instances with sticky sessions,
- * or share results through a store.
+ * the session. With a `store` (Redis) the app's instances share them too: one
+ * claims the refresh, the others wait for its result, so no sticky sessions are
+ * needed; without one (or while it's down), per process only.
  */
 export function createRefresher(o: RefresherOptions): (refreshToken: string) => Promise<Refreshed> {
   const doFetch = o.fetch ?? fetch;
@@ -45,6 +64,9 @@ export function createRefresher(o: RefresherOptions): (refreshToken: string) => 
   const timeoutMs = o.timeoutMs ?? 10_000;
   const issuer = o.issuer.replace(/\/+$/, "");
   const inflight: Inflight = o.inflight ?? new Map<string, InflightEntry>();
+  const pollMs = o.pollMs ?? 100;
+  const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const sealer = o.store && o.storeSecret ? createSealer(o.storeSecret) : null;
   let endpoint: Promise<string> | null = null;
 
   const tokenEndpoint = () =>
@@ -89,12 +111,36 @@ export function createRefresher(o: RefresherOptions): (refreshToken: string) => 
     };
   }
 
+  /** The store's part: a finished refresh from any instance, else claim it, else wait for whoever has. */
+  async function shared(store: RefreshStore, s: Sealer, refreshToken: string): Promise<Refreshed> {
+    const id = s.key(refreshToken); // an HMAC: the store never sees the refresh token
+    const holdMs = timeoutMs + 2_000; // the claimer's request may take timeoutMs
+    const deadline = now() + holdMs;
+    for (;;) {
+      const done = await tryStore(() => store.get(`done:${id}`));
+      const opened = done ? s.open(done) : null;
+      if (opened) return opened;
+      const claimed = await tryStore(() => store.claim(`lock:${id}`, holdMs));
+      if (claimed !== false) { // ours, or the store is down: refresh here
+        try {
+          const r = await request(refreshToken);
+          if (claimed) await tryStore(() => store.put(`done:${id}`, s.seal(r), reuseMs));
+          return r;
+        } finally {
+          if (claimed) await tryStore(() => store.release(`lock:${id}`));
+        }
+      }
+      if (now() >= deadline) throw new RefreshError("another instance's token refresh didn't finish in time", false);
+      await sleep(pollMs);
+    }
+  }
+
   return (refreshToken: string) => {
     const t = now();
     for (const [k, v] of inflight) if (v.until <= t) inflight.delete(k); // lazy expiry, no timers
     const hit = inflight.get(refreshToken);
     if (hit) return hit.result;
-    const result = request(refreshToken);
+    const result = o.store && sealer ? shared(o.store, sealer, refreshToken) : request(refreshToken);
     inflight.set(refreshToken, { result, until: Number.POSITIVE_INFINITY });
     result.then(
       () => inflight.set(refreshToken, { result, until: now() + reuseMs }),
@@ -104,12 +150,74 @@ export function createRefresher(o: RefresherOptions): (refreshToken: string) => 
   };
 }
 
+/** A store operation, or undefined when the store fails: refreshing then falls back to this process alone. */
+async function tryStore<T>(op: () => Promise<T>): Promise<T | undefined> {
+  try {
+    return await op();
+  } catch (err) {
+    console.warn("token refresh store unavailable, refreshing in this process only:", err instanceof Error ? err.message : err);
+    return undefined;
+  }
+}
+
+type Sealer = { key(token: string): string; seal(r: Refreshed): string; open(blob: string): Refreshed | null };
+
+/** Keys and encryption for what the store holds, derived from the app's secret (anyone reading Redis learns nothing). */
+function createSealer(secret: string): Sealer {
+  const derive = (info: string) => Buffer.from(hkdfSync("sha256", secret, "", `giodat-oidc-refresh-${info}`, 32));
+  const macKey = derive("key");
+  const encKey = derive("enc");
+  return {
+    key: (token) => createHmac("sha256", macKey).update(token).digest("base64url"),
+    seal: (r) => {
+      const iv = randomBytes(12);
+      const c = createCipheriv("aes-256-gcm", encKey, iv);
+      const body = Buffer.concat([c.update(JSON.stringify(r), "utf8"), c.final()]);
+      return Buffer.concat([iv, c.getAuthTag(), body]).toString("base64url");
+    },
+    open: (blob) => {
+      try {
+        const raw = Buffer.from(blob, "base64url");
+        const d = createDecipheriv("aes-256-gcm", encKey, raw.subarray(0, 12));
+        d.setAuthTag(raw.subarray(12, 28));
+        const r = JSON.parse(Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString("utf8")) as Refreshed;
+        return typeof r.accessToken === "string" && typeof r.refreshToken === "string" ? r : null;
+      } catch {
+        return null; // tampered, or sealed with another secret: as if absent
+      }
+    },
+  };
+}
+
+/** The subset of a Redis client the store uses (node-redis `createClient()`, or a test's fake). */
+export type RedisLike = {
+  get(key: string): Promise<string | null>;
+  set(key: string, value: string, options: { condition?: "NX"; expiration: { type: "PX"; value: number } }): Promise<string | null>;
+  del(key: string): Promise<number>;
+};
+
+/** A refresh store in Redis, its keys under `prefix` (one per app and client id). */
+export function redisRefreshStore(client: RedisLike, prefix: string): RefreshStore {
+  return {
+    get: (key) => client.get(prefix + key),
+    claim: async (key, ttlMs) =>
+      (await client.set(prefix + key, "1", { condition: "NX", expiration: { type: "PX", value: ttlMs } })) === "OK",
+    put: async (key, value, ttlMs) => {
+      await client.set(prefix + key, value, { expiration: { type: "PX", value: ttlMs } });
+    },
+    release: async (key) => {
+      await client.del(prefix + key);
+    },
+  };
+}
+
 /** Refresh when the access token expires within `marginS` seconds. */
 export function needsRefresh(expiresAt: number | undefined, nowMs: number, marginS = 60): boolean {
   return expiresAt !== undefined && nowMs >= (expiresAt - marginS) * 1000;
 }
 
-/** A refresher for the configured IdP (OIDC_ISSUER / _CLIENT_ID / _CLIENT_SECRET), or null without one. */
+/** A refresher for the configured IdP (OIDC_ISSUER / _CLIENT_ID / _CLIENT_SECRET), or null without one; with
+ * REDIS_URL (and AUTH_SECRET) shared by the app's instances, so they need no sticky sessions. */
 export function refresherFromEnv(env: Env): ((refreshToken: string) => Promise<Refreshed>) | null {
   if (!env.OIDC_ISSUER) return null;
   // Next.js loads this module once per bundle (middleware, pages, route handlers) in one
@@ -121,7 +229,30 @@ export function refresherFromEnv(env: Env): ((refreshToken: string) => Promise<R
   const key = `${env.OIDC_ISSUER}|${env.OIDC_CLIENT_ID ?? ""}`;
   if (!all.has(key)) all.set(key, new Map());
   return createRefresher({ issuer: env.OIDC_ISSUER, clientId: env.OIDC_CLIENT_ID ?? "",
-    clientSecret: env.OIDC_CLIENT_SECRET, inflight: all.get(key) });
+    clientSecret: env.OIDC_CLIENT_SECRET, inflight: all.get(key),
+    store: env.REDIS_URL && env.AUTH_SECRET ? redisRefreshStore(redisFor(env.REDIS_URL), `giodat:oidc:${key}:`) : undefined,
+    storeSecret: env.AUTH_SECRET });
+}
+
+/** One Redis connection per process (on globalThis, like the in-flight map): fails fast while it's down. */
+function redisFor(url: string): RedisLike {
+  const g = globalThis as typeof globalThis & { __giodatRedis?: Map<string, RedisLike> };
+  const all = (g.__giodatRedis ??= new Map<string, RedisLike>());
+  let client = all.get(url);
+  if (!client) {
+    const c = createClient({ url, disableOfflineQueue: true, // while disconnected, commands fail at once
+      socket: { connectTimeout: 1_000, reconnectStrategy: (retries: number) => Math.min(200 * (retries + 1), 5_000) } });
+    let warned = false;
+    c.on("error", (err: unknown) => { // reconnects by itself; say so once per outage
+      if (!warned) console.warn("token refresh store (Redis):", err instanceof Error ? err.message : err);
+      warned = true;
+    });
+    c.on("ready", () => { warned = false; });
+    c.connect().catch(() => {}); // the error handler has said it; reconnectStrategy keeps trying
+    client = c;
+    all.set(url, client);
+  }
+  return client;
 }
 
 /** What both apps keep in the Auth.js JWT (the encrypted session cookie). */
