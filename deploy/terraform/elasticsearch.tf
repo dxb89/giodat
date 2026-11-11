@@ -30,17 +30,6 @@ resource "kubernetes_secret_v1" "es_roles" {
   }
 }
 
-# ECK's file realm: one basic-auth Secret per user (username, password, roles); the app pods read the same Secret
-resource "kubernetes_secret_v1" "es_user" {
-  for_each = local.es_users
-  metadata {
-    name      = "es-user-${each.key}"
-    namespace = kubernetes_namespace_v1.giodat.metadata[0].name
-  }
-  type = "kubernetes.io/basic-auth"
-  data = { username = "giodat-${each.key}", password = var.es_passwords[each.key], roles = "giodat_${each.key}" }
-}
-
 resource "helm_release" "elasticsearch" {
   name       = "giodat"
   repository = "https://helm.elastic.co"
@@ -58,7 +47,7 @@ resource "helm_release" "elasticsearch" {
     ] } } }
     auth = {
       roles     = [{ secretName = kubernetes_secret_v1.es_roles.metadata[0].name }]
-      fileRealm = [for s in kubernetes_secret_v1.es_user : { secretName = s.metadata[0].name }]
+      fileRealm = [for u in sort(tolist(local.es_users)) : { secretName = "es-user-${u}" }] # made by ESO (charts/secrets)
     }
     nodeSets = [{
       name  = "default"
@@ -80,5 +69,5 @@ resource "helm_release" "elasticsearch" {
       }]
     }]
   })]
-  depends_on = [helm_release.eck_operator] # its CRDs first
+  depends_on = [helm_release.eck_operator, helm_release.secrets] # its CRDs, the users' Secrets first
 }

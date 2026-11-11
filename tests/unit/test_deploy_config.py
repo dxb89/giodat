@@ -167,9 +167,10 @@ def test_the_web_app_waits_for_an_answer_longer_than_the_api_lets_the_llm_take()
 
 
 
-def test_on_kind_terraform_owns_every_credential_and_the_overlay_deletes_the_bases():
-    # deploy/terraform makes every Secret (from TF_VAR_*); the kind overlay must delete each of the base's, or two
-    # owners write one Secret (a value flipping on every apply) and compose's dev keys come back
+def test_on_kind_eso_makes_every_credential_and_the_overlay_deletes_the_bases():
+    # the values live in OpenBao; ESO makes each Secret (charts/secrets); the kind overlay deletes the base's dev ones,
+    # or two owners write one Secret (a value flipping back and forth) and compose's dev keys come back
+    import re
     base = {d["metadata"]["name"] for d in yaml.safe_load_all((ROOT / "deploy/k8s/base/secrets.yaml").read_text())
             if d and d["kind"] == "Secret"}
     generated = {g["name"] for g in yaml.safe_load((ROOT / "deploy/k8s/base/kustomization.yaml").read_text())
@@ -178,11 +179,15 @@ def test_on_kind_terraform_owns_every_credential_and_the_overlay_deletes_the_bas
     deleted = {d["metadata"]["name"] for p in overlay["patches"] if "$patch: delete" in p["patch"]
                for d in [yaml.safe_load(p["patch"])] if d["kind"] == "Secret"}
     assert deleted == base | generated
-    # and Terraform makes each: by name, or the storage ones from s3.json's identities (s3-<name>)
-    main_tf = (ROOT / "deploy/terraform/main.tf").read_text()
+    chart = (ROOT / "deploy/terraform/charts/secrets/templates/secrets.yaml").read_text()
+    made = set(re.findall(r'"name" "([\w-]+)" "root"', chart)) | {"web-auth", "admin-web-auth", "operator-web-auth"}
     storage = {"s3-" + i["name"] for i in json.loads((ROOT / "seaweedfs/s3.json").read_text())["identities"]}
-    assert '"s3-${each.key}"' in main_tf and storage <= base
-    assert all(f'"{n}"' in main_tf for n in (base | generated) - storage)
+    assert "s3-%s" in chart and storage <= base                 # the s3-<identity> Secrets, one per identity
+    assert (base | generated) - storage <= made
+    # and Terraform holds no credential: its only Secret left is the Elasticsearch roles file (no secret in it)
+    tf = " ".join(p.read_text() for p in (ROOT / "deploy/terraform").glob("*.tf"))
+    assert re.findall(r'resource "kubernetes_secret_v1" "(\w+)"', tf) == ["es_roles"]
+    assert not re.search(r'variable "[\w]*(password|secret|_key)[\w]*"', tf)
 
 
 def test_on_kind_the_ingress_nodeport_is_the_one_kind_maps_to_the_host():
@@ -267,10 +272,11 @@ def test_ci_jobs_run_only_on_labels_the_isolated_runner_offers():
 
 
 def test_on_kind_the_postgres_backup_identity_reaches_its_bucket_only():
-    # Terraform appends it to the app's identities (postgres.tf); s3.json doesn't list it, so check it here
+    # appended to the app's identities for the cluster (secrets.tf -> charts/secrets); s3.json doesn't list it
     import re
     tf = (ROOT / "deploy/terraform/postgres.tf").read_text()
-    actions = re.search(r"pg_backup_identity = \{.*?actions\s*=\s*\[([^\]]*)\]", tf, re.S)
+    secrets_tf = (ROOT / "deploy/terraform/secrets.tf").read_text()
+    actions = re.search(r'name = "pgbackup".*?actions\s*=\s*\[([^\]]*)\]', secrets_tf, re.S)
     assert actions and set(re.findall(r'"([^"]+)"', actions.group(1))) == {
         "Read:pg-backups", "Write:pg-backups", "List:pg-backups"}
     assert re.search(r'destinationPath\s*=\s*"s3://pg-backups/', tf)

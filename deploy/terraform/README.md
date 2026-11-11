@@ -7,7 +7,8 @@ explains the manifests themselves (written for minikube, the cluster before this
 | Layer | Owned by | Where |
 |---|---|---|
 | The cluster | the kind CLI (production: an infra layer, EKS etc.) | `kind.yaml` |
-| Namespace, every credential (database, tokens, sessions, storage keys), ingress controller (Traefik) | Terraform | `main.tf`, `variables.tf` |
+| Namespace, ingress controller (Traefik) | Terraform | `main.tf` |
+| Every credential's value | OpenBao, outside the cluster; ESO makes the Secrets, Reloader restarts their users | `deploy/openbao`, `secrets.tf`, `charts/secrets` |
 | Elasticsearch: the ECK operator, the cluster (security and TLS on), one user per job | Terraform (Elastic's charts) | `elasticsearch.tf` |
 | Postgres: the CloudNativePG operator, a primary and a replica | Terraform (CloudNativePG's charts) | `postgres.tf` |
 | Kafka: the Strimzi operator, one KRaft node | Terraform (Strimzi's chart + our `charts/kafka`) | `kafka.tf` |
@@ -24,20 +25,11 @@ explains the manifests themselves (written for minikube, the cluster before this
    Node 24 for the stack tests.
 3. **The repo:** `git clone` (never copy `deploy/terraform/terraform.tfstate` or `.terraform/`: they describe the other
    machine's cluster). `terraform init` downloads the providers, checked against the committed lock file.
-4. **The credentials**, new and random on each machine, outside the repo:
-
-   ```bash
-   mkdir -p ~/.config/giodat && f=~/.config/giodat/lab.env && (umask 077; r(){ openssl rand -hex 24; }; cat > $f <<EOT
-   TF_VAR_postgres_password=$(r)
-   TF_VAR_app_db_password=$(r)
-   TF_VAR_jwt_secret=$(r)
-   TF_VAR_web_auth_secrets='{"web":"$(r)","admin_web":"$(r)","operator_web":"$(r)"}'
-   TF_VAR_storage_secret_keys='{"setup":"$(r)","api":"$(r)","finalizer":"$(r)","scan":"$(r)","extract":"$(r)","index":"$(r)","deleter":"$(r)"}'
-   TF_VAR_es_passwords='{"search":"$(r)","index":"$(r)","acl":"$(r)","deleter":"$(r)","admin":"$(r)"}'
-   TF_VAR_pg_backup_secret_key=$(r)
-   EOT
-   )
-   ```
+4. **The cluster, then OpenBao** (the secret manager; it joins kind's Docker network, so the cluster comes first):
+   `kind create cluster --config deploy/terraform/kind.yaml`, then `deploy/openbao/setup.sh` (its own CA, started,
+   initialised, unsealed; `~/.config/giodat/openbao/init.json` holds that machine's unseal key and root token: never
+   copy it to another machine, never commit it). In every shell that runs Terraform or the CLI:
+   `. ~/.config/giodat/openbao/env`. After each reboot, `deploy/openbao/setup.sh` again (it unseals).
 5. **Compose once** (`make up`, then `docker compose stop`): it builds the app and web images and downloads the
    embedding model into a volume the seed step copies from.
 6. **The steps below**, in order. On a good network the nodes pull the public and operator images themselves: only
@@ -63,15 +55,13 @@ docker build -t giodat:dev . && docker tag giodat-dev-web:latest giodat-web:dev 
 for i in $(grep -h "image:" deploy/k8s/base/*.yaml | awk '{print $NF}' | sort -u); do
   docker save --platform linux/amd64 -o /tmp/img.tar "$i" && kind load image-archive --name lab /tmp/img.tar; done
 
-# 3. the credentials: TF_VAR_* in your shell, never in a file in git. One way: a file outside the repo, mode 600,
-#    with random values (TF_VAR_postgres_password, TF_VAR_app_db_password, TF_VAR_jwt_secret,
-#    TF_VAR_web_auth_secrets='{"web":"...","admin_web":"...","operator_web":"..."}',
-#    TF_VAR_storage_secret_keys='{"setup":"...","api":"...",...}': one per identity in seaweedfs/s3.json,
-#    TF_VAR_es_passwords='{"search":"...","index":"...","acl":"...","deleter":"...","admin":"..."}')
-set -a; . ~/.config/giodat/lab.env; set +a
-
-# 4. the namespace alone first
-cd deploy/terraform && terraform init && terraform apply -target=kubernetes_namespace_v1.giodat
+# 3. OpenBao's plumbing (and the namespace) first, then its credentials: new random ones on a new machine
+. ~/.config/giodat/openbao/env
+cd deploy/terraform && terraform init && terraform apply -target=kubernetes_namespace_v1.giodat \
+  -target=vault_kubernetes_auth_backend_role.eso -target=vault_kubernetes_auth_backend_config.kind \
+  -target=kubernetes_cluster_role_binding_v1.eso_token_review -target=kubernetes_config_map_v1.openbao_ca \
+  -target=helm_release.external_secrets -target=helm_release.reloader
+cd ../.. && python3 deploy/openbao/seed.py && cd deploy/terraform
 
 # 5. seed the embedder's model and ClamAV's signatures (their downloads break here): create the claims under the
 #    names the StatefulSets' volumeClaimTemplates use (they adopt them), fill them from compose's volume and the
@@ -111,7 +101,8 @@ terraform apply
 
 **Check it:** `curl -H "Host: api.giodat.test" http://127.0.0.1:8088/readyz` ("ok", every dependency); the
 operator console and `api-internal` are not routed (404: invariant 11). The stack tests use compose's ports, so
-forward them as in `deploy/k8s/README.md` and pass the JWT key: `E2E_JWT_SECRET=$TF_VAR_jwt_secret make e2e`, then
+forward them as in `deploy/k8s/README.md` and pass the JWT key from OpenBao: `E2E_JWT_SECRET=$(docker exec -e BAO_TOKEN
+giodat-openbao-openbao-1 bao kv get -mount=giodat -field=jwt-secret api-auth) make e2e`, then
 `make web-e2e` and `make admin-e2e`. Verified 2026-11-11: 30, 13 and 5 passed; a second `terraform plan`: "No
 changes".
 
@@ -152,7 +143,7 @@ The CloudNativePG operator runs `giodat-pg`: Postgres 16 (compose's major versio
 replica; it promotes the replica when the primary goes. The overlay deletes the base's StatefulSet and makes the
 `postgres` Service a name (`ExternalName`) for CNPG's `giodat-pg-rw`, a DNS alias for a Service whose stable IP the operator
 always routes to the primary, so every `DATABASE_URL` stays. `migrate` still runs as the owner (`postgres`, CNPG's superuser access, the password from
-`TF_VAR_postgres_password`); the services log in as `giodat` (db-login Job, member of `giodat_app`). Backups (base
+OpenBao's `giodat/postgres`); the services log in as `giodat` (db-login Job, member of `giodat_app`). Backups (base
 backups + WAL to the object store) are a later step.
 
 ```bash
@@ -208,6 +199,26 @@ SeaweedFS's; the stack tests pass.
 kubectl -n giodat get kafka,kafkanodepool          # ready, version; the node pool's replicas
 ```
 
+## Credentials: OpenBao, ESO, Reloader (2026-11-11)
+
+Every credential's value lives in **OpenBao** (`deploy/openbao`: its own container outside kind and compose, TLS from
+the lab's CA, raft storage, an audit log of every request in `docker logs giodat-openbao-openbao-1`), in a versioned
+key-value store `giodat/`: `postgres` (owner, app), `api-auth`, `web-auth`, `storage` (one key per identity plus
+`pgbackup`), `elasticsearch`. The **External Secrets Operator** logs in with its own Kubernetes service account (OpenBao
+checks it with the cluster's API; its policy: read `giodat/*`) and makes each Secret from them (`charts/secrets`,
+refreshed every minute, composite values like the database URLs and SeaweedFS's identities built by its templates).
+**Reloader** restarts the workloads whose Secret changed. Terraform sets up that plumbing and holds no value: its state
+has none. Kafka's passwords stay Strimzi's (generated in the cluster).
+
+Rotating is a change in OpenBao, nothing else (`docs/RUNBOOK.md` "Rotating credentials"): checked 2026-11-11 with the
+Elasticsearch search user: `bao kv patch` → the Secret updated 6 s later → Reloader restarted the two APIs (and only
+them) → running with the new password 12 s after the change, the old one refused.
+
+Who can do what in OpenBao: the root token and the unseal key (`~/.config/giodat/openbao/init.json`, your user only)
+can do everything; ESO may read `giodat/*`. Lab shortcuts: one unseal key on disk (production: auto-unseal by a
+KMS/HSM), the root token in use (production: revoked after setup; people log in through the IdP, Terraform with its
+own limited role).
+
 ## The tools
 
 In `~/.local/bin`, each downloaded as its release file and checked against the publisher's SHA-256 list before
@@ -237,8 +248,14 @@ kind delete cluster --name lab               # everything, including the data
   where it can and records what it made.
 - **Multi-platform images** don't load with `kind load docker-image` from a Docker that holds one platform; an
   archive of `linux/amd64` does.
-- **Secrets in Terraform:** `sensitive` hides them in plans, not in the state: `terraform.tfstate` holds them in
-  plain text (git-ignored). Production keeps state in an encrypted remote backend.
+- **Secrets in Terraform:** `sensitive` hides them in plans, not in the state: `terraform.tfstate` held them in
+  plain text, and the shell's umask (0002) made it readable by every local user. Since DESIGN_LOG 42 Terraform holds
+  none: OpenBao does, and the state is safe to keep anywhere.
+- **Handing a resource to another owner without downtime:** `removed { lifecycle { destroy = false } }` makes Terraform
+  forget a resource and leave it; ESO took the live Secrets over with the same values (imported from the old file).
+- **An operator setting can mean the opposite of what it reads like:** Reloader with `watchGlobally: false` watched only
+  its own namespace, so a rotation reached the Secret but no pod restarted (the APIs kept the old password: search
+  down until a restart). `watchGlobally: true` with a namespace selector watches ours only. Test the whole chain.
 - **Who owns what:** the overlay deletes the base's namespace and credential Secrets, so each object has one owner;
   a Secret in both would flip between two values on every apply.
 - **Moving a Secret between owners races:** the old owner's delete and the new owner's create of the same name run

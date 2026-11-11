@@ -34,38 +34,6 @@ resource "helm_release" "barman_cloud" {
   depends_on = [helm_release.cert_manager, helm_release.cnpg_operator]
 }
 
-# the owner's login for CNPG (it wants a basic-auth Secret; the app's postgres-owner Secret holds the same password)
-resource "kubernetes_secret_v1" "postgres_superuser" {
-  metadata {
-    name      = "postgres-superuser"
-    namespace = kubernetes_namespace_v1.giodat.metadata[0].name
-  }
-  type = "kubernetes.io/basic-auth"
-  data = { username = "postgres", password = var.postgres_password }
-}
-
-# Backups (DESIGN_LOG 40): the cluster streams its WAL and takes a daily base backup into the pg-backups bucket of the
-# cluster's own SeaweedFS (practice: a real deployment backs up to storage outside the cluster's failure domain). Its
-# own storage identity, the bucket only, appended to the app's identities (s3.json is the app's; compose takes none).
-locals {
-  pg_backup_identity = {
-    name        = "pgbackup"
-    credentials = [{ accessKey = "pgbackup-key", secretKey = var.pg_backup_secret_key }]
-    actions     = ["Read:pg-backups", "Write:pg-backups", "List:pg-backups"]
-  }
-}
-
-resource "kubernetes_secret_v1" "postgres_backup" {
-  metadata {
-    name      = "postgres-backup"
-    namespace = kubernetes_namespace_v1.giodat.metadata[0].name
-  }
-  data = { # the chart's key names
-    ACCESS_KEY_ID     = local.pg_backup_identity.credentials[0].accessKey
-    ACCESS_SECRET_KEY = var.pg_backup_secret_key
-  }
-}
-
 resource "helm_release" "postgres" {
   name       = "giodat-pg"
   repository = "https://cloudnative-pg.github.io/charts"
@@ -82,7 +50,7 @@ resource "helm_release" "postgres" {
       imageName             = "ghcr.io/cloudnative-pg/postgresql:16" # compose's major version; loaded into kind
       storage               = { size = "2Gi" }
       enableSuperuserAccess = true # migrate runs as the owner, as in compose (it creates giodat_app: migration 011)
-      superuserSecret       = kubernetes_secret_v1.postgres_superuser.metadata[0].name
+      superuserSecret       = "postgres-superuser"
       # CNPG requires an owner role and makes it a login (Secret giodat-pg-app); nothing uses it, so it may not log in
       initdb = { database = "search", owner = "search", postInitSQL = ["ALTER ROLE search NOLOGIN"] }
       plugins = [{ # the WAL archiver: the plugin, into the ObjectStore the chart makes from `backups`
@@ -100,7 +68,7 @@ resource "helm_release" "postgres" {
       provider            = "s3"
       endpointURL         = "http://seaweedfs:8333"
       destinationPath     = "s3://pg-backups/giodat-pg"
-      secret              = { create = false, name = kubernetes_secret_v1.postgres_backup.metadata[0].name }
+      secret              = { create = false, name = "postgres-backup" }
       wal                 = { compression = "gzip", encryption = "" } # SeaweedFS has no server-side encryption
       data                = { compression = "gzip", encryption = "" }
       scheduledBackups = [{
@@ -113,5 +81,5 @@ resource "helm_release" "postgres" {
       retentionPolicy = "7d"
     }
   })]
-  depends_on = [helm_release.cnpg_operator, helm_release.barman_cloud] # their CRDs first
+  depends_on = [helm_release.cnpg_operator, helm_release.barman_cloud, helm_release.secrets] # CRDs, Secrets first
 }

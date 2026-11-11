@@ -233,6 +233,33 @@ goes for a ClamAV or `extractor` outage.
 | `JWT_SECRET` (dev, HS256) | `api`, `api-internal`, the web apps' `DEV_JWT_SECRET` | Change all together; every session and token becomes invalid, everyone signs in again. Production uses `JWT_JWKS_URL`: the IdP rotates keys, the API refetches on an unknown `kid` (cached 5 min). |
 | `ANTHROPIC_API_KEY` | `api`, `api-internal` | Set the new key, restart both, revoke the old one. |
 
+**On the kind lab** the values live in OpenBao (`deploy/openbao`, DESIGN_LOG 42): change them there and nowhere else.
+ESO copies the change into the Secret within a minute and Reloader restarts the workloads that use it. First
+`. ~/.config/giodat/openbao/env` and `b() { docker exec -i -e BAO_TOKEN giodat-openbao-openbao-1 bao "$@"; }`. A new
+value goes in on stdin (never on a command line); each change is a new version (`b kv rollback -mount=giodat
+-version=<n> <path>` undoes it):
+
+```bash
+printf '{"search": "%s"}' "$(openssl rand -hex 24)" | b kv patch -mount=giodat elasticsearch -
+```
+
+| Credential (OpenBao path, field) | Also do | Notes |
+|---|---|---|
+| Elasticsearch user (`elasticsearch`, its name) | nothing | ECK rereads the users; Reloader restarts its pods (checked: 12 s) |
+| Session keys (`web-auth`, `web` / `admin_web` / `operator_web`) | nothing | that app's users sign in again |
+| JWT key (`api-auth`, `jwt-secret`) | nothing | every token and dev session becomes invalid |
+| Storage key (`storage`, the identity) | nothing | SeaweedFS (its identities file) and the service restart together; a request in flight may fail once and is retried |
+| Postgres app login (`postgres`, `app_password`) | **first** `ALTER ROLE giodat PASSWORD '<new>'` in the primary, then the patch | else the services restart with a password Postgres refuses |
+| Postgres owner (`postgres`, `owner_password`) | the patch only | CNPG sets the superuser's password from its Secret; migrate uses it next run |
+| Backup key (`storage`, `pgbackup`) | nothing | CNPG's plugin reads the Secret per operation |
+
+Checked end to end so far: the Elasticsearch row (2026-11-11). The others follow the same chain and haven't been run;
+the Postgres owner row relies on CNPG reconciling the superuser's password from its Secret.
+
+Check a rotation: the ExternalSecret's status (`kubectl -n giodat get externalsecret <name>`), Reloader's log ("Changes
+detected in ..."), the service working. If OpenBao is sealed (after a restart: `deploy/openbao/setup.sh`), ESO can't
+refresh: the cluster keeps the Secrets it has, rotations wait.
+
 ## Gaps (no tool yet)
 
 - **Orphaned storage objects:** after a Postgres restore, or lost `files.deleted` messages, objects

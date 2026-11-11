@@ -93,7 +93,9 @@ the anonymous ACL guards it), the exporter's describe-only login reports every g
 backups; a restore drill into a new cluster matched the live database (219 files, 654 users, 910 audit events, a
 row written after the base backup) in 41 s; a backup that began before archiving worked couldn't be restored. Through
 the Barman Cloud plugin since (CNPG 1.31 removes the built-in method): archiving, a base backup and the drill again,
-every count equal. The kind lab: practice, not
+every count equal. Credentials in OpenBao since (DESIGN_LOG 42): ESO makes all 21 Secrets from it (synced),
+Terraform's state holds none of them (checked: 0 of 19 old values), the stack tests pass, and a rotation made only
+in OpenBao reached the pods through ESO and Reloader in 12 s with the old password refused. The kind lab: practice, not
 production; not in CI.
 `e2e.yml` green (2026-11-06, `2079f95`, run by hand): API e2e 30, web 13, admin 5, about 9 minutes, then on a
 second runner in host mode on the dev VM (label `vm-host`). Since 2026-11-11 both workflows ask for the isolated

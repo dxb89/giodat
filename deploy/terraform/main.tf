@@ -4,47 +4,10 @@
 locals {
   namespace = "giodat"
   # Postgres URLs are built here so the password lives in one variable
-  postgres_owner_url = "postgresql://postgres:${var.postgres_password}@postgres:5432/search"
-  app_db_url         = "postgresql://giodat:${var.app_db_password}@postgres:5432/search"
 }
 
 resource "kubernetes_namespace_v1" "giodat" {
   metadata { name = local.namespace }
-}
-
-# The same Secrets deploy/k8s/base/secrets.yaml has with compose's dev values (the kind overlay deletes those):
-# one per job to do (invariant 7b).
-resource "kubernetes_secret_v1" "postgres_owner" {
-  metadata {
-    name      = "postgres-owner"
-    namespace = kubernetes_namespace_v1.giodat.metadata[0].name
-  }
-  data = { password = var.postgres_password, url = local.postgres_owner_url }
-}
-
-resource "kubernetes_secret_v1" "app_db" {
-  metadata {
-    name      = "app-db"
-    namespace = kubernetes_namespace_v1.giodat.metadata[0].name
-  }
-  data = { password = var.app_db_password, url = local.app_db_url }
-}
-
-resource "kubernetes_secret_v1" "api_auth" {
-  metadata {
-    name      = "api-auth"
-    namespace = kubernetes_namespace_v1.giodat.metadata[0].name
-  }
-  data = { jwt-secret = var.jwt_secret }
-}
-
-resource "kubernetes_secret_v1" "web_auth" {
-  for_each = { "web-auth" = "web", "admin-web-auth" = "admin_web", "operator-web-auth" = "operator_web" }
-  metadata {
-    name      = each.key
-    namespace = kubernetes_namespace_v1.giodat.metadata[0].name
-  }
-  data = { auth-secret = var.web_auth_secrets[each.value] }
 }
 
 # The storage identities: who may do what comes from the committed seaweedfs/s3.json (compose's file, one source of
@@ -53,28 +16,6 @@ locals {
   s3_identities = jsondecode(file("${path.module}/../../seaweedfs/s3.json")).identities
   s3_names      = [for i in local.s3_identities : i.name]
   s3_access_key = { for i in local.s3_identities : i.name => i.credentials[0].accessKey }
-}
-
-resource "kubernetes_secret_v1" "storage_identities" {
-  metadata {
-    name      = "seaweedfs-identities"
-    namespace = kubernetes_namespace_v1.giodat.metadata[0].name
-  }
-  data = {
-    "s3.json" = jsonencode({ identities = concat([for i in local.s3_identities : merge(i, {
-      credentials = [{ accessKey = local.s3_access_key[i.name], secretKey = var.storage_secret_keys[i.name] }]
-    })], [local.pg_backup_identity]) })
-  }
-}
-
-# each service's own key pair, as the base names them (s3-<identity>)
-resource "kubernetes_secret_v1" "storage_keys" {
-  for_each = toset(local.s3_names)
-  metadata {
-    name      = "s3-${each.key}"
-    namespace = kubernetes_namespace_v1.giodat.metadata[0].name
-  }
-  data = { access-key = local.s3_access_key[each.key], secret-key = var.storage_secret_keys[each.key] }
 }
 
 # The ingress controller: Traefik from its official chart (ingress-nginx, minikube's add-on, was retired upstream in
@@ -110,7 +51,7 @@ locals {
 resource "kustomization_resource" "p0" {
   for_each   = local.app.ids_prio[0]
   manifest   = local.app.manifests[each.value]
-  depends_on = [kubernetes_secret_v1.postgres_owner, kubernetes_secret_v1.app_db, kubernetes_secret_v1.api_auth, kubernetes_secret_v1.web_auth, kubernetes_secret_v1.storage_keys, kubernetes_secret_v1.es_user, helm_release.elasticsearch, helm_release.postgres, helm_release.kafka]
+  depends_on = [helm_release.secrets, helm_release.elasticsearch, helm_release.postgres, helm_release.kafka]
 }
 
 resource "kustomization_resource" "p1" {
