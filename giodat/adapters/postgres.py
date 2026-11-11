@@ -59,7 +59,8 @@ _UPDATABLE = {"reason", "reason_code", "updated_at", "upload_id", "expires_at", 
 _TENANT_COLS = ("tenant_id", "name", "plan", "quota_bytes", "rate_multiplier", "status",
                 "used_bytes", "keep_versions", "created_at", "updated_at")
 _TENANT_UPDATABLE = {"name", "plan", "quota_bytes", "rate_multiplier", "status", "keep_versions", "updated_at"}
-_ACCOUNT_COLS = ("user_id", "tenant_id", "email", "display_name", "status", "created_at", "last_seen_at")
+_ACCOUNT_COLS = ("user_id", "tenant_id", "email", "display_name", "status", "created_at", "last_seen_at",
+                 "purge_requested_at")
 _ACCOUNT_UPDATABLE = {"email", "display_name", "status", "last_seen_at"}
 
 
@@ -444,6 +445,15 @@ class PostgresRepo:
 
     def update_account(self, user_id: str, **fields) -> bool:
         return self._update("users", "user_id", user_id, _ACCOUNT_UPDATABLE, fields)
+
+    def request_purge(self, user_id: str, now: float, outbox: Sequence[OutboxMessage]) -> bool:
+        with self.pool.connection() as conn:
+            with conn.transaction():
+                n = conn.execute("UPDATE users SET purge_requested_at = %s WHERE user_id = %s",
+                                 (now, user_id)).rowcount
+                if n:
+                    self._insert_outbox(conn, outbox)
+        return bool(n)
 
     def find_account_by_email(self, tenant_id: str, email: str) -> Optional[Account]:
         with self.pool.connection() as conn:

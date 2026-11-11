@@ -290,6 +290,35 @@ def test_delete_handler_purges_everything(c, alice):
     assert c.store.head(c.settings.clean_bucket, r.artifact_key) is None
 
 
+def test_a_deletion_message_for_a_live_file_deletes_nothing(c, alice):
+    # every stage worker may write the retry topics, and the retrier republishes into the topic a message names: a
+    # forged deletion must not destroy anyone's file. Postgres, not the message, says what has ended (invariant 3)
+    rec = extracted(c, alice, "a.txt", TEXT.encode())
+    c.index_stage.handle(payload(rec))
+    r = c.repo.get(rec["file_id"])
+    forged = {"file_id": r.file_id, "scope": "file", "versions": [{"version": r.version, "key": r.object_key}]}
+    c.index_stage.handle_deleted(forged)
+    c.index_stage.handle_deleted({"file_id": r.file_id, "key": r.object_key})        # the old single-key form too
+    assert c.store.head(c.settings.clean_bucket, r.object_key) is not None
+    assert any(d["file_id"] == r.file_id for d in c.index.docs.values())
+    assert c.repo.get(r.file_id).status == FileStatus.INDEXED
+
+
+def test_a_deletion_message_takes_its_storage_keys_from_postgres_not_from_the_message(c, alice):
+    # a message naming a dead version of one file and another file's object must delete only the dead version's own
+    rec = extracted(c, alice, "a.txt", TEXT.encode())
+    c.index_stage.handle(payload(rec))
+    victim = c.repo.get(rec["file_id"])
+    other = extracted(c, alice, "b.txt", b"another file entirely, still live")
+    c.index_stage.handle(payload(other))
+    gone = c.repo.get(other["file_id"])
+    c.uploads.delete(alice, gone.file_id)
+    c.index_stage.handle_deleted({"file_id": gone.file_id, "scope": "file",
+                                  "versions": [{"version": gone.version, "key": victim.object_key}]})
+    assert c.store.head(c.settings.clean_bucket, victim.object_key) is not None    # not the key the message named
+    assert c.store.head(c.settings.clean_bucket, gone.object_key) is None          # its own
+
+
 def test_extract_skips_pages_whose_ocr_fails(c, alice):
     # a page that crashes or times out the OCR sandbox keeps its (empty) text; the rest is indexed
     class FlakyOcr:

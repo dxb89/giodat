@@ -618,6 +618,16 @@ class MemoryRepo:
                 account.email = None  # mirrors the unique (tenant, email) index: keep the first
             self.accounts[account.user_id] = copy.deepcopy(account)
 
+    def request_purge(self, user_id: str, now: float, outbox: Sequence[OutboxMessage]) -> bool:
+        with self.lock:
+            a = self.accounts.get(user_id)
+            if not a:
+                return False
+            a.purge_requested_at = now
+            for m in outbox:
+                self._push(m)
+            return True
+
     def update_account(self, user_id: str, **fields) -> bool:
         with self.lock:
             a = self.accounts.get(user_id)

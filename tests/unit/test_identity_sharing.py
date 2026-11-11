@@ -295,6 +295,21 @@ def test_purge_user_deactivates_at_once_and_a_job_deletes_owned_files_and_revoke
         c.identity.resolve(BOB)
 
 
+def test_a_purge_message_nobody_requested_purges_no_one(c):
+    # a forged purge (through a retry topic) must not deactivate a user or delete their files: Postgres must hold
+    # the request, for that user in that tenant
+    from giodat.messages import purge_message
+    login(c, ALICE, BOB)
+    mine = upload(c, BOB, "bob.txt", b"bob private notes about budgets")["file_id"]
+    drain(c)
+    c.admin.purge_step(purge_message(c.settings.topics.deleted, "bob", "acme", None).payload)
+    assert c.identity.resolve(BOB).user.user_id == "bob"                 # still active
+    assert c.repo.get(mine).status != FileStatus.DELETED
+    c.admin.purge_user("bob")                                            # a real request, in acme
+    c.admin.purge_step(purge_message(c.settings.topics.deleted, "bob", "other-tenant", None).payload)
+    assert c.repo.get(mine).status != FileStatus.DELETED                 # the message names another tenant
+
+
 def test_a_large_purge_runs_in_batches_and_counts_every_file_once(c):
     login(c, BOB)
     files = [upload(c, BOB, f"b{n}.txt", f"bob file number {n}".encode())["file_id"] for n in range(5)]

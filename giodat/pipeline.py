@@ -29,6 +29,7 @@ from .domain import (
 )
 from .ending import end_version
 from .messages import stage_message
+from .obs import log_fields
 from .ports import Embedder, Extractor, FileRepo, ObjectStore, OcrEngine, Scanner, SearchIndex
 
 if TYPE_CHECKING:  # for annotations only
@@ -304,19 +305,35 @@ class IndexStage(_Stage):
         self.index.set_acl(rec.file_id, rec.acl)
 
     def handle_deleted(self, payload: dict) -> None:
-        """Idempotent purge: a whole file (scope=file) or specific versions."""
+        """Idempotent purge: a whole file (scope=file) or specific versions. The message only names them; Postgres
+        says what has ended (invariant 3) and where its bytes are: every stage worker may write the retry topics, and
+        the retrier republishes into the topic a message names, so a forged deletion must find nothing live to
+        delete. A version is purged only when its record is dead (and, for a whole file, the file deleted); its keys
+        and upload id come from that record, never from the message."""
         file_id = payload["file_id"]
-        versions: list[dict[str, Any]] | None = payload.get("versions")
-        if versions is None:  # legacy single-version payload
-            versions = [{"version": None, "key": payload["key"], "upload_id": payload.get("upload_id")}]
-        if payload.get("scope", "file") == "file":
+        records = {r.version: r for r in self.repo.list_versions(file_id)}
+        named: list[dict[str, Any]] | None = payload.get("versions")
+        if named is None:  # legacy single-version payload: its version is the one with that key
+            named = [{"version": next((r.version for r in records.values() if r.object_key == payload.get("key")),
+                                      None)}]
+        whole = payload.get("scope", "file") == "file"
+        ended = []
+        for v in named:
+            rec = records.get(v.get("version"))
+            if rec is None or rec.status not in DEAD or (whole and not rec.deleted):
+                metrics.DELETIONS_REFUSED.inc(kind="file")
+                log.warning("deleter: refused, not ended in Postgres", extra=log_fields(
+                    file_id=file_id, version=v.get("version")))
+                continue
+            ended.append(rec)
+        if whole and ended:
             self.index.delete_file(file_id)
-        for v in versions:
-            if payload.get("scope") == "version" and v.get("version") is not None:
-                self.index.delete_file(file_id, version=v["version"])
-            key = v["key"]
-            if v.get("upload_id"):
-                self.store.abort_multipart(self.s.untrusted_bucket, key, v["upload_id"])
+        for rec in ended:
+            if not whole:
+                self.index.delete_file(file_id, version=rec.version)
+            key = rec.object_key
+            if rec.upload_id:
+                self.store.abort_multipart(self.s.untrusted_bucket, key, rec.upload_id)
             for bucket in (self.s.untrusted_bucket, self.s.clean_bucket, self.s.quarantine_bucket):
                 self.store.delete(bucket, key)
-            self.store.delete(self.s.clean_bucket, f"artifacts/{key}/chunks.json")
+            self.store.delete(self.s.clean_bucket, rec.artifact_key)

@@ -16,9 +16,11 @@ deleter worker exactly like a user-initiated delete.
 """
 from __future__ import annotations
 
+import logging
 import time
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
+from . import metrics
 from .config import Settings
 from .domain import (
     AccountStatus,
@@ -33,12 +35,15 @@ from .domain import (
 from .ending import end_file
 from .identity import Identity, IdentityService
 from .messages import acl_message, purge_message
+from .obs import log_fields
 
 if TYPE_CHECKING:  # for annotations only
     from .audit import AuditService
     from .domain import Account, Tenant
     from .ports import Repo
     from .usage import UsageService
+
+log = logging.getLogger(__name__)
 
 MAX_PAGE = 200
 
@@ -133,8 +138,10 @@ class AdminService:
         account = self.repo.get_account(user_id)
         if account is None:
             raise NotFound(f"user {user_id} not found")
-        # the job first: should this request die before deactivating, the job deactivates too
-        self.repo.enqueue([purge_message(self.s.topics.deleted, user_id, account.tenant_id, actor)])
+        # the job first, with its mark on the user (the deleter's proof that someone asked): should this request die
+        # before deactivating, the job deactivates too
+        self.repo.request_purge(user_id, time.time(),
+                                [purge_message(self.s.topics.deleted, user_id, account.tenant_id, actor)])
         self.set_user_status(user_id, AccountStatus.DEACTIVATED, actor)
         self._audit(account.tenant_id, "admin.user_purge", actor, target_user=user_id)
         return {"user_id": user_id, "status": "purging"}
@@ -148,6 +155,11 @@ class AdminService:
         user_id = payload["purge_user"]
         account = self.repo.get_account(user_id)
         if account is None:
+            return
+        if account.purge_requested_at is None or account.tenant_id != payload.get("tenant_id"):
+            # nobody asked (Postgres holds no request for this user in this tenant): forged, or a bug. Never act
+            metrics.DELETIONS_REFUSED.inc(kind="purge")
+            log.warning("purge: refused, no request recorded", extra=log_fields(user_id=user_id))
             return
         actor = User(user_id=payload["actor"][0], tenant_id=payload["actor"][1]) if payload.get("actor") else None
         if account.status != AccountStatus.DEACTIVATED:

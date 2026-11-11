@@ -163,6 +163,7 @@ class Account:
     status: AccountStatus = AccountStatus.ACTIVE
     created_at: float = field(default_factory=time.time)
     last_seen_at: float = field(default_factory=time.time)
+    purge_requested_at: Optional[float] = None  # set with the purge job (request_purge): the deleter's proof
 
 
 @dataclass
