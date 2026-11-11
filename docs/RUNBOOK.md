@@ -245,7 +245,7 @@ printf '{"search": "%s"}' "$(openssl rand -hex 24)" | b kv patch -mount=giodat e
 
 | Credential (OpenBao path, field) | Also do | Notes |
 |---|---|---|
-| Elasticsearch user (`elasticsearch`, its name) | nothing | ECK rereads the users; Reloader restarts its pods (checked: 12 s) |
+| Elasticsearch user (`elasticsearch`, its name) | nothing | ECK rereads Elasticsearch's users; Reloader restarts the pods that log in as it (checked: the APIs, 12 s) |
 | Session keys (`web-auth`, `web` / `admin_web` / `operator_web`) | nothing | that app's users sign in again |
 | JWT key (`api-auth`, `jwt-secret`) | nothing | every token and dev session becomes invalid |
 | Storage key (`storage`, the identity) | nothing | SeaweedFS (its identities file) and the service restart together; a request in flight may fail once and is retried |

@@ -58,7 +58,7 @@ for i in $(grep -h "image:" deploy/k8s/base/*.yaml | awk '{print $NF}' | sort -u
 # 3. OpenBao's plumbing (and the namespace) first, then its credentials: new random ones on a new machine
 . ~/.config/giodat/openbao/env
 cd deploy/terraform && terraform init && terraform apply -target=kubernetes_namespace_v1.giodat \
-  -target=vault_kubernetes_auth_backend_role.eso -target=vault_kubernetes_auth_backend_config.kind \
+  -target=vault_mount.giodat -target=vault_kubernetes_auth_backend_role.eso -target=vault_kubernetes_auth_backend_config.kind \
   -target=kubernetes_cluster_role_binding_v1.eso_token_review -target=kubernetes_config_map_v1.openbao_ca \
   -target=helm_release.external_secrets -target=helm_release.reloader
 cd ../.. && python3 deploy/openbao/seed.py && cd deploy/terraform

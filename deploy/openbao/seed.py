@@ -69,13 +69,17 @@ def main() -> None:  # pragma: no cover - I/O against OpenBao; layout() and from
     old = from_lab_env(read_env_file(Path.home() / ".config/giodat/lab.env"))
     for path, fields in layout(identities, es_users).items():
         got = bao("kv", "get", "-mount=giodat", "-format=json", path)
+        if got.returncode != 0 and "No value found" not in got.stderr + got.stdout:
+            # sealed, unreachable, refused: not "missing" (a put now would replace the live credentials)
+            sys.exit(f"{path}: can't read it ({(got.stderr or got.stdout).strip()})")
         current = json.loads(got.stdout)["data"]["data"] if got.returncode == 0 else {}
         missing = {f: old[path].get(f) or secrets.token_hex(24) for f in fields if f not in current}
         if not missing:
             print(f"{path}: complete")
             continue
-        verb = "patch" if current else "put"
-        done = bao("kv", verb, "-mount=giodat", path, "-", stdin=json.dumps(missing))
+        # a new path: put with -cas=0 (only if it still doesn't exist); an existing one: patch the missing fields only
+        args = ("patch",) if current else ("put", "-cas=0")
+        done = bao("kv", *args, "-mount=giodat", path, "-", stdin=json.dumps(missing))
         if done.returncode != 0:
             sys.exit(f"{path}: {done.stderr.strip()}")
         imported = sorted(f for f in missing if old[path].get(f))
