@@ -61,7 +61,7 @@ _TENANT_COLS = ("tenant_id", "name", "plan", "quota_bytes", "rate_multiplier", "
 _TENANT_UPDATABLE = {"name", "plan", "quota_bytes", "rate_multiplier", "status", "keep_versions", "updated_at"}
 _ACCOUNT_COLS = ("user_id", "tenant_id", "email", "display_name", "status", "created_at", "last_seen_at",
                  "purge_requested_at")
-_ACCOUNT_UPDATABLE = {"email", "display_name", "status", "last_seen_at"}
+_ACCOUNT_UPDATABLE = {"email", "display_name", "status", "last_seen_at", "purge_requested_at"}
 
 
 def _record(row: Sequence[Any]) -> FileRecord:

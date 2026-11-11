@@ -487,7 +487,8 @@ def test_every_base_workload_runs_hardened():
             for c in spec["containers"]:
                 ctx, name = c.get("securityContext") or {}, d["metadata"]["name"]
                 seen += 1
-                assert (ctx.get("seccompProfile") or pod.get("seccompProfile") or {}).get("type") == "RuntimeDefault", name
+                seccomp = (ctx.get("seccompProfile") or pod.get("seccompProfile") or {}).get("type")
+                assert seccomp == "RuntimeDefault", name
                 assert ctx.get("allowPrivilegeEscalation") is False and ctx["capabilities"]["drop"] == ["ALL"], name
                 if name in exceptions:
                     assert set(ctx["capabilities"].get("add", [])) <= exceptions[name], name

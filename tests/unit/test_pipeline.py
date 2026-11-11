@@ -304,6 +304,16 @@ def test_a_deletion_message_for_a_live_file_deletes_nothing(c, alice):
     assert c.repo.get(r.file_id).status == FileStatus.INDEXED
 
 
+def test_a_version_deletion_for_a_live_version_deletes_nothing(c, alice):
+    rec = extracted(c, alice, "a.txt", TEXT.encode())
+    c.index_stage.handle(payload(rec))
+    r = c.repo.get(rec["file_id"])
+    c.index_stage.handle_deleted({"file_id": r.file_id, "scope": "version",
+                                  "versions": [{"version": r.version, "key": r.object_key}]})
+    assert c.store.head(c.settings.clean_bucket, r.object_key) is not None
+    assert any(d["file_id"] == r.file_id for d in c.index.docs.values())
+
+
 def test_a_deletion_message_takes_its_storage_keys_from_postgres_not_from_the_message(c, alice):
     # a message naming a dead version of one file and another file's object must delete only the dead version's own
     rec = extracted(c, alice, "a.txt", TEXT.encode())

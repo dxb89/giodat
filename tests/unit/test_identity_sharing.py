@@ -310,6 +310,21 @@ def test_a_purge_message_nobody_requested_purges_no_one(c):
     assert c.repo.get(mine).status != FileStatus.DELETED                 # the message names another tenant
 
 
+def test_reactivating_a_user_withdraws_their_purge_request(c):
+    # a purge requested, then the user reactivated (a mistake undone): a purge message still queued, replayed or
+    # forged must find no request left
+    from giodat.domain import AccountStatus
+    from giodat.messages import purge_message
+    login(c, ALICE, BOB)
+    mine = upload(c, BOB, "bob.txt", b"bob private notes about budgets")["file_id"]
+    drain(c)
+    c.admin.purge_user("bob")
+    c.admin.set_user_status("bob", AccountStatus.ACTIVE)
+    c.admin.purge_step(purge_message(c.settings.topics.deleted, "bob", "acme", None).payload)
+    assert c.repo.get(mine).status != FileStatus.DELETED
+    assert c.identity.resolve(BOB).user.user_id == "bob"
+
+
 def test_a_large_purge_runs_in_batches_and_counts_every_file_once(c):
     login(c, BOB)
     files = [upload(c, BOB, f"b{n}.txt", f"bob file number {n}".encode())["file_id"] for n in range(5)]

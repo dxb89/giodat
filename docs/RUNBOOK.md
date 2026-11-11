@@ -211,6 +211,13 @@ meanwhile, nothing half-deleted is lost. Fix the cause, then purge again (the co
 `python -m giodat admin user-purge <user id>`): it's idempotent and carries on with what's left. A purge sent by a
 new API to an older deleter dead-letters the same way (deploy the workers first).
 
+The deleter also refuses a purge Postgres holds no request for (DESIGN_LOG 49): the deleter logs `purge: refused, no
+request recorded` and counts `giodat_deleter_refused_total{kind="purge"}`. Expected for a forged message (find who
+wrote it: the retry topics, `kafka/access.json`); for a real purge that's a purge queued by a release before migration
+015 (no `purge_requested_at`), or a user reactivated meanwhile (that withdraws the request). Purge again: it records
+the request and carries on. A `kind="file"` refusal is a deletion for something Postgres still holds live: never
+expected from the outbox, so investigate it as an attack.
+
 ## Redis down
 
 Rate limits are off while it's down (`RATE_LIMIT_FAIL_OPEN=true`, `RateLimiterBackendErrors` fires);

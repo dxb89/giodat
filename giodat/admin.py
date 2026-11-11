@@ -121,7 +121,9 @@ class AdminService:
 
     # ------------------------------------------------------------ users
     def set_user_status(self, user_id: str, status: AccountStatus, actor: Optional[User] = None) -> dict:
-        if not self.repo.update_account(user_id, status=status):
+        # reactivating withdraws a purge request: a purge message still queued (or replayed) then finds none
+        withdrawn = {"purge_requested_at": None} if status == AccountStatus.ACTIVE else {}
+        if not self.repo.update_account(user_id, status=status, **withdrawn):
             raise NotFound(f"user {user_id} not found")
         self.identity.invalidate(user_id=user_id)
         acct = self.repo.get_account(user_id)
