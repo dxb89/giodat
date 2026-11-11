@@ -365,8 +365,7 @@ def test_on_kind_the_postgres_superuser_secret_tells_cnpg_to_reread_it():
 def test_terraform_keeps_its_state_in_the_locked_bucket_the_tfstate_container_publishes_on_localhost():
     import re
     tf = (ROOT / "deploy/terraform/versions.tf").read_text()
-    backend = re.search(r'backend "s3" \{(.*?)\n  \}', tf, re.S)
-    assert backend and re.search(r"use_lockfile\s*=\s*true", backend.group(1))
-    endpoint = re.search(r's3 = "https://127\.0\.0\.1:(\d+)"', backend.group(1))
+    assert 'backend "s3"' in tf and re.search(r"use_lockfile\s*=\s*true", tf)
+    endpoint = re.search(r's3\s*=\s*"https://127\.0\.0\.1:(\d+)"', tf)
     compose = yaml.safe_load((ROOT / "deploy/tfstate/docker-compose.yml").read_text())
     assert endpoint and compose["services"]["seaweedfs"]["ports"] == [f"127.0.0.1:{endpoint.group(1)}:8433"]

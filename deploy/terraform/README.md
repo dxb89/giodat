@@ -24,7 +24,8 @@ explains the manifests themselves (written for minikube, the cluster before this
 2. **Tools** into `~/.local/bin`, checksum-checked ("The tools" below): kind, kubectl, helm, terraform; plus uv and
    Node 24 for the stack tests.
 3. **The repo:** `git clone` (never copy `.terraform/`, or the other machine's state bucket: they describe its
-   cluster). `terraform init` downloads the providers, checked against the committed lock file.
+   cluster). `terraform init` (in the steps below, once the state bucket of step 4 exists) downloads the providers,
+   checked against the committed lock file.
 4. **The cluster, then OpenBao** (the secret manager; it joins kind's Docker network, so the cluster comes first):
    `kind create cluster --config deploy/terraform/kind.yaml`, then `deploy/openbao/setup.sh` (its own CA, started,
    initialised, unsealed; `~/.config/giodat/openbao/init.json` holds that machine's unseal key and root token: never

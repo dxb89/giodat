@@ -13,7 +13,7 @@ key() { od -An -N24 -tx1 /dev/urandom | tr -d ' \n'; }
 # shortcut: SeaweedFS files bucket versioning under Write, so Terraform's key could also switch versioning off or
 # delete old versions (on AWS: a policy denying s3:PutBucketVersioning and s3:DeleteObjectVersion); this script
 # re-enables and checks versioning on every run.
-# Written once: never replaced (that would lock you out of the state).
+# Written once: never replaced (the running container would keep the old keys while env got new ones).
 if [ ! -s "$dir/s3.json" ]; then
   cat > "$dir/s3.json.new" <<JSON
 {"identities": [
@@ -47,4 +47,5 @@ export AWS_ACCESS_KEY_ID=tfstate-terraform
 export AWS_SECRET_ACCESS_KEY=$(secret terraform)
 export AWS_CA_BUNDLE=$dir/tls/server.crt
 ENV
+chmod 600 "$dir/env"   # even if an older one was looser
 echo "state bucket ready (versioned); before terraform: . $dir/env"
