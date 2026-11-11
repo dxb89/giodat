@@ -96,7 +96,9 @@ piece stands (each step ended with the stack tests passing on the cluster: `make
 - **Redis** is Valkey 9.1 with a password (DESIGN_LOG 44): no or a wrong password refused.
 - **SeaweedFS** through the official chart (DESIGN_LOG 45): master, volume, filer, S3 gateway; no ClusterRole, no API
   token; data copied at the S3 level (1,495 objects, each compared by SHA-256); uploads finalized by the new filer's
-  events. The old store's volume deleted after the checks.
+  events. The old store's volume deleted after the checks. Every pod non-root with RuntimeDefault seccomp.
+- **The audit log in monthly partitions** (DESIGN_LOG 46, migration 013), on the cluster's data: 2,276 rows, the same
+  ids (count, max and sum equal before and after), the coming months made, housekeeping as `giodat_app` ran every job.
 `e2e.yml` green (2026-11-06, `2079f95`, run by hand): API e2e 30, web 13, admin 5, about 9 minutes, then on a
 second runner in host mode on the dev VM (label `vm-host`). Since 2026-11-11 both workflows ask for the isolated
 runner VM's labels instead (`e2e-vm`, `ubuntu-latest`; `deploy/ci-runner`, DESIGN_LOG 39), which isn't built yet:
@@ -198,7 +200,7 @@ version); there is no "unlimited" value.
 
 From the design review 2026-11-02 (`docs/DESIGN_REVIEW_2026-11.md`; items 1, 2, 3, 5 and 8 are done):
 
-- 4: partition the audit log. 6: PgBouncer / a read replica. 7 is done (shared identity invalidation, purge as a
+- 4 is done (the audit log in monthly partitions, DESIGN_LOG 46). 6: PgBouncer / a read replica. 7 is done (shared identity invalidation, purge as a
   job, the Redis refresh cache: DESIGN_LOG 36-38).
 - 9, smaller points: distributed tracing (OpenTelemetry; trace ids exist in logs and messages only); sharing
   needs the recipient's prior sign-in (SCIM or invitations, see the product ideas); a share change rewrites all of a

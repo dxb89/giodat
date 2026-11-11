@@ -265,7 +265,7 @@ The slow steps of one search run in parallel on a bounded pool (`SEARCH_PARALLEL
 
 ### Audit log
 
-`audit_events` is append-only (a trigger blocks `UPDATE`; only the retention job deletes, after `AUDIT_RETENTION_S`, default ~13 months). Each event has an actor, action, file, details, the request's `trace_id`, and a timestamp.
+`audit_events` is append-only (a trigger blocks `UPDATE`; only the retention job deletes, after `AUDIT_RETENTION_S`, default ~13 months). It is partitioned by calendar month (UTC): retention drops whole months past the cutoff and deletes only the rest row by row; housekeeping keeps this month and the next two ready, and a `DEFAULT` partition takes any row whose month isn't there yet (moved into its month when that is made), so the audit write never fails for a missing month. Each event has an actor, action, file, details, the request's `trace_id`, and a timestamp.
 
 - **Recorded:** uploads and new versions, restores, downloads, version and file deletes, share grants and revocations, searches and questions (`AUDIT_RECORD_SEARCHES=false` to stop), and admin CLI actions (actor `system`).
 - **`GET /v1/audit`** (filters: `file_id`, `actor`, `action`, `since`, `until`; cursor-paginated) needs the tenant admin role: `"roles": ["tenant_admin"]` in the token (`JWT_ADMIN_ROLE`).
@@ -590,7 +590,7 @@ Don't expose port 9100 publicly.
   - Retries can reach a stage after newer messages for the same file. That's safe because every handler re-reads the file's state first.
   - Metrics: `giodat_stage_retries_total{kind}`, `giodat_retry_released_total` and `giodat_retry_lateness_seconds`. Alerts: `PipelineRetryStorm` and `RetrierLagging`.
 - **Outbox relay:** claims rows with `FOR UPDATE SKIP LOCKED`, so several relays can run safely. Rows are marked sent only after Kafka acks.
-- **Housekeeping** (`worker-housekeeping`, hourly): deletes sent outbox rows older than 7 days and expires idempotency keys after 24 h. It also aborts multipart uploads older than `MULTIPART_MAX_AGE_S` (26 h; must be longer than `PENDING_TTL_S`). These are orphans, for example when the database write failed right after the upload was created. Each job runs on its own (one failing is logged and skipped, the rest still run), and the outbox and audit purges delete in batches of 10,000 rows, so a large backlog (e.g. after lowering `AUDIT_RETENTION_S`) never hits the statement timeout.
+- **Housekeeping** (`worker-housekeeping`, hourly): deletes sent outbox rows older than 7 days and expires idempotency keys after 24 h. It also aborts multipart uploads older than `MULTIPART_MAX_AGE_S` (26 h; must be longer than `PENDING_TTL_S`). These are orphans, for example when the database write failed right after the upload was created. Each job runs on its own (one failing is logged and skipped, the rest still run), and the outbox and audit purges delete in batches of 10,000 rows (audit: after dropping whole months, see above), so a large backlog (e.g. after lowering `AUDIT_RETENTION_S`) never hits the statement timeout.
 - **Abandoned multipart uploads**:
   - If setting up an upload fails after the multipart upload was created, it's aborted on the spot.
   - The upload bucket gets a lifecycle rule (`seaweedfs/lifecycle.json`) that aborts incomplete multipart uploads after a day, on S3 or MinIO. If your storage ignores that rule, the housekeeping sweep does the same job.

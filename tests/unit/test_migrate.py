@@ -239,7 +239,7 @@ def test_012_never_fails_while_another_database_still_grants_the_old_role(fresh_
         with psycopg.connect(holder_dsn, autocommit=True) as conn:
             conn.execute("GRANT USAGE ON SCHEMA public TO searchsvc_app")
         migrator(fresh_db).migrate()                              # raises if 012 fails
-        assert q(fresh_db, "SELECT max(version) FROM schema_migrations") == [(12,)]
+        assert q(fresh_db, "SELECT count(*) FROM schema_migrations WHERE version = 12") == [(1,)]
         assert q(fresh_db, """SELECT count(*) FROM pg_class c, unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE']) p
                               WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r'
                                 AND has_table_privilege('searchsvc_app', c.oid, p)""") == [(0,)]
@@ -295,3 +295,65 @@ def test_the_services_role_reads_and_writes_rows_but_cannot_change_the_schema(pg
                       "UPDATE audit_events SET action = 'x'", "DELETE FROM schema_migrations"):
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             run(forbidden)
+
+
+def test_013_moves_the_audit_log_into_monthly_partitions_keeping_every_row_and_id(fresh_db, tmp_path):
+    import time
+    d = tmp_path / "upto12"
+    d.mkdir()
+    for m in REAL:
+        if m.version <= 12:
+            shutil.copy(DEFAULT_DIR / f"{m.version:03d}_{m.name}.sql", d)
+    migrator(fresh_db, discover(d)).migrate()
+    now = time.time()
+    when = [now, now - 95 * 86400, 1000.0]          # this month, about three months back, 1970 (older than any month)
+    ids = [q(fresh_db, "INSERT INTO audit_events (tenant_id, actor_id, action, created_at) "
+                       "VALUES ('acme', 'alice', 'search', %s) RETURNING id", (t,))[0][0] for t in when]
+
+    assert migrator(fresh_db).migrate()[0] == "013_audit_partitions"
+
+    assert q(fresh_db, "SELECT relkind FROM pg_class WHERE relname = 'audit_events'") == [("p",)]
+    rows = q(fresh_db, "SELECT id, created_at FROM audit_events")
+    assert sorted(rows) == sorted(zip(ids, when, strict=True))       # every row, its id kept
+    where = dict(q(fresh_db, "SELECT id, tableoid::regclass::text FROM audit_events"))
+    assert where[ids[0]] == time.strftime("audit_events_y%Ym%m", time.gmtime(now))
+    assert where[ids[1]] == time.strftime("audit_events_y%Ym%m", time.gmtime(when[1]))
+    assert where[ids[2]] == "audit_events_default"  # no month that old: kept, in DEFAULT
+    months = {r[0] for r in q(fresh_db, "SELECT relname FROM pg_class WHERE relname ~ '^audit_events_y'")}
+    assert len(months) >= 3 + 3      # three months back to this one, and the two ahead
+    new_id = q(fresh_db, "INSERT INTO audit_events (tenant_id, actor_id, action, created_at) "
+                         "VALUES ('acme', 'alice', 'search', %s) RETURNING id", (now,))[0][0]
+    assert new_id > max(ids)         # the sequence carried on: no audit id reused
+    import psycopg
+    with pytest.raises(psycopg.errors.RaiseException, match="append-only"):
+        q(fresh_db, "UPDATE audit_events SET action = 'x' WHERE id = %s RETURNING id", (new_id,))
+
+
+def test_audit_months_are_dropped_whole_and_come_back_with_rows_written_meanwhile(pg_repo, pg_admin):
+    # the app role may only call the two functions: never create a month freely, never update a row
+    import time
+
+    import psycopg
+
+    from giodat.domain import AuditEvent
+    repo, now = pg_repo, time.time()
+    this_month = time.strftime("audit_events_y%Ym%m", time.gmtime(now))
+
+    def months():
+        return {r[0] for r in pg_admin.execute("SELECT relname FROM pg_class WHERE relname ~ '^audit_events_y'")}
+
+    repo.ensure_audit_partitions()
+    for i in range(3):
+        repo.add_audit(AuditEvent(tenant_id="acme", actor_id="alice", action="search", created_at=now - i))
+    cutoff = now + 70 * 86400                       # past the end of this month and the next
+    assert repo.purge_audit(cutoff) == 3 and this_month not in months()   # dropped, not emptied
+
+    repo.add_audit(AuditEvent(tenant_id="acme", actor_id="alice", action="search", created_at=now))  # -> DEFAULT
+    assert repo.ensure_audit_partitions() >= 1 and this_month in months()
+    assert pg_admin.execute(f"SELECT count(*) FROM {this_month}").fetchone() == (1,)   # moved out of DEFAULT
+    assert pg_admin.execute("SELECT count(*) FROM audit_events_default").fetchone() == (0,)
+
+    with repo.pool.connection() as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+        conn.execute("SELECT audit_month_partition(now())")
+    with repo.pool.connection() as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+        conn.execute("UPDATE audit_events SET action = 'x'")

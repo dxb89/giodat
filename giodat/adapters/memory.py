@@ -326,6 +326,9 @@ class MemoryRepo:
             self.audit = [e for e in self.audit if e.created_at >= created_before]
             return before - len(self.audit)
 
+    def ensure_audit_partitions(self) -> int:
+        return 0  # nothing partitioned in memory: what purge_audit removes is the same either way
+
     # ---------------------------------------------------------------- helpers
     def _view(self, v: FileRecord) -> FileRecord:
         head = self.heads[v.file_id]

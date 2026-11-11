@@ -285,6 +285,7 @@ class Housekeeper:
             "outbox_purged": lambda: self.repo.purge_outbox(now - self.s.outbox_retention_s),
             "idempotency_expired": lambda: self.repo.expire_idempotency_keys(now - self.s.idempotency_ttl_s),
             "versions_pruned": lambda: self.prune_versions(now),
+            "audit_partitions_made": self.repo.ensure_audit_partitions,
             "audit_purged": lambda: self.repo.purge_audit(now - self.s.audit_retention_s),
             "usage_rows": lambda: self.usage.rollup() if self.usage is not None else 0,
             "multipart_aborted": lambda: self.abort_stale_multipart(now),

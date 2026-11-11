@@ -148,10 +148,13 @@ def pg_admin(pg_dsn):
 
 @pytest.fixture(scope="session")
 def pg_truncate(pg_admin):
-    """TRUNCATE of every table except the migration history (built once per session)."""
+    """TRUNCATE of every table except the migration history (built once per session). Partitions are left out:
+    truncating their parent empties them, and a test's retention may have dropped one (audit months, 013)."""
     from psycopg import sql
     tables = [r[0] for r in pg_admin.execute(
-        "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'schema_migrations'"
+        "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+        "WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND NOT c.relispartition "
+        "AND c.relname <> 'schema_migrations'"
     ).fetchall()]
     return sql.SQL("TRUNCATE {} RESTART IDENTITY CASCADE").format(sql.SQL(", ").join(map(sql.Identifier, tables)))
 

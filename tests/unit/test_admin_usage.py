@@ -252,3 +252,18 @@ def test_search_terms_are_literal_not_like_wildcards(c):
     assert [t.tenant_id for t in c.repo.list_tenants(q="t_1")] == ["t_1"]
     assert [r.filename for r in c.repo.list_files("acme", "w", q="a_b")] == ["a_b.txt"]
     assert [r.filename for r in c.repo.list_files("acme", "w", q="0%")] == ["100%.txt"]
+
+
+def test_audit_retention_removes_whole_months_and_keeps_rows_written_while_a_month_was_missing(c):
+    # Postgres drops whole months (migration 013); rows written after their month was dropped wait in DEFAULT until
+    # the month is back: through the port both stores give the same answers
+    from giodat.domain import AuditEvent
+    now = time.time()
+    for i in range(3):
+        c.repo.add_audit(AuditEvent(tenant_id="acme", actor_id="alice", action="search", created_at=now - i))
+    later = now + 70 * 86400
+    c.repo.add_audit(AuditEvent(tenant_id="acme", actor_id="alice", action="search", created_at=later + 1))
+    assert c.repo.purge_audit(later) == 3
+    c.repo.add_audit(AuditEvent(tenant_id="acme", actor_id="bob", action="search", created_at=now))
+    c.repo.ensure_audit_partitions()
+    assert sorted((e.actor_id, e.created_at) for e in c.repo.list_audit("acme")) == [("alice", later + 1), ("bob", now)]

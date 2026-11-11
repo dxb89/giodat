@@ -690,5 +690,16 @@ class PostgresRepo:
                            details=r[5] if isinstance(r[5], dict) else json.loads(r[5] or "{}"),
                            trace_id=r[6], created_at=r[7]) for r in rows]
 
+    # how many months ahead have their audit partition (migration 013): a missed run or two never sends rows to DEFAULT
+    AUDIT_MONTHS_AHEAD = 2
+
     def purge_audit(self, created_before: float) -> int:
-        return self._purge("audit_events", "created_at < %s", created_before)
+        # whole months past the cutoff are dropped (no row-by-row DELETE, no bloat); the rest goes in batches as before
+        with self.pool.connection() as conn:
+            row = conn.execute("SELECT audit_partitions_drop_before(%s)", (created_before,)).fetchone()
+        return int(row[0] if row else 0) + self._purge("audit_events", "created_at < %s", created_before)
+
+    def ensure_audit_partitions(self) -> int:
+        with self.pool.connection() as conn:
+            row = conn.execute("SELECT audit_partitions_ensure(%s)", (self.AUDIT_MONTHS_AHEAD,)).fetchone()
+        return int(row[0]) if row else 0

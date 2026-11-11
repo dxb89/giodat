@@ -235,6 +235,10 @@ class AuditRepo(Protocol):
         """Newest first (by id), one tenant only."""
         ...
     def purge_audit(self, created_before: float) -> int: ...
+    def ensure_audit_partitions(self) -> int:
+        """Make sure this month and the coming ones have their audit partition; returns how many were made (0 where
+        the store isn't partitioned)."""
+        ...
 
 
 class StageHealthRepo(Protocol):
