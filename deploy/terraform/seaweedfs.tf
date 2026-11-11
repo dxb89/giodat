@@ -39,6 +39,9 @@ resource "helm_release" "seaweedfs" {
       replicas             = 1
       enableAuth           = true
       existingConfigSecret = "seaweedfs-identities" # key seaweedfs_s3_config (charts/secrets)
+      # SeaweedFS reads the identities only at start (tried: a changed file isn't reread), so a rotated storage key
+      # needs the gateway restarted along with the service using it: Reloader does both
+      annotations = { "reloader.stakater.com/auto" = "true" }
     }
   })]
   depends_on = [helm_release.secrets, helm_release.kafka]

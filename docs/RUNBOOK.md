@@ -250,7 +250,7 @@ printf '{"search": "%s"}' "$(openssl rand -hex 24)" | b kv patch -mount=giodat e
 | Elasticsearch user (`elasticsearch`, its name) | nothing | ECK rereads Elasticsearch's users; Reloader restarts the pods that log in as it (checked: the APIs, 12 s) |
 | Session keys (`web-auth`, `web` / `admin_web` / `operator_web`) | nothing | that app's users sign in again |
 | JWT key (`api-auth`, `jwt-secret`) | nothing | every token and dev session becomes invalid |
-| Storage key (`storage`, the identity) | nothing | SeaweedFS (its identities file) and the service restart together; a request in flight may fail once and is retried |
+| Storage key (`storage`, the identity) | nothing | the S3 gateway (it reads the keys only at start) and the service restart together (checked: 74 s); a request in flight may fail once and is retried |
 | Postgres app login (`postgres`, `app_password`) | **first** `ALTER ROLE giodat PASSWORD '<new>'` in the primary, then the patch | else the services restart with a password Postgres refuses |
 | Postgres owner (`postgres`, `owner_password`) | the patch only | CNPG applies it (the Secret carries `cnpg.io/reload`: without that label CNPG ignored the change, found 2026-11-11); migrate uses it next run |
 | Redis password (`redis`, `password`) | nothing | Valkey and every client restart (checked: 102 s); rate-limit counters start over |

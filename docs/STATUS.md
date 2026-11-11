@@ -4,7 +4,7 @@ What has been checked, what hasn't, and what's next. Moved out of CLAUDE.md (202
 rules there stay short. Entries are history: numbers (test counts, timings) are as of their date.
 Update this file when something gets verified, found unverified, or a task opens or closes.
 
-## Verified (2026-11-01; updated 2026-11-03)
+## Verified (2026-11-01; updated 2026-11-11)
 
 2026-11-04 (latest): unit + integration 716 passed on both backends; `make e2e` 30/30, `make web-e2e` 13/13,
 `make admin-e2e` 5/5 against the stack rebuilt with the 2026-11-04 audit fixes; a 2 MB unauthenticated POST gets 413.
@@ -72,36 +72,31 @@ Kubernetes practice sandbox (2026-11-06, `deploy/k8s`, minikube): the whole stac
 cluster and the unchanged stack tests pass against it through port-forwards (`make e2e` 30, web 13, admin 5); the
 Ingress exposes the public API and the two public web apps, not the operator console or api-internal. Practice, not
 production; not in CI.
-Terraform on kind (2026-11-11, `deploy/terraform`, DESIGN_LOG 32): a 3-node kind cluster; Terraform made the
-namespace, the credentials (from `TF_VAR_*`) and Traefik, and applied the app from `deploy/k8s/overlays/kind`
-(67 objects); `/readyz` "ok" through the Ingress, the operator console not routed; the stack tests passed against it
-(`make e2e` 30, web 13, admin 5) and a second plan showed no changes. kind's network plugin enforced the deny
-NetworkPolicy. Every credential from `TF_VAR_*` since (the storage keys too, permissions still from
-`seaweedfs/s3.json`): the old dev storage key refused, the stack tests green again. Elasticsearch through ECK with
-security on (DESIGN_LOG 33): one user per job, checked (no password 401; each user refused outside its job, 403);
-the stack tests pass, `reindex` works as the admin user. TLS on its HTTP since (ECK's CA, `ES_CA_CERT`): plain
-HTTP and an untrusted CA refused, the stack tests and `reindex` pass over it. Compose's Elasticsearch has security
-on too (plain HTTP; the users and roles from the same `es/roles.json`, created by `init-es`): no password 401, each
-user refused outside its job (compose's stack tests, and so `e2e.yml`, run with it). Postgres through CloudNativePG
-on the kind lab (DESIGN_LOG 34): a primary and a replica; the stack tests pass; failover measured (a graceful pod
-delete 183 s, a crash 20 s; data intact, the API recovered by itself). Kafka through Strimzi (DESIGN_LOG 35): Kafka
-4.2.1, one KRaft node; the stack tests pass. Hardened (DESIGN_LOG 41): a SCRAM user per service over TLS with
-least-privilege ACLs (`kafka/access.json`), SeaweedFS on its own port with write-only rights to its topic; each
-refusal checked from inside the pods; the stack tests pass. Compose too, from the same `kafka/access.json`
-(`kafka-setup`): the same refusals checked from inside the scan worker's container (port 9092 is reachable there: only
-the anonymous ACL guards it), the exporter's describe-only login reports every group's lag, the stack tests pass. Postgres backups (DESIGN_LOG 40): WAL archived continuously, daily base
-backups; a restore drill into a new cluster matched the live database (219 files, 654 users, 910 audit events, a
-row written after the base backup) in 41 s; a backup that began before archiving worked couldn't be restored. Through
-the Barman Cloud plugin since (CNPG 1.31 removes the built-in method): archiving, a base backup and the drill again,
-every count equal. Credentials in OpenBao since (DESIGN_LOG 42): ESO makes all 21 Secrets from it (synced),
-Terraform's state holds none of them (checked: 0 of 19 old values), the stack tests pass, and a rotation made only
-in OpenBao reached the pods through ESO and Reloader in 12 s with the old password refused. Every credential since rotated
-(the stack tests passed after). Terraform's state since in a versioned, locked S3 bucket of its own (DESIGN_LOG
-43): migrated (23 resources, the plan unchanged), a concurrent run refused by the lock. Redis on kind is Valkey with a password (DESIGN_LOG 44): no password refused,
-the stack tests pass, a rotation reaches it and its clients. SeaweedFS on kind through the official chart (DESIGN_LOG 45): data copied and
-verified, the stack tests pass, uploads finalized by events, a fresh backup restored in the drill. Open: the old
-store's claim `data-seaweedfs-0` (kept as the fallback; delete with the user's OK). The kind lab: practice, not
-production; not in CI.
+Terraform on kind (2026-11-11, `deploy/terraform`, DESIGN_LOG 32-45): practice, not production; not in CI. Where each
+piece stands (each step ended with the stack tests passing on the cluster: `make e2e` 31, web 13, admin 5):
+- **The cluster:** 3 kind nodes; Terraform applies the app from `deploy/k8s/overlays/kind`; Traefik's Ingress serves
+  the public API and the two public web apps (the operator console and `api-internal` not routed); kind's network
+  plugin enforces the NetworkPolicies.
+- **Elasticsearch** through ECK (DESIGN_LOG 33): security and TLS on, one user per job (no password 401, each user
+  refused outside its job); `reindex` works as the admin user. Compose's Elasticsearch has security on too (plain
+  HTTP, the same `es/roles.json`).
+- **Postgres** through CloudNativePG (DESIGN_LOG 34): a primary and a replica; failover measured (graceful 183 s, a
+  crash 20 s, data intact). Backups through the Barman Cloud plugin (DESIGN_LOG 40): WAL archived continuously, daily
+  base backups; the restore drill into a new cluster matches the live database, rows written after the backup included
+  (last run 2026-11-11, after the SeaweedFS move). A restore misses writes whose WAL segment isn't archived yet (~2 min).
+- **Kafka** through Strimzi (DESIGN_LOG 35, 41): 4.2.1, one KRaft node; a SCRAM user per service over TLS with
+  least-privilege ACLs (`kafka/access.json`); SeaweedFS's filer alone on 9092, write-only to its topic. Compose has
+  the same users and ACLs. Their passwords are Strimzi's (generated in the cluster, not in OpenBao: kept so on purpose,
+  every client is in the cluster and Strimzi changes broker and Secret together).
+- **Credentials** in OpenBao (DESIGN_LOG 42), outside the cluster; ESO makes every Secret from it, Reloader restarts
+  their users. Terraform holds none. Every credential rotated on 2026-11-11 after the old state's exposure; rotations
+  checked end to end: an Elasticsearch user (12 s), the Postgres owner (CNPG applies it, 32 s), the Redis password
+  (102 s), a storage key (the S3 gateway restarts with its service, 74 s); each old value refused.
+- **Terraform's state** in a versioned, locked S3 bucket of its own (DESIGN_LOG 43): a concurrent run refused by the lock.
+- **Redis** is Valkey 9.1 with a password (DESIGN_LOG 44): no or a wrong password refused.
+- **SeaweedFS** through the official chart (DESIGN_LOG 45): master, volume, filer, S3 gateway; no ClusterRole, no API
+  token; data copied at the S3 level (1,495 objects, each compared by SHA-256); uploads finalized by the new filer's
+  events. The old store's volume deleted after the checks.
 `e2e.yml` green (2026-11-06, `2079f95`, run by hand): API e2e 30, web 13, admin 5, about 9 minutes, then on a
 second runner in host mode on the dev VM (label `vm-host`). Since 2026-11-11 both workflows ask for the isolated
 runner VM's labels instead (`e2e-vm`, `ubuntu-latest`; `deploy/ci-runner`, DESIGN_LOG 39), which isn't built yet:
@@ -173,9 +168,10 @@ version); there is no "unlimited" value.
 
 ### Tasks
 
-- **Terraform on kind, next steps (DESIGN_LOG 32):** the shared services through operators or official charts, as
-  agreed: Redis and SeaweedFS. Postgres backups outside the cluster. Remote state (a local S3
-  bucket).
+- **Terraform on kind, what's left:** the Postgres backups go to the cluster's own SeaweedFS (practice only: a real
+  deployment backs up outside the cluster's failure domain, e.g. to the `deploy/tfstate`-style store outside it).
+  OpenBao's lab shortcuts (one unseal key on disk, the root token in use; production: auto-unseal and the IdP).
+  A leftover claim `data-kafka-0` (2 GiB, the base's Kafka from before Strimzi, unused): delete with the user's OK.
 - **Production deployment config (not started; target platform undecided: Kubernetes/Helm, ECS, …):** the repo
   has only the dev compose file and the untested `deploy/edge-nginx.conf`. Needed: manifests per service carrying the
   per-service credentials and env split from compose; the extract sandbox with no network and gVisor (`runsc`) or
