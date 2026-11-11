@@ -213,8 +213,9 @@ The tenant's retention removes old versions beyond the number the tenant keeps.
 
 ### Purge
 
-A tenant admin removes a user from the tenant: the user is deactivated and every
-file they own is deleted, including versions other users added to those files.
+A tenant admin removes a user from the tenant: the user is deactivated at once,
+and every file they own is then deleted in the background, including versions
+other users added to those files.
 
 _Avoid:_ "purge" for removing stored contents in general; that is part of
 delete, prune and purge alike.
