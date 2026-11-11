@@ -166,7 +166,9 @@ docker compose start embeddings   # ready in seconds: /readyz shows embedder ok
 ## Redis down
 
 Rate limits are off while it's down (`RATE_LIMIT_FAIL_OPEN=true`, `RateLimiterBackendErrors` fires);
-everything else works. Restart it; limits resume. Set `RATE_LIMIT_FAIL_OPEN=false` to refuse requests
+a suspension or deactivation reaches the other API processes only after `IDENTITY_CACHE_TTL_S` (30 s), not at once
+(the identity broadcast is down: `giodat_identity_broadcast_failed_total` counts it, the API logs warnings);
+everything else works. Restart it; limits resume, and each API process reconnects and drops its identity cache. Set `RATE_LIMIT_FAIL_OPEN=false` to refuse requests
 instead (an outage then becomes a full API outage).
 
 ## Storage (S3 / SeaweedFS) down

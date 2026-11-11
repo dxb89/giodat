@@ -430,6 +430,20 @@ def test_tenant_admin_api_end_to_end():
     assert admin.call("GET", "/v1/admin/usage", params={"days": 7}).json()["days"] == 7
 
 
+def test_a_suspension_through_the_internal_api_applies_at_once_on_the_public_one():
+    # two processes, one cache each: the change is broadcast over Redis, so the public API doesn't serve the
+    # suspended tenant from its cache for IDENTITY_CACHE_TTL_S (30 s); checked within a few seconds
+    member = Client(tenant=f"bc-{uuid.uuid4().hex[:8]}")
+    assert member.call("GET", "/v1/me").status_code == 200          # resolved and cached on the public api
+    ops = Client(tenant="platform", roles=["platform_admin"])
+    r = requests.post(INTERNAL + f"/v1/platform/tenants/{member.tenant}/suspend", headers=ops.h, timeout=10)
+    assert r.status_code == 200, r.text
+    deadline = time.time() + 5
+    while member.call("GET", "/v1/me").status_code != 403:
+        assert time.time() < deadline, "the public API still serves the suspended tenant from its cache"
+        time.sleep(0.2)
+
+
 def test_platform_api_only_on_internal_instance():
     ops = Client(tenant="platform", roles=["platform_admin"])
     assert ops.call("GET", "/v1/platform/tenants").status_code == 404  # public instance

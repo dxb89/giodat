@@ -2,8 +2,11 @@
 using Redis server time so replica clock skew doesn't matter."""
 from __future__ import annotations
 
+import json
 import logging
-from typing import Any
+import threading
+import time
+from typing import Any, Callable, Optional
 
 from .. import metrics
 from ..config import RateLimit
@@ -79,3 +82,64 @@ class RedisRateLimiter:
             log.error("rate limiter unavailable, rejecting request: %s", exc)
             return Decision(False, limit.burst, 0, 1.0)
         return Decision(bool(int(allowed)), limit.burst, int(remaining), int(retry_ms) / 1000.0)
+
+
+BROADCAST_FAILED = metrics.Counter("giodat_identity_broadcast_failed_total",
+                                   "identity invalidations not broadcast or not received (the cache TTL applies)",
+                                   ["op"])
+
+
+class RedisInvalidations:
+    """The identity broadcast over Redis pub/sub: every API process drops a changed identity from its cache at once.
+    Degrades to the cache's TTL: a failed publish is counted and logged, never fails the change; a subscriber that
+    lost its connection reconnects and drops its whole cache (it may have missed messages)."""
+
+    CHANNEL = "giodat:identity-invalidate"
+
+    def __init__(self, client: Any, subscriber: Any, retry_s: float = 1.0):
+        self.client = client            # publishes: short timeouts, never what slows an admin request
+        self.subscriber = subscriber    # listens: blocking reads, its own connection
+        self.retry_s = retry_s
+
+    @classmethod
+    def from_url(cls, url: str) -> "RedisInvalidations":
+        import redis
+
+        return cls(redis.Redis.from_url(url, socket_timeout=0.25, socket_connect_timeout=0.25),
+                   redis.Redis.from_url(url, socket_connect_timeout=2, health_check_interval=30))
+
+    def publish(self, tenant_id: Optional[str], user_id: Optional[str]) -> None:
+        try:
+            self.client.publish(self.CHANNEL, json.dumps({"tenant_id": tenant_id, "user_id": user_id}))
+        except Exception as exc:
+            BROADCAST_FAILED.inc(op="publish")
+            log.warning("identity broadcast failed (other processes apply it within the cache TTL): %s", exc)
+
+    def subscribe(self, handler: Callable[[Optional[str], Optional[str]], None]) -> None:
+        threading.Thread(target=self._listen, args=(handler,), name="identity-invalidations", daemon=True).start()
+
+    def _listen(self, handler: Callable[[Optional[str], Optional[str]], None]) -> None:
+        while True:   # a background thread, not a message handler: waiting before a reconnect is fine here
+            try:
+                pubsub = self.subscriber.pubsub(ignore_subscribe_messages=True)
+                pubsub.subscribe(self.CHANNEL)
+                handler(None, None)   # (re)connected: whatever changed meanwhile is dropped with everything
+                for message in pubsub.listen():
+                    if message.get("type") == "message":
+                        handler(*_who(message.get("data")))
+            except Exception as exc:
+                BROADCAST_FAILED.inc(op="subscribe")
+                log.warning("identity broadcast: subscriber reconnecting: %s", exc)
+                time.sleep(self.retry_s)
+
+
+def _who(data: Any) -> tuple[Optional[str], Optional[str]]:
+    """A message's (tenant_id, user_id); anything unreadable means everyone (dropping too much only costs reads)."""
+    try:
+        body = json.loads(data)
+        tenant_id, user_id = body.get("tenant_id"), body.get("user_id")
+    except (ValueError, TypeError, AttributeError):
+        return None, None
+    if not all(v is None or isinstance(v, str) for v in (tenant_id, user_id)):
+        return None, None
+    return tenant_id, user_id

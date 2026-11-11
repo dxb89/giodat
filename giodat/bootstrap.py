@@ -275,7 +275,16 @@ class Container:
 
     @cached_property
     def identity(self) -> IdentityService:
-        return IdentityService(self.settings, self.repo)
+        return IdentityService(self.settings, self.repo, invalidations=self.invalidations)
+
+    @cached_property
+    def invalidations(self):
+        """The identity broadcast, over the deployment's Redis (the one the rate limits use); none in memory or
+        without Redis (one process: its own cache, the TTL)."""
+        if self.memory or self.settings.rate_limit_backend != "redis":
+            return None
+        from .adapters.redis import RedisInvalidations
+        return RedisInvalidations.from_url(self.settings.redis_url)
 
     @cached_property
     def sharing(self) -> ShareService:

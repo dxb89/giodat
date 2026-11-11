@@ -576,4 +576,16 @@ own through DNS), the overlay makes `kafka` a name for Strimzi's bootstrap Servi
 4 dropped old protocol versions; our clients (librdkafka 2.x, the 3.8 CLI in init-topics) are new enough. Not yet:
 users and TLS on Kafka, topics as `KafkaTopic`, three brokers.
 
+## 36. Identity changes reach every API process at once (2026-11-11)
+
+Design review item 7 (a), the user's order. Each API process caches identities for `IDENTITY_CACHE_TTL_S` (30 s),
+so a tenant suspended through the operator console (`api-internal`) kept working on the public `api` for up to that
+long. `IdentityService.invalidate` now also broadcasts the change (port `Invalidations`; Redis pub/sub, the Redis the
+rate limits use, else none), and every process drops it from its cache. Degrade, don't fail: a failed publish is
+counted (`giodat_identity_broadcast_failed_total`) and logged and never fails the change; a subscriber that loses
+Redis retries, and on every (re)connect drops its whole cache, since it may have missed messages; the TTL still
+bounds what a lost message leaves. Pub/sub, not a stream: a message is only useful to processes running now (a new
+one starts with an empty cache). Proven by a stack test: a suspension through `api-internal` refused by the public
+`api` within seconds (it failed on the old image).
+
 ## Known gaps (see docs/STATUS.md)

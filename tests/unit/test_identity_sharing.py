@@ -70,6 +70,26 @@ def test_cache_bounds_db_reads_and_ttl_applies_out_of_process_changes(c):
         c.identity.resolve(ALICE)
 
 
+def test_a_change_made_in_one_api_process_applies_at_once_in_the_others(c):
+    # two API processes (the public api and api-internal) share a broadcast (Redis): a suspension made through one
+    # isn't served from the other's cache for identity_cache_ttl_s
+    from giodat.adapters.memory import MemoryInvalidations
+    from giodat.identity import IdentityService
+    bus, now = MemoryInvalidations(), [1000.0]
+    here, there = (IdentityService(c.settings, c.repo, clock=lambda: now[0], invalidations=bus) for _ in range(2))
+    for ident in (here, there):
+        ident.resolve(ALICE), ident.resolve(BOB)
+    c.repo.update_account("bob", status=AccountStatus.DEACTIVATED)
+    here.invalidate(user_id="bob")
+    with pytest.raises(Forbidden, match="deactivated"):
+        there.resolve(BOB)                                    # no time has passed
+    assert there.resolve(ALICE)                               # only bob was dropped
+    c.repo.update_tenant("acme", status=TenantStatus.SUSPENDED)
+    here.invalidate(tenant_id="acme")
+    with pytest.raises(Forbidden, match="suspended"):
+        there.resolve(ALICE)
+
+
 def test_cache_size_is_bounded(c):
     # one entry per user ever seen would grow with the user base; the cache is
     # emptied when full, so it stays bounded and every user still resolves

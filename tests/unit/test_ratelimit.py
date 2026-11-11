@@ -205,3 +205,63 @@ def test_lua_is_atomic_under_concurrency(redis_server):
     for t in threads:
         t.join()
     assert sum(allowed) == 20 and len(allowed) == 80  # exactly the burst, never more
+
+
+# ------------------------------------------------------------------ the identity broadcast over Redis
+class _Stop(BaseException):
+    """Ends the listener loop in a test (it retries every Exception)."""
+
+
+class _PubSub:
+    def __init__(self, script):
+        self.script, self.channels = script, []
+
+    def subscribe(self, channel):
+        self.channels.append(channel)
+
+    def listen(self):
+        for item in self.script:
+            if isinstance(item, BaseException):
+                raise item
+            yield item
+
+
+class _Subscriber:
+    def __init__(self, *rounds):
+        self.rounds = list(rounds)
+
+    def pubsub(self, **kwargs):
+        if not self.rounds:
+            raise _Stop()
+        return _PubSub(self.rounds.pop(0))
+
+
+def test_identity_broadcast_delivers_changes_and_clears_everything_after_each_reconnect():
+    from giodat.adapters.redis import RedisInvalidations
+    seen = []
+    sub = _Subscriber(
+        [{"type": "message", "data": b'{"tenant_id": "acme", "user_id": null}'}, ConnectionError("redis restarted")],
+        [{"type": "message", "data": b"not json"}, {"type": "message", "data": b'{"user_id": "bob"}'}],
+    )
+    bus = RedisInvalidations(client=None, subscriber=sub, retry_s=0)
+    with pytest.raises(_Stop):
+        bus._listen(lambda t, u: seen.append((t, u)))
+    # on each (re)subscribe everything is dropped (messages may have been missed); a malformed message drops everything
+    assert seen == [(None, None), ("acme", None), (None, None), (None, None), (None, "bob")]
+
+
+def test_a_failed_identity_broadcast_is_counted_and_never_fails_the_change(caplog):
+    from giodat.adapters.redis import RedisInvalidations
+    from giodat.metrics import REGISTRY
+
+    class Down:
+        def publish(self, *a):
+            raise ConnectionError("redis down")
+
+    def failed():
+        name = 'giodat_identity_broadcast_failed_total{op="publish"}'
+        line = [x for x in REGISTRY.render().splitlines() if x.startswith(name)]
+        return float(line[0].split()[-1]) if line else 0.0
+    before = failed()
+    RedisInvalidations(client=Down(), subscriber=None).publish("acme", None)   # no exception: the TTL still bounds it
+    assert failed() == before + 1 and "identity broadcast" in caplog.text

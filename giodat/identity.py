@@ -5,7 +5,8 @@
 - Enforcement: suspended tenants and deactivated users get 403 even though
   their token is still valid.
 - A short in-process TTL cache keeps this off the hot path: one DB lookup per
-  user per `identity_cache_ttl_s`, so a suspension takes effect within that window.
+  user per `identity_cache_ttl_s`. A change made here is broadcast (`Invalidations`, Redis) so every API process
+  drops it at once; the TTL bounds what a lost broadcast or a change made elsewhere leaves cached.
 """
 from __future__ import annotations
 
@@ -25,7 +26,7 @@ from .domain import (
     User,
     normalize_email,
 )
-from .ports import DirectoryRepo
+from .ports import DirectoryRepo, Invalidations
 
 
 @dataclass
@@ -52,12 +53,15 @@ class IdentityService:
     MAX_CACHE = 10_000
 
     def __init__(self, settings: Settings, directory: DirectoryRepo,
-                 clock: Callable[[], float] = time.time):
+                 clock: Callable[[], float] = time.time, invalidations: Optional[Invalidations] = None):
         self.s = settings
         self.directory = directory
         self.clock = clock
         self._cache: dict[tuple[str, str], tuple[float, Tenant, Account]] = {}
         self._lock = threading.Lock()
+        self.invalidations = invalidations
+        if invalidations is not None:
+            invalidations.subscribe(self._evict)   # what other processes change
 
     def resolve(self, user: User) -> Identity:
         key = (user.tenant_id, user.user_id)
@@ -122,6 +126,12 @@ class IdentityService:
         return tenant, account
 
     def invalidate(self, tenant_id: Optional[str] = None, user_id: Optional[str] = None) -> None:
+        """After a change: drop it here and, through the broadcast, in every other API process."""
+        self._evict(tenant_id, user_id)
+        if self.invalidations is not None:
+            self.invalidations.publish(tenant_id, user_id)
+
+    def _evict(self, tenant_id: Optional[str], user_id: Optional[str]) -> None:
         with self._lock:
             for key in list(self._cache):
                 if (tenant_id is None or key[0] == tenant_id) and (user_id is None or key[1] == user_id):

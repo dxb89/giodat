@@ -166,7 +166,7 @@ docker compose -f docker-compose.yml -f docker-compose.oidc.yml up -d --build
 There are three tables: `tenants`, `users` and `file_shares` (`migrations/003_*`). The IdP stays the source of truth for credentials, so there's no signup flow.
 
 - **Just-in-time provisioning:** the first valid token for an unknown tenant or user creates the row. `email` and `name` claims keep the profile in sync.
-- **Enforcement:** suspended tenants and deactivated users get `403` while their token is still valid. Lookups are cached per process for `IDENTITY_CACHE_TTL_S` (30 s), so a change takes effect within that window.
+- **Enforcement:** suspended tenants and deactivated users get `403` while their token is still valid. Lookups are cached per process for `IDENTITY_CACHE_TTL_S` (30 s). A change made through the API or the `admin` CLI is broadcast over Redis (`RATE_LIMIT_BACKEND=redis`), so every API process applies it at once; without Redis, or while it's down, and for changes made straight in the database, it takes effect within that window.
 - **Per tenant:** `quota_bytes` (atomic quota check) and `rate_multiplier`, which scales every rate limit for that tenant's plan.
 - `GET /v1/me` returns the user, plan, quota and usage.
 
