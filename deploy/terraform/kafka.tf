@@ -18,5 +18,6 @@ resource "helm_release" "kafka" {
   namespace = kubernetes_namespace_v1.giodat.metadata[0].name # its settings: charts/kafka/values.yaml
   # who may do what (DESIGN_LOG 41): kafka/access.json, the one definition (compose's turn is next)
   values     = [yamlencode({ for k, v in jsondecode(file("${path.module}/../../kafka/access.json")) : k => v if k != "_" })]
+  timeout    = 900                             # a first install's ACL hook waits for Kafka and its admin user
   depends_on = [helm_release.strimzi_operator] # its CRDs first
 }

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import time
 from typing import TYPE_CHECKING, Any, Callable, Optional, Sequence
 
@@ -25,22 +26,24 @@ class KafkaPublisher:
         }
         self._producer: Any = None
         self._admin: Any = None
+        self._lazy = threading.Lock()   # readiness checks run on several API threads at once
         self._errors: list[str] = []
 
     @property
     def producer(self) -> Any:
         """Made at the first publish: an idempotent producer asks the brokers for a producer id, which needs write
         rights; a process that only pings (the APIs, the reconciler) never makes one."""
-        if self._producer is None:
-            from confluent_kafka import Producer
+        with self._lazy:
+            if self._producer is None:
+                from confluent_kafka import Producer
 
-            self._producer = Producer({
-                **self.conf,
-                "enable.idempotence": True,  # no duplicates from producer retries
-                "acks": "all",
-                "linger.ms": 5,
-                "message.timeout.ms": 30_000,  # fail delivery instead of retrying forever
-            })
+                self._producer = Producer({
+                    **self.conf,
+                    "enable.idempotence": True,  # no duplicates from producer retries
+                    "acks": "all",
+                    "linger.ms": 5,
+                    "message.timeout.ms": 30_000,  # fail delivery instead of retrying forever
+                })
         return self._producer
 
     def _on_delivery(self, err: Optional[KafkaError], msg: KafkaMessage) -> None:
@@ -54,10 +57,11 @@ class KafkaPublisher:
 
     def ping(self, timeout: float) -> None:
         """Readiness: a broker answers a metadata request (an admin client: no producer, no rights needed)."""
-        if self._admin is None:
-            from confluent_kafka.admin import AdminClient
+        with self._lazy:
+            if self._admin is None:
+                from confluent_kafka.admin import AdminClient
 
-            self._admin = AdminClient(self.conf)
+                self._admin = AdminClient(self.conf)
         self._admin.list_topics(timeout=timeout)
 
     def flush(self) -> None:
