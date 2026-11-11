@@ -173,7 +173,9 @@ deployment backs up outside the cluster's failure domain. **After the first appl
 base backup and run the restore drill (`docs/RUNBOOK.md` "Postgres lost"): verified 2026-11-11, a new cluster
 recovered in 41 s with every count equal and a row written after the base backup. CNPG warns that its built-in backups
 (`barmanObjectStore`) go away in **1.31.0**: move to the Barman Cloud plugin (it needs cert-manager) before upgrading
-the operator. The measurements above
+the operator. **Deleted data outlives its delete in the backups:** a deleted file's rows, a purged user's records stay
+restorable for the retention (7 days) through the base backups and the WAL (security class 9); a restore brings them
+back as records whose bytes are gone (RUNBOOK). Shorten the retention if that window is too long. The measurements above
 were with `postgres` selecting the primary's pod directly (headless: clients could get its old IP from DNS for a
 while); it's a name for `giodat-pg-rw` since: the same crash, the API ready after 28 s (32 s before). CNPG's owner role `search` (its password in `giodat-pg-app`) is set
 `NOLOGIN`: nothing uses it.

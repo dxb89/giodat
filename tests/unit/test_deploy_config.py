@@ -263,3 +263,13 @@ def test_ci_jobs_run_only_on_labels_the_isolated_runner_offers():
     downloads = re.findall(r"curl -fsSLo (\S+) https://", cloud)
     assert downloads and all(re.search(rf'echo "[0-9a-f]{{64}}  {re.escape(d)}" \| sha256sum -c -', cloud)
                              for d in downloads)
+
+
+def test_on_kind_the_postgres_backup_identity_reaches_its_bucket_only():
+    # Terraform appends it to the app's identities (postgres.tf); s3.json doesn't list it, so check it here
+    import re
+    tf = (ROOT / "deploy/terraform/postgres.tf").read_text()
+    actions = re.search(r"pg_backup_identity = \{.*?actions\s*=\s*\[([^\]]*)\]", tf, re.S)
+    assert actions and set(re.findall(r'"([^"]+)"', actions.group(1))) == {
+        "Read:pg-backups", "Write:pg-backups", "List:pg-backups"}
+    assert 'destinationPath = "s3://pg-backups/' in tf

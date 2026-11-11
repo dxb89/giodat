@@ -646,7 +646,9 @@ takes no backups). The built-in method, though CNPG deprecates it for the Barman
 plugin needs cert-manager, a step of its own before the next operator upgrade. A backup counts only once restored:
 the drill restores into a new cluster and compares it with the live one. It found the first base backup useless:
 its starting WAL segment was lost while archiving began in the same apply that created the bucket and its identity.
-So the rule is a fresh base backup once archiving works, then the drill. The bucket is in the cluster's own
+So the rule is a fresh base backup once archiving works, then the drill. Deletion and retention (security class
+9): what a delete or a purge removes stays in the backups and the WAL for their retention (7 days), restorable; that
+window is the retention setting, documented with it. The bucket is in the cluster's own
 SeaweedFS (practice); production backs up outside the cluster's failure domain.
 
 ## Known gaps (see docs/STATUS.md)

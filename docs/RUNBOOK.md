@@ -112,6 +112,7 @@ spec:
           secretAccessKey: {name: postgres-backup, key: ACCESS_SECRET_KEY}
         wal: {compression: gzip}
 YAML
+# compare with the live cluster, then remove the drill: kubectl -n giodat delete cluster.postgresql.cnpg.io giodat-pg-drill
 ```
 
 A base backup can only be restored if every WAL segment from its start was archived: "WAL file ... does not exist"

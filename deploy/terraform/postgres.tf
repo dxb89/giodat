@@ -39,7 +39,10 @@ resource "kubernetes_secret_v1" "postgres_backup" {
     name      = "postgres-backup"
     namespace = kubernetes_namespace_v1.giodat.metadata[0].name
   }
-  data = { ACCESS_KEY_ID = "pgbackup-key", ACCESS_SECRET_KEY = var.pg_backup_secret_key } # the chart's key names
+  data = { # the chart's key names
+    ACCESS_KEY_ID     = local.pg_backup_identity.credentials[0].accessKey
+    ACCESS_SECRET_KEY = var.pg_backup_secret_key
+  }
 }
 
 resource "helm_release" "postgres" {
