@@ -87,16 +87,21 @@ def _q(sql: str) -> LiteralString:
 
 class PostgresRepo:
     def __init__(self, dsn: str, min_size: int = 1, max_size: int = 10,
-                 pool_timeout_s: float = 5.0, statement_timeout_ms: int = 5000):
+                 pool_timeout_s: float = 5.0, statement_timeout_ms: int = 5000, read_dsn: Optional[str] = None):
         from psycopg import errors
         from psycopg_pool import ConnectionPool
 
         self._unique_violation = errors.UniqueViolation
+        # kill slow queries; 0: not per connection (behind PgBouncer, which refuses `options`: the login role has it)
+        kwargs = {"options": f"-c statement_timeout={statement_timeout_ms}"} if statement_timeout_ms else {}
         self.pool = ConnectionPool(
             dsn, min_size=min_size, max_size=max_size, open=True,
             timeout=pool_timeout_s,  # waiting for a free connection raises PoolTimeout
-            kwargs={"options": f"-c statement_timeout={statement_timeout_ms}"},  # kill slow queries
+            kwargs=kwargs,
         )
+        # reads that tolerate a replica's lag (the audit reader, usage, tenant stats): never one that re-reads a write
+        self.read_pool = self.pool if not read_dsn else ConnectionPool(
+            read_dsn, min_size=min_size, max_size=max_size, open=True, timeout=pool_timeout_s, kwargs=kwargs)
 
     def ping(self, timeout: float) -> None:
         """Readiness: can this instance get a connection and run a query?"""
@@ -123,6 +128,8 @@ class PostgresRepo:
 
     def close(self) -> None:
         self.pool.close()
+        if self.read_pool is not self.pool:
+            self.read_pool.close()
 
     # ================================================================ files
     @overload
@@ -612,7 +619,7 @@ class PostgresRepo:
         FROM tenants t WHERE t.tenant_id = %s"""
 
     def tenant_stats(self, tenant_id: str) -> dict:
-        with self.pool.connection() as conn:
+        with self.read_pool.connection() as conn:
             row = conn.execute(_q(self._STATS_SQL), (_DEAD, tenant_id)).fetchone()
         keys = ("files", "versions", "users_active", "users_deactivated", "storage_bytes")
         return dict(zip(keys, (int(x) for x in row), strict=True)) if row else dict.fromkeys(keys, 0)
@@ -648,7 +655,7 @@ class PostgresRepo:
 
     def list_usage(self, tenant_id: Optional[str], since: str, until: str) -> list:
         cols = COUNTERS + SNAPSHOTS
-        with self.pool.connection() as conn:
+        with self.read_pool.connection() as conn:
             if tenant_id is not None:
                 rows = conn.execute(
                     f"SELECT day::text, {', '.join(cols)} FROM tenant_usage_daily "
@@ -682,7 +689,7 @@ class PostgresRepo:
             if value is not None:
                 where.append(clause)
                 params.append(value)
-        with self.pool.connection() as conn:
+        with self.read_pool.connection() as conn:
             rows = conn.execute(_q(
                 "SELECT id, tenant_id, actor_id, action, file_id, details, trace_id, created_at FROM audit_events "
                 f"WHERE {' AND '.join(where)} ORDER BY id DESC LIMIT %s"), params + [limit]).fetchall()

@@ -254,6 +254,13 @@ the pods. Moved with an S3-level copy (1,495 objects, 420 MB, each read back and
 switch; checked: the stack tests, uploads finalized by their events (the reconciler finalized none), a fresh base
 backup and the restore drill (every count equal, a row written after the backup restored).
 
+## Postgres connections: PgBouncer and replica reads (2026-11-11)
+
+The services connect through CNPG's Pooler `giodat-pg-pooler-rw` (PgBouncer 1.25.1, transaction mode, two pods;
+`postgres.tf`, DESIGN_LOG 47): app-db's `url`. The APIs read the audit log, usage and tenant stats from any ready
+instance (`giodat-pg-r`: app-db's `read_url`, `DATABASE_READ_URL`). The statement timeout is the login role's
+(`db-login`: PgBouncer refuses the per-connection one). `migrate` and `db-login` use `postgres`, the primary directly.
+
 ## The tools
 
 In `~/.local/bin`, each downloaded as its release file and checked against the publisher's SHA-256 list before

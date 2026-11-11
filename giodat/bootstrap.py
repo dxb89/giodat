@@ -50,8 +50,8 @@ class Container:
             return MemoryRepo()
         from .adapters.postgres import PostgresRepo
         s = self.settings
-        return PostgresRepo(s.database_url, max_size=s.db_pool_max,
-                            pool_timeout_s=s.db_pool_timeout_s, statement_timeout_ms=s.db_statement_timeout_ms)
+        return PostgresRepo(s.database_url, max_size=s.db_pool_max, pool_timeout_s=s.db_pool_timeout_s,
+                            statement_timeout_ms=s.db_statement_timeout_ms, read_dsn=s.database_read_url)
 
     @cached_property
     def bus(self):

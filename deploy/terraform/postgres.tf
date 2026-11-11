@@ -80,6 +80,21 @@ resource "helm_release" "postgres" {
       }]
       retentionPolicy = "7d"
     }
+    # PgBouncer in front of the primary (DESIGN_LOG 47): the app's DATABASE_URL (charts/secrets app-db) goes through
+    # it; the owner's tools (migrate, db-login) keep using `postgres` (the primary itself: migrate holds a session
+    # advisory lock, which transaction mode can't keep). Pinned to compose's PgBouncer.
+    poolers = [{
+      name      = "rw"
+      type      = "rw"
+      poolMode  = "transaction"
+      instances = 2
+      parameters = {
+        max_prepared_statements = "200" # psycopg prepares a statement after its 5th use
+        max_client_conn         = "500"
+        default_pool_size       = "20"
+      }
+      template = { spec = { containers = [{ name = "pgbouncer", image = "ghcr.io/cloudnative-pg/pgbouncer:1.25.1" }] } }
+    }]
   })]
   depends_on = [helm_release.cnpg_operator, helm_release.barman_cloud, helm_release.secrets] # CRDs, Secrets first
 }

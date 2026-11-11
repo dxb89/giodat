@@ -27,8 +27,9 @@ x-app: &app
     S3_ACCESS_KEY: ""
     S3_SECRET_KEY: ""
     KAFKA_BOOTSTRAP: kafka:9092
-    # the services' login (role giodat_app, migration 011: rows only, no DDL); `migrate` uses the owner
-    DATABASE_URL: postgresql://giodat:dev-app@postgres:5432/search
+    # the services' login (role giodat_app, migration 011: rows only, no DDL); `migrate` uses the owner. Through
+    # PgBouncer (transaction mode): the login role holds the statement timeout (init-db-roles), none sent per connection
+    DATABASE_URL: postgresql://giodat:dev-app@pgbouncer:6432/search
     ES_URL: http://elasticsearch:9200
     CLAMD_HOST: clamav
     # clamd's default StreamMaxLength is 25 MB; keep uploads under it (or raise both)
@@ -40,9 +41,9 @@ x-app: &app
     # AWS S3: set "true" so S3 rejects bad bytes on PUT and verification is a HEAD.
     S3_SIGN_CHECKSUM: "false"
     API_THREADS: "64"                 # AnyIO threads for sync endpoints, per process
-    DB_POOL_MAX: "10"                 # per process; x replicas must fit max_connections
+    DB_POOL_MAX: "10"                 # per process (to PgBouncer, which keeps Postgres's side to its pool size)
     DB_POOL_TIMEOUT_S: "5"            # waiting longer for a connection -> 503
-    DB_STATEMENT_TIMEOUT_MS: "5000"
+    DB_STATEMENT_TIMEOUT_MS: "0"      # behind PgBouncer: the login role's 5 s (init-db-roles), not sent per connection
     ES_SEARCH_TIMEOUT_S: "5"
     # rate limiting (per-route limits: RATE_<ROUTE>_<USER|TENANT>="per_minute/burst")
     REDIS_URL: redis://redis:6379/0
@@ -63,6 +64,8 @@ x-app: &app
   depends_on: &app-deps
     init-db-roles:
       condition: service_completed_successfully
+    pgbouncer:
+      condition: service_healthy
     postgres:
       condition: service_healthy
     redis:
@@ -251,6 +254,23 @@ services:
       timeout: 3s
       retries: 30
 
+  # Connection pooling in front of Postgres (DESIGN_LOG 47), the PgBouncer CNPG runs on kind (the same image)
+  pgbouncer:
+    image: ghcr.io/cloudnative-pg/pgbouncer:1.25.1
+    restart: unless-stopped
+    entrypoint: ["pgbouncer", "/etc/pgbouncer/pgbouncer.ini"]
+    volumes:
+      - ./pgbouncer/pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini:ro
+      - ./pgbouncer/userlist.txt:/etc/pgbouncer/userlist.txt:ro   # DEV ONLY: the dev login's password
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-p", "6432", "-d", "search"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   prometheus:
     image: prom/prometheus:v2.54.1
     ports:
@@ -381,8 +401,11 @@ services:
       PGDATABASE: search
     entrypoint: ["psql", "-v", "ON_ERROR_STOP=1", "-c"]
     command:
-      - DO $$$$ BEGIN CREATE ROLE giodat LOGIN PASSWORD 'dev-app' IN ROLE giodat_app;
-        EXCEPTION WHEN duplicate_object THEN NULL; END $$$$
+      - DO $$$$ BEGIN
+          BEGIN CREATE ROLE giodat LOGIN PASSWORD 'dev-app' IN ROLE giodat_app;
+          EXCEPTION WHEN duplicate_object THEN NULL; END;
+          ALTER ROLE giodat SET statement_timeout = '5s';
+        END $$$$
     depends_on:
       migrate:
         condition: service_completed_successfully

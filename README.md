@@ -65,7 +65,7 @@ The full map, with the rules for each part, is in `CLAUDE.md` ("Layout", "Layere
 | `packages/shared` | TypeScript shared by the web apps: API client, formatting, types, the upload engine, sign-in helpers (dev tokens, OIDC refresh) |
 | `apps/web` | end-user Next.js app (http://localhost:3001) |
 | `apps/admin-web` | admin console, deployed twice: tenant console (http://localhost:3000) and operator console (http://localhost:3002) |
-| `adapter/`, `files-proxy/`, `seaweedfs/`, `es/`, `observability/`, `deploy/` | storage events → S3-style events, the download origin, storage identities and lifecycle rules, the index mapping, Prometheus config and alerts, an example edge proxy, the Kubernetes practice sandboxes (`deploy/k8s`: the Kustomize manifests; `deploy/terraform`: kind + Terraform, which applies them) |
+| `adapter/`, `files-proxy/`, `pgbouncer/`, `seaweedfs/`, `es/`, `observability/`, `deploy/` | storage events → S3-style events, the download origin, the connection pooler's config, storage identities and lifecycle rules, the index mapping, Prometheus config and alerts, an example edge proxy, the Kubernetes practice sandboxes (`deploy/k8s`: the Kustomize manifests; `deploy/terraform`: kind + Terraform, which applies them) |
 | `docs/` | `DESIGN_LOG.md` (why), `RUNBOOK.md` (outages), `STATUS.md` (verified, open), the design review |
 
 ## Run
@@ -95,7 +95,7 @@ The schema lives in `migrations/NNN_name.sql`, and `python -m giodat migrate` ap
 
 Each service gets only what it needs, so a compromised one (the extract worker opens hostile files) can't reach the rest:
 
-- **Postgres:** migrations run as the schema owner (compose: `postgres`); everything else connects as a login in the `giodat_app` role (migration 011): rows only, no DDL, no `TRUNCATE`, no edits to the migration history or the audit log. Compose's `init-db-roles` creates the dev login `giodat`. In production create it yourself, with a generated password (`CREATE ROLE ... LOGIN PASSWORD ... IN ROLE giodat_app`); where the migrate user can't `CREATE ROLE`, create `giodat_app` and `searchsvc_app` (NOLOGIN) before migrations 008 and 011 run: 008 needs the old `searchsvc_app`, and 012 takes its rights away again and drops it (where the migrate user may not, it leaves a notice: then a DBA runs `DROP OWNED BY searchsvc_app; DROP ROLE searchsvc_app` in each database).
+- **Postgres:** migrations run as the schema owner (compose: `postgres`); everything else connects as a login in the `giodat_app` role (migration 011): rows only, no DDL, no `TRUNCATE`, no edits to the migration history or the audit log. Compose's `init-db-roles` creates the dev login `giodat` and sets its statement timeout (`ALTER ROLE giodat SET statement_timeout = '5s'`: the services reach Postgres through PgBouncer, `pgbouncer/` in compose, which refuses a per-connection timeout; `migrate` connects directly). In production create it yourself, with a generated password (`CREATE ROLE ... LOGIN PASSWORD ... IN ROLE giodat_app`); where the migrate user can't `CREATE ROLE`, create `giodat_app` and `searchsvc_app` (NOLOGIN) before migrations 008 and 011 run: 008 needs the old `searchsvc_app`, and 012 takes its rights away again and drops it (where the migrate user may not, it leaves a notice: then a DBA runs `DROP OWNED BY searchsvc_app; DROP ROLE searchsvc_app` in each database).
 - **Storage:** one key per service, scoped to its buckets (`seaweedfs/s3.json`; on AWS, one IAM policy each). The extract worker can only read and write the clean bucket; relay, retrier and acl get no key. The `devkey` Admin identity is for `init-buckets` only.
 - **Extraction:** the files are parsed in the `extractor` container: no network (`network_mode: none`), no environment, read-only, no capabilities. `worker-extract` (which has the storage key) only passes bytes over a Unix socket on a shared volume.
 - **API only:** the token secret (`JWT_SECRET`), `ANTHROPIC_API_KEY` and the API's storage key (`x-api-env` in compose).
@@ -426,6 +426,7 @@ its own values in `docker-compose.yml`.
 | Setting | Default | What |
 |---|---|---|
 | `DATABASE_URL` | `postgresql://postgres:dev@localhost:5432/search` | Postgres (services connect as the `giodat_app` role; `migrate` as the owner) |
+| `DATABASE_READ_URL` | (empty: `DATABASE_URL`) | A replica for the reads that tolerate its lag: the audit log reader, usage, tenant stats (never a read of something the request just wrote) |
 | `KAFKA_BOOTSTRAP` | `localhost:19092` | Kafka brokers (`localhost:19092`: compose's broker from the host, which needs a user too: `KAFKA_SECURITY_PROTOCOL=SASL_PLAINTEXT` and one of `kafka-setup`'s) |
 | `KAFKA_SECURITY_PROTOCOL` | `PLAINTEXT` | `PLAINTEXT` (a service that doesn't use Kafka), `SASL_PLAINTEXT` (compose's services: `kafka:9094`, users and ACLs from `kafka/access.json` by `kafka-setup`) or `SASL_SSL` (the kind lab: Strimzi, TLS); checked at start |
 | `KAFKA_USERNAME`, `KAFKA_PASSWORD`, `KAFKA_SASL_MECHANISM` | empty, empty, `SCRAM-SHA-512` | this service's own Kafka user, required with `SASL_*` (and refused without it); each user's ACLs allow only its topics and consumer group (the s3-event adapter reads the same settings) |
@@ -603,7 +604,7 @@ Don't expose port 9100 publicly.
 |---|---|---|
 | `API_THREADS` | 64 | AnyIO thread pool for sync endpoints, per process |
 | `DB_POOL_MAX` / `DB_POOL_TIMEOUT_S` | 10 / 5 s | waiting longer for a connection returns `503 Retry-After: 2` |
-| `DB_STATEMENT_TIMEOUT_MS` | 5000 | Postgres cancels slow queries |
+| `DB_STATEMENT_TIMEOUT_MS` | 5000 | Postgres cancels slow queries; sent per connection. `0`: not sent, for PgBouncer (it refuses the `options` that carry it): the login role holds the timeout instead (`ALTER ROLE ... SET statement_timeout`, as compose and the `db-login` Job do) |
 | `S3_CONNECT_TIMEOUT_S` / `S3_READ_TIMEOUT_S` | 5 / 30 | boto3 timeouts |
 | `ES_SEARCH_TIMEOUT_S` | 5 | client timeout for searches; ES is also told to stop at ~4.5 s |
 | `ES_ROUTE_BY_TENANT` | false | route chunks and searches to the tenant's shards; needs an index built for it (see "Elasticsearch routing by tenant") |
@@ -612,7 +613,7 @@ Don't expose port 9100 publicly.
 | `EXTRACT_SOCKET` | (empty) | Where the `extractor` service listens: a Unix socket path (compose: `/run/extract/extract.sock`) or `tcp://host:port` (Kubernetes: the extractor in its own pod with no egress, DESIGN_LOG 28); empty runs the sandbox as a local subprocess (tests, dev without compose). The extractor's `--socket` takes the same forms |
 | `OCR_BUDGET_S` | 600 | OCR for a file stops after this; the pages done so far are indexed, the rest keep their (empty) text. With `EXTRACT_TIMEOUT_S` it must stay below `STUCK_AFTER_S` and Kafka's 900 s poll interval (checked at startup), or a long scan would be redelivered and start over |
 
-Scale the API with more processes or replicas. Keep `DB_POOL_MAX × processes` under Postgres `max_connections`.
+Scale the API with more processes or replicas. Keep `DB_POOL_MAX × processes` under Postgres `max_connections`, or put PgBouncer (transaction mode) in between, as compose and the kind lab do: then only its pool size counts against Postgres.
 
 ## Known limitations
 

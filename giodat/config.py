@@ -183,6 +183,9 @@ class Settings:
     kafka_ca_cert: str = ""
     # holds the password: never printed (repr=False, like every secret here)
     database_url: str = field(default="postgresql://postgres:dev@localhost:5432/search", repr=False)
+    # a replica (or any instance) for the reads that tolerate its lag: the audit reader, usage, tenant stats; empty:
+    # the primary (DATABASE_URL). Holds a password: never printed.
+    database_read_url: str = field(default="", repr=False)
     es_url: str = "http://localhost:9200"
     es_index_alias: str = "chunks"
     # this service's own Elasticsearch user (invariant 7b); both empty when security is off (compose)
@@ -428,6 +431,7 @@ class Settings:
             kafka_password=_env("KAFKA_PASSWORD", d.kafka_password),
             kafka_ca_cert=_env("KAFKA_CA_CERT", d.kafka_ca_cert),
             database_url=_env("DATABASE_URL", d.database_url),
+            database_read_url=_env("DATABASE_READ_URL", d.database_read_url),
             es_url=_env("ES_URL", d.es_url),
             es_index_alias=_env("ES_INDEX_ALIAS", d.es_index_alias),
             es_username=_env("ES_USERNAME", d.es_username),

@@ -485,3 +485,32 @@ patches:
       apiVersion: v1
       kind: ConfigMap
       metadata: {name: seaweedfs-notification, namespace: giodat}
+  # Postgres through CNPG's PgBouncer (app-db's url): the timeout is the login role's (db-login), not sent per
+  # connection; the APIs read the audit log, usage and tenant stats from any ready instance (app-db's read_url)
+  - patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: app-config, namespace: giodat}
+      data: {DB_STATEMENT_TIMEOUT_MS: "0"}
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: api, namespace: giodat}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: api
+                env:
+                  - {name: DATABASE_READ_URL, valueFrom: {secretKeyRef: {name: app-db, key: read_url}}}
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: api-internal, namespace: giodat}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: api-internal
+                env:
+                  - {name: DATABASE_READ_URL, valueFrom: {secretKeyRef: {name: app-db, key: read_url}}}

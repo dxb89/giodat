@@ -99,6 +99,10 @@ piece stands (each step ended with the stack tests passing on the cluster: `make
   events. The old store's volume deleted after the checks. Every pod non-root with RuntimeDefault seccomp.
 - **The audit log in monthly partitions** (DESIGN_LOG 46, migration 013), on the cluster's data: 2,276 rows, the same
   ids (count, max and sum equal before and after), the coming months made, housekeeping as `giodat_app` ran every job.
+- **PgBouncer** (DESIGN_LOG 47): CNPG's Pooler (two pods, transaction mode) in front of the primary; every app
+  connection on the primary comes from it (3 server connections for the whole app), sessions get the login role's 5 s
+  timeout; the APIs' read URL reaches the replica and the primary (`-r`). Compose too: one PgBouncer, 13 service
+  processes on 3 server connections, the stack tests pass.
 `e2e.yml` green (2026-11-06, `2079f95`, run by hand): API e2e 30, web 13, admin 5, about 9 minutes, then on a
 second runner in host mode on the dev VM (label `vm-host`). Since 2026-11-11 both workflows ask for the isolated
 runner VM's labels instead (`e2e-vm`, `ubuntu-latest`; `deploy/ci-runner`, DESIGN_LOG 39), which isn't built yet:
@@ -200,7 +204,7 @@ version); there is no "unlimited" value.
 
 From the design review 2026-11-02 (`docs/DESIGN_REVIEW_2026-11.md`; items 1, 2, 3, 5 and 8 are done):
 
-- 4 is done (the audit log in monthly partitions, DESIGN_LOG 46). 6: PgBouncer / a read replica. 7 is done (shared identity invalidation, purge as a
+- 4 is done (the audit log in monthly partitions, DESIGN_LOG 46). 6 is done (PgBouncer and replica reads, DESIGN_LOG 47). 7 is done (shared identity invalidation, purge as a
   job, the Redis refresh cache: DESIGN_LOG 36-38).
 - 9, smaller points: distributed tracing (OpenTelemetry; trace ids exist in logs and messages only); sharing
   needs the recipient's prior sign-in (SCIM or invitations, see the product ideas); a share change rewrites all of a

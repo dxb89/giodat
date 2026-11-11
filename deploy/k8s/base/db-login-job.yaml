@@ -35,4 +35,6 @@ spec:
               WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'giodat') \gexec
               -- a login made on an earlier run: make sure it's in the role (idempotent)
               GRANT giodat_app TO giodat;
+              -- the timeout lives on the login: behind PgBouncer the app can't send it per connection
+              ALTER ROLE giodat SET statement_timeout = '5s';
               SQL

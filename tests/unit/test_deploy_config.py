@@ -414,3 +414,29 @@ def test_on_kind_seaweedfs_runs_without_cluster_rights_and_with_the_repos_identi
     assert has("runAsNonRoot = true") and has('type = "RuntimeDefault"') and has("allowPrivilegeEscalation = false")
     # the gateway reads its keys only at start: Reloader must restart it when they're rotated
     assert has(r'annotations = \{ "reloader.stakater.com/auto" = "true" \}')
+
+
+def test_postgres_goes_through_pgbouncer_and_the_login_role_holds_the_settings_statement_timeout():
+    # PgBouncer refuses the `options` that carry a per-connection timeout: the services send none (0) and the login
+    # role holds the default instead, set where each environment makes the login; one PgBouncer, prepared statements on
+    import re
+
+    from giodat.config import Settings
+    timeout = f"ALTER ROLE giodat SET statement_timeout = '{Settings().db_statement_timeout_ms // 1000}s'"
+    compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
+    assert timeout in " ".join(compose["services"]["init-db-roles"]["command"])
+    assert timeout in (ROOT / "deploy/k8s/base/db-login-job.yaml").read_text()
+    for name, svc in compose["services"].items():
+        url = (svc.get("environment") or {}).get("DATABASE_URL", "") if isinstance(svc.get("environment"), dict) else ""
+        if url:
+            via_pooler = "@pgbouncer:6432/" in url
+            assert via_pooler == (name != "migrate"), name                 # migrate: direct (its advisory lock)
+            if via_pooler:
+                assert svc["environment"]["DB_STATEMENT_TIMEOUT_MS"] == "0", name
+    image = compose["services"]["pgbouncer"]["image"]
+    pg_tf = (ROOT / "deploy/terraform/postgres.tf").read_text()
+    assert f'image = "{image}"' in pg_tf and re.search(r'poolMode\s*=\s*"transaction"', pg_tf)
+    assert "max_prepared_statements = 200" in (ROOT / "pgbouncer/pgbouncer.ini").read_text()
+    assert re.search(r'max_prepared_statements\s*=\s*"200"', pg_tf)
+    chart = (ROOT / "deploy/terraform/charts/secrets/templates/secrets.yaml").read_text()
+    assert "@giodat-pg-pooler-rw:5432/search" in chart and "@giodat-pg-r:5432/search" in chart
