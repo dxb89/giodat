@@ -28,5 +28,6 @@ for (const at of [65_000, 135_000]) {            // each time the token is withi
   console.log(JSON.stringify(results.at(-1)));
 }
 await browser.close();
-// signed in after each burst, and each burst served by both instances (else it proved nothing)
-process.exit(results.every((r) => r.signedIn && r.upstreams.length === 2) ? 0 : 1);
+// every request answered (none sent to /login), signed in after each burst, and each burst served by both instances
+// (else it proved nothing)
+process.exit(results.every((r) => r.signedIn && r.upstreams.length === 2 && r.statuses.every((s) => s === 200)) ? 0 : 1);

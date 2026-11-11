@@ -20,8 +20,9 @@ i=0; until curl -sf -o /dev/null http://localhost:3001/login; do
 done
 
 start=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-node tests/e2e/oidc_refresh/check.mjs        # exits 1 if signed out, or if a burst didn't reach both instances
+rc=0
+node tests/e2e/oidc_refresh/check.mjs || rc=$?   # 1: signed out, a request sent to /login, or one instance unused
 refreshes=$(docker compose $F logs --no-log-prefix --since "$start" oidc 2>&1 | grep -c 'grant_type=refresh_token' || true)
 failures=$(docker compose $F logs --no-log-prefix --since "$start" web 2>&1 | grep -c 'refresh failed' || true)
 echo "refresh requests at the IdP: $refreshes (one per rotation: 2); refresh failures in the web apps: $failures"
-[ "$refreshes" -eq 2 ] && [ "$failures" -eq 0 ]
+[ "$rc" -eq 0 ] && [ "$refreshes" -eq 2 ] && [ "$failures" -eq 0 ]
