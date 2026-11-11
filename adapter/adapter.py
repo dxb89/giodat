@@ -19,6 +19,18 @@ OUT_TOPIC = os.environ.get("OUT_TOPIC", "s3-events")
 WATCH_BUCKET = os.environ.get("WATCH_BUCKET", "uploads-untrusted")
 BUCKETS_ROOT = "/buckets/"
 
+
+def kafka_security():
+    """The adapter's own Kafka login and the brokers' CA: the same settings, and the same rule, as giodat's
+    (Settings.kafka_client_config; a test keeps the two equal)."""
+    conf = {"security.protocol": os.environ.get("KAFKA_SECURITY_PROTOCOL", "PLAINTEXT")}
+    if conf["security.protocol"].startswith("SASL_"):
+        conf |= {"sasl.mechanisms": os.environ.get("KAFKA_SASL_MECHANISM", "SCRAM-SHA-512"),
+                 "sasl.username": os.environ["KAFKA_USERNAME"], "sasl.password": os.environ["KAFKA_PASSWORD"]}
+    if os.environ.get("KAFKA_CA_CERT"):
+        conf["ssl.ca.location"] = os.environ["KAFKA_CA_CERT"]
+    return conf
+
 running = True
 
 
@@ -62,12 +74,13 @@ def main():
     signal.signal(signal.SIGINT, stop)
 
     consumer = Consumer({
+        **kafka_security(),
         "bootstrap.servers": BOOTSTRAP,
         "group.id": "s3-event-adapter",
         "auto.offset.reset": "earliest",
         "enable.auto.commit": False,
     })
-    producer = Producer({"bootstrap.servers": BOOTSTRAP, "enable.idempotence": True})
+    producer = Producer({**kafka_security(), "bootstrap.servers": BOOTSTRAP, "enable.idempotence": True})
     consumer.subscribe([IN_TOPIC])
 
     while running:

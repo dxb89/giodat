@@ -381,6 +381,26 @@ def test_elasticsearch_clients_trust_the_configured_ca(monkeypatch, tmp_path):
     assert Container(Settings.from_env()).index.http.verify is True   # the system's CAs
 
 
+def test_kafka_clients_get_the_security_settings(monkeypatch):
+    # every client the container builds (publisher and consumers) logs in the same way
+    import sys
+    import types
+    seen = []
+
+    class Fake:
+        def __init__(self, conf):
+            seen.append(conf)
+
+        def subscribe(self, *a, **k):
+            pass
+    monkeypatch.setitem(sys.modules, "confluent_kafka", types.SimpleNamespace(Producer=Fake, Consumer=Fake))
+    from giodat.adapters.kafka import KafkaConsumer, KafkaPublisher
+    security = {"security.protocol": "SASL_SSL", "sasl.username": "giodat-scan"}
+    KafkaPublisher("kafka:9093", security)
+    KafkaConsumer("kafka:9093", "giodat-scan", ["files.uploaded"], security=security)
+    assert all(conf["security.protocol"] == "SASL_SSL" and conf["sasl.username"] == "giodat-scan" for conf in seen)
+
+
 def test_es_bulk_ndjson():
     s = FakeSession({"errors": False, "items": []})
     ElasticIndex("http://es:9200/", "chunks", session=s).bulk_index([{"_id": "a:1:0", "text": "hi"}])
@@ -697,3 +717,30 @@ def test_extractor_limits_come_from_the_environment(monkeypatch):
     monkeypatch.setenv("EXTRACT_MEM_BYTES", str(2 << 30))
     s = Settings.from_env()
     assert (s.extract_timeout_s, s.extract_mem_bytes) == (120, 2 << 30)
+
+
+def test_the_s3_event_adapter_logs_in_to_kafka_as_giodat_does(monkeypatch, tmp_path):
+    # two deployables, one rule (CLAUDE.md "one owner per shared value": kept in both and checked)
+    import importlib.util
+    import sys
+    import types
+    from pathlib import Path
+
+    from giodat.config import Settings
+    monkeypatch.setitem(sys.modules, "filer_pb2", types.ModuleType("filer_pb2"))
+    kafka = types.ModuleType("confluent_kafka")
+    kafka.__dict__.update(Consumer=object, Producer=object)
+    monkeypatch.setitem(sys.modules, "confluent_kafka", kafka)
+    spec = importlib.util.spec_from_file_location("s3_event_adapter", Path(__file__).parents[2] / "adapter/adapter.py")
+    assert spec and spec.loader
+    adapter = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(adapter)
+    ca = tmp_path / "ca.crt"
+    ca.write_text("ca")
+    for env in ({}, {"KAFKA_SECURITY_PROTOCOL": "SASL_SSL", "KAFKA_USERNAME": "giodat-adapter",
+                     "KAFKA_PASSWORD": "pw" * 16, "KAFKA_CA_CERT": str(ca)}):
+        for k in ("KAFKA_SECURITY_PROTOCOL", "KAFKA_USERNAME", "KAFKA_PASSWORD", "KAFKA_CA_CERT"):
+            monkeypatch.delenv(k, raising=False)
+        for k, v in env.items():
+            monkeypatch.setenv(k, v)
+        assert adapter.kafka_security() == Settings.from_env().kafka_client_config(), env

@@ -271,6 +271,29 @@ def test_elasticsearch_credentials_come_as_a_pair(half):
         Settings(**half)
 
 
+@pytest.mark.parametrize("bad, match", [
+    ({"kafka_security_protocol": "SSL_PLAIN"}, "KAFKA_SECURITY_PROTOCOL"),
+    ({"kafka_security_protocol": "SASL_SSL"}, "KAFKA_USERNAME"),                      # SASL needs a user
+    ({"kafka_username": "giodat-relay", "kafka_password": "x" * 32}, "KAFKA_SECURITY_PROTOCOL"),  # unused creds
+    ({"kafka_ca_cert": "/nonexistent/ca.crt"}, "KAFKA_CA_CERT"),
+])
+def test_unusable_kafka_security_settings_stop_the_process_at_start(bad, match):
+    with pytest.raises(ValueError, match=match):
+        Settings(**bad)
+
+
+def test_kafka_client_settings_carry_the_services_login_and_ca(tmp_path):
+    ca = tmp_path / "ca.crt"
+    ca.write_text("-----BEGIN CERTIFICATE-----\n")
+    s = Settings(kafka_security_protocol="SASL_SSL", kafka_username="giodat-relay", kafka_password="pw" * 16,
+                 kafka_ca_cert=str(ca))
+    assert s.kafka_client_config() == {"security.protocol": "SASL_SSL", "sasl.mechanisms": "SCRAM-SHA-512",
+                                       "sasl.username": "giodat-relay", "sasl.password": "pw" * 16,
+                                       "ssl.ca.location": str(ca)}
+    assert "pwpw" not in repr(s)
+    assert Settings().kafka_client_config() == {"security.protocol": "PLAINTEXT"}   # compose, as before
+
+
 def test_a_missing_elasticsearch_ca_file_stops_the_process_at_start():
     with pytest.raises(ValueError, match="ES_CA_CERT"):
         Settings(es_ca_cert="/nonexistent/ca.crt")

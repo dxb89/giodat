@@ -59,7 +59,7 @@ class Container:
             from .adapters.memory import MemoryBus
             return MemoryBus()
         from .adapters.kafka import KafkaPublisher
-        return KafkaPublisher(self.settings.kafka_bootstrap)
+        return KafkaPublisher(self.settings.kafka_bootstrap, self.settings.kafka_client_config())
 
     @cached_property
     def scanner(self):
@@ -138,7 +138,8 @@ class Container:
             from .adapters.memory import MemoryConsumer
             return MemoryConsumer(self.bus, topics, **({"clock": clock} if clock else {}))
         from .adapters.kafka import KafkaConsumer
-        return KafkaConsumer(self.settings.kafka_bootstrap, group_id, topics)
+        return KafkaConsumer(self.settings.kafka_bootstrap, group_id, topics,
+                             security=self.settings.kafka_client_config())
 
     @cached_property
     def ip_guard(self):

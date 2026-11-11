@@ -175,6 +175,12 @@ class Settings:
     s3_secret_key: str = field(default="devsecret", repr=False)  # a secret, or holds one: never printed
     s3_region: str = "us-east-1"
     kafka_bootstrap: str = "localhost:19092"
+    # this service's own Kafka login (SCRAM) and the CA of the brokers' TLS; PLAINTEXT and none: compose, as before
+    kafka_security_protocol: str = "PLAINTEXT"   # PLAINTEXT | SASL_PLAINTEXT | SASL_SSL
+    kafka_sasl_mechanism: str = "SCRAM-SHA-512"
+    kafka_username: str = ""
+    kafka_password: str = field(default="", repr=False)  # a secret, or holds one: never printed
+    kafka_ca_cert: str = ""
     # holds the password: never printed (repr=False, like every secret here)
     database_url: str = field(default="postgresql://postgres:dev@localhost:5432/search", repr=False)
     es_url: str = "http://localhost:9200"
@@ -306,6 +312,16 @@ class Settings:
             raise ValueError("ES_USERNAME and ES_PASSWORD go together: set both or neither")
         if self.es_ca_cert and not os.path.isfile(self.es_ca_cert):
             raise ValueError(f"ES_CA_CERT {self.es_ca_cert!r}: no such file")
+        if self.kafka_security_protocol not in ("PLAINTEXT", "SASL_PLAINTEXT", "SASL_SSL"):
+            raise ValueError(f"KAFKA_SECURITY_PROTOCOL {self.kafka_security_protocol!r}: "
+                             "PLAINTEXT, SASL_PLAINTEXT or SASL_SSL")
+        sasl = self.kafka_security_protocol.startswith("SASL_")
+        if sasl and not (self.kafka_username and self.kafka_password):
+            raise ValueError("KAFKA_USERNAME and KAFKA_PASSWORD are required with SASL")
+        if not sasl and (self.kafka_username or self.kafka_password):
+            raise ValueError("KAFKA_USERNAME / KAFKA_PASSWORD set but KAFKA_SECURITY_PROTOCOL is not SASL_*")
+        if self.kafka_ca_cert and not os.path.isfile(self.kafka_ca_cert):
+            raise ValueError(f"KAFKA_CA_CERT {self.kafka_ca_cert!r}: no such file")
         # The reconciler re-publishes files stuck for stuck_after_s. If a retry
         # could still be waiting in a tier by then, the file would get a second,
         # parallel retry chain. Keep the whole retry window inside it.
@@ -358,6 +374,16 @@ class Settings:
         """Concurrent LLM calls per API process (ASK_MAX_CONCURRENT, or derived from API_THREADS)."""
         return self.ask_max_concurrent or max(1, min(16, self.api_threads // 4))
 
+    def kafka_client_config(self) -> dict[str, str]:
+        """librdkafka's security settings for every client this service makes (producer, consumers)."""
+        conf = {"security.protocol": self.kafka_security_protocol}
+        if self.kafka_security_protocol.startswith("SASL_"):
+            conf |= {"sasl.mechanisms": self.kafka_sasl_mechanism, "sasl.username": self.kafka_username,
+                     "sasl.password": self.kafka_password}
+        if self.kafka_ca_cert:
+            conf["ssl.ca.location"] = self.kafka_ca_cert
+        return conf
+
     @property
     def stage_topics(self) -> frozenset[str]:
         """Topics the retrier may send messages back to."""
@@ -396,6 +422,11 @@ class Settings:
             s3_secret_key=_env("S3_SECRET_KEY", d.s3_secret_key),
             s3_region=_env("S3_REGION", d.s3_region),
             kafka_bootstrap=_env("KAFKA_BOOTSTRAP", d.kafka_bootstrap),
+            kafka_security_protocol=_env("KAFKA_SECURITY_PROTOCOL", d.kafka_security_protocol),
+            kafka_sasl_mechanism=_env("KAFKA_SASL_MECHANISM", d.kafka_sasl_mechanism),
+            kafka_username=_env("KAFKA_USERNAME", d.kafka_username),
+            kafka_password=_env("KAFKA_PASSWORD", d.kafka_password),
+            kafka_ca_cert=_env("KAFKA_CA_CERT", d.kafka_ca_cert),
             database_url=_env("DATABASE_URL", d.database_url),
             es_url=_env("ES_URL", d.es_url),
             es_index_alias=_env("ES_INDEX_ALIAS", d.es_index_alias),

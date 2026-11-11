@@ -18,10 +18,11 @@ log = logging.getLogger(__name__)
 
 
 class KafkaPublisher:
-    def __init__(self, bootstrap: str):
+    def __init__(self, bootstrap: str, security: Optional[dict[str, str]] = None):
         from confluent_kafka import Producer
 
         self.producer = Producer({
+            **(security or {}),   # this service's login and the brokers' CA (Settings.kafka_client_config)
             "bootstrap.servers": bootstrap,
             "enable.idempotence": True,  # no duplicates from producer retries
             "acks": "all",
@@ -51,10 +52,12 @@ class KafkaPublisher:
 
 
 class KafkaConsumer:
-    def __init__(self, bootstrap: str, group_id: str, topics: Sequence[str], clock: Callable[[], float] = time.time):
+    def __init__(self, bootstrap: str, group_id: str, topics: Sequence[str], clock: Callable[[], float] = time.time,
+                 security: Optional[dict[str, str]] = None):
         from confluent_kafka import Consumer
 
         self.consumer = Consumer({
+            **(security or {}),
             "bootstrap.servers": bootstrap,
             "group.id": group_id,
             "auto.offset.reset": "earliest",
