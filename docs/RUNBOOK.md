@@ -250,11 +250,12 @@ printf '{"search": "%s"}' "$(openssl rand -hex 24)" | b kv patch -mount=giodat e
 | JWT key (`api-auth`, `jwt-secret`) | nothing | every token and dev session becomes invalid |
 | Storage key (`storage`, the identity) | nothing | SeaweedFS (its identities file) and the service restart together; a request in flight may fail once and is retried |
 | Postgres app login (`postgres`, `app_password`) | **first** `ALTER ROLE giodat PASSWORD '<new>'` in the primary, then the patch | else the services restart with a password Postgres refuses |
-| Postgres owner (`postgres`, `owner_password`) | the patch only | CNPG sets the superuser's password from its Secret; migrate uses it next run |
+| Postgres owner (`postgres`, `owner_password`) | the patch only | CNPG applies it (the Secret carries `cnpg.io/reload`: without that label CNPG ignored the change, found 2026-11-11); migrate uses it next run |
 | Backup key (`storage`, `pgbackup`) | nothing | CNPG's plugin reads the Secret per operation |
 
-Checked end to end so far: the Elasticsearch row (2026-11-11). The others follow the same chain and haven't been run;
-the Postgres owner row relies on CNPG reconciling the superuser's password from its Secret.
+All rotated together on 2026-11-11 (every value the old Terraform state held), then the stack tests passed. The
+Elasticsearch row was also timed alone (above), and the owner row after the label (Postgres took it 32 s after the patch,
+the old password refused).
 
 Check a rotation: the ExternalSecret's status (`kubectl -n giodat get externalsecret <name>`), Reloader's log ("Changes
 detected in ..."), the service working. If OpenBao is sealed (after a restart: `deploy/openbao/setup.sh`), ESO can't

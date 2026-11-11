@@ -352,3 +352,11 @@ def test_in_compose_every_kafka_client_starts_after_its_user_exists():
         if logs_in:
             assert (svc.get("depends_on") or {}).get("kafka-setup", {}).get("condition") == \
                 "service_completed_successfully", name
+
+
+def test_on_kind_the_postgres_superuser_secret_tells_cnpg_to_reread_it():
+    # CNPG applies a changed superuser password only from a Secret labelled cnpg.io/reload (else a rotation in OpenBao
+    # stops at the Secret: found 2026-11-11)
+    chart = (ROOT / "deploy/terraform/charts/secrets/templates/secrets.yaml").read_text()
+    block = chart.split("name: postgres-superuser", 1)[1].split("---", 1)[0]
+    assert 'cnpg.io/reload: "true"' in block
