@@ -116,8 +116,8 @@ kubectl -n giodat get secret es-user-admin -o jsonpath='{.data.password}' | base
 
 The CloudNativePG operator runs `giodat-pg`: Postgres 16 (compose's major version), a primary and a streaming
 replica; it promotes the replica when the primary goes. The overlay deletes the base's StatefulSet and makes the
-`postgres` Service a name (`ExternalName`) for CNPG's `giodat-pg-rw`, a stable IP the operator always routes to the
-primary, so every `DATABASE_URL` stays. `migrate` still runs as the owner (`postgres`, CNPG's superuser access, the password from
+`postgres` Service a name (`ExternalName`) for CNPG's `giodat-pg-rw`, a DNS alias for a Service whose stable IP the operator
+always routes to the primary, so every `DATABASE_URL` stays. `migrate` still runs as the owner (`postgres`, CNPG's superuser access, the password from
 `TF_VAR_postgres_password`); the services log in as `giodat` (db-login Job, member of `giodat_app`). Backups (base
 backups + WAL to the object store) are a later step.
 

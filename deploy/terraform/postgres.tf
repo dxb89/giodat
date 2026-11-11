@@ -1,6 +1,6 @@
 # Postgres through the CloudNativePG operator (DESIGN_LOG 34): a primary and a streaming replica, failover by the
 # operator. The kind overlay deletes the base's StatefulSet and makes its `postgres` Service a name for CNPG's
-# `giodat-pg-rw` (a stable IP the operator keeps on the primary), so
+# `giodat-pg-rw` (DNS alias for a Service IP the operator keeps on the primary), so
 # every DATABASE_URL stays as it is. The migrate Job keeps connecting as the owner (`postgres`), the services as
 # `giodat` (created by the db-login Job, member of giodat_app: invariant 7b).
 
