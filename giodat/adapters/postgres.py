@@ -108,6 +108,11 @@ class PostgresRepo:
         with self.pool.connection(timeout=timeout) as conn:
             conn.execute("SELECT 1").fetchone()
 
+    def ping_read(self, timeout: float) -> None:
+        """Readiness of DATABASE_READ_URL (the audit reader, usage, tenant stats): reported, not required."""
+        with self.read_pool.connection(timeout=timeout) as conn:
+            conn.execute("SELECT 1").fetchone()
+
     # ---------------------------------------------------------------- stage outages
     def mark_stage_down(self, stage: str, now: float, fresh_after: float) -> None:
         with self.pool.connection() as conn:

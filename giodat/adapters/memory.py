@@ -209,6 +209,10 @@ class MemoryRepo:
         if getattr(self, "down", False):  # tests flip this to simulate an outage
             raise ConnectionError(f"{type(self).__name__} is down")
 
+    def ping_read(self, timeout: float) -> None:
+        if getattr(self, "read_down", False):  # one store here: the "replica" is down only when a test says so
+            raise ConnectionError("read replica is down")
+
     # ---------------------------------------------------------------- stage outages
     def mark_stage_down(self, stage: str, now: float, fresh_after: float) -> None:
         with self.lock:

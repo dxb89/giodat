@@ -67,3 +67,16 @@ def test_without_a_per_connection_timeout_the_login_roles_timeout_applies(pg_app
                 assert conn.execute("SHOW statement_timeout").fetchone() == (expected,)
         finally:
             repo.close()
+
+
+def test_a_dead_read_url_fails_its_own_check_and_not_the_primarys(pg_app_dsn):
+    from giodat.adapters.postgres import PostgresRepo
+    dead = urlunparse(urlparse(pg_app_dsn)._replace(netloc="giodat:x@127.0.0.1:1"))   # nothing listens on port 1
+    repo = PostgresRepo(pg_app_dsn, max_size=1, pool_timeout_s=1, read_dsn=dead)
+    try:
+        repo.ping(1.0)
+        from psycopg_pool import PoolTimeout
+        with pytest.raises(PoolTimeout):        # no connection within the timeout: readiness reports it
+            repo.ping_read(1.0)
+    finally:
+        repo.close()

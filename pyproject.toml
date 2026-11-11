@@ -19,6 +19,11 @@ dependencies = [
     "python-docx>=1.1",
     "pytesseract>=0.3.10",
     "pdf2image>=1.17",
+    "opentelemetry-sdk>=1.45.2",
+    "opentelemetry-exporter-otlp-proto-http>=1.45.2",
+    "opentelemetry-instrumentation-psycopg>=0.66b2",
+    "opentelemetry-instrumentation-requests>=0.66b2",
+    "opentelemetry-instrumentation-botocore>=0.66b2",
 ]
 
 [dependency-groups]

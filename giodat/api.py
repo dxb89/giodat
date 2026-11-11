@@ -37,7 +37,7 @@ from .domain import (
     ValidationError,
 )
 from .identity import Identity
-from .obs import log_fields, trace
+from .obs import log_fields, span, trace
 from .ports import Decision, LLMUnavailable
 from .ratelimit import RateLimited, enforce
 from .search import SearchFilters
@@ -251,7 +251,8 @@ def create_app(container: Container) -> FastAPI:
         """Trace id per request (X-Request-Id in/out), RED metrics, access log.
         Labels use the route *template* (/v1/uploads/{file_id}) to keep
         metric cardinality bounded."""
-        with trace(request.headers.get("x-request-id")) as trace_id:
+        with trace(request.headers.get("x-request-id")) as trace_id, \
+                span(f"{request.method}", kind="server", **{"http.request.method": request.method}) as sp:
             start = time.monotonic()
             status = 500
             try:
@@ -260,6 +261,8 @@ def create_app(container: Container) -> FastAPI:
             finally:
                 route = request.scope.get("route")
                 template = getattr(route, "path", "unmatched")
+                sp.rename(f"{request.method} {template}")   # the template, never ids: like the metrics' labels
+                sp.set(**{"http.route": template, "http.response.status_code": status})
                 elapsed = time.monotonic() - start
                 metrics.HTTP_REQUESTS.inc(method=request.method, route=template, status=str(status))
                 metrics.HTTP_LATENCY.observe(elapsed, method=request.method, route=template)

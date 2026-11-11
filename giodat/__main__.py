@@ -185,6 +185,11 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     from .obs import setup_logging
     setup_logging(os.environ.get("LOG_LEVEL", "INFO"), json_logs=os.environ.get("LOG_FORMAT", "json") == "json")
     container = Container(Settings.from_env())
+    if container.settings.otel_exporter_otlp_endpoint:   # not the extractor: it returned above (no network)
+        from .adapters import tracing
+        service = {"api": "api-internal" if container.settings.platform_api_enabled else "api",
+                   "worker": f"worker-{getattr(args, 'stage', '')}"}.get(args.cmd, args.cmd)
+        tracing.install(f"giodat-{service}", container.settings.otel_exporter_otlp_endpoint)
     if args.cmd != "api" or not container.settings.metrics_on_api_port:
         # internal port (not exposed publicly); the API's public port has no /metrics
         metrics.serve(int(os.environ.get("METRICS_PORT", "9100")))
@@ -208,7 +213,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         runner = container.retrier()
         consumer = runner.consumer
     elif args.cmd == "relay":
-        runner = PeriodicRunner("relay", container.relay.run_once, interval_s=0.5)
+        runner = PeriodicRunner("relay", container.relay.run_once, interval_s=0.5, traced=False)
     elif args.cmd == "reconciler":
         runner = PeriodicRunner("reconciler", container.reconciler.run_once, interval_s=args.interval)
     else:

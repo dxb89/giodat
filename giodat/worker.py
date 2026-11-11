@@ -4,12 +4,13 @@ from __future__ import annotations
 import logging
 import time
 import traceback
+from contextlib import nullcontext
 from typing import Any, Callable, Iterable, Optional, Protocol, Sequence
 
 from . import metrics
 from .config import RetryTier
 from .domain import PermanentError
-from .obs import log_fields, trace
+from .obs import log_fields, span, trace
 from .ports import Consumer, Message, Publisher
 
 log = logging.getLogger(__name__)
@@ -76,9 +77,12 @@ class StageRunner:
 
     def process(self, msg: Message) -> str:
         # continue the trace that produced this message (or start one)
-        with trace(msg.value.get("trace_id") if isinstance(msg.value, dict) else None):
+        with trace(msg.value.get("trace_id") if isinstance(msg.value, dict) else None), \
+                span(f"{self.name} process", kind="consumer", **{"messaging.destination.name": msg.topic,
+                     "file_id": _file_id(msg.value)}) as sp:
             start = time.monotonic()
             outcome = self._process(msg)
+            sp.set(outcome=outcome)
             metrics.STAGE_MESSAGES.inc(stage=self.name, outcome=outcome)
             metrics.STAGE_LATENCY.observe(time.monotonic() - start, stage=self.name)
             log.info("%s: %s", self.name, outcome,
@@ -213,7 +217,8 @@ class RetryRelay:
         if due > now:
             self.consumer.hold(msg, due)
             return "held"
-        with trace(value.get("trace_id")):
+        with trace(value.get("trace_id")), span("retrier release", kind="consumer",
+                                                 **{"messaging.destination.name": source, "retry_tier": msg.topic}):
             self.publisher.publish(source, msg.key or "", value)
             self.publisher.flush()  # before the offset is committed
             metrics.RETRY_RELEASED.inc(tier=msg.topic, outcome="released")
@@ -245,18 +250,19 @@ class PeriodicRunner:
     """Runs a job every `interval_s` (outbox relay, reconciler)."""
 
     def __init__(self, name: str, job: Callable[[], object], interval_s: float,
-                 sleep: Callable[[float], None] = time.sleep):
+                 sleep: Callable[[float], None] = time.sleep, traced: bool = True):
         self.name = name
         self.job = job
         self.interval_s = interval_s
         self.sleep = sleep
+        self.traced = traced  # a span per run; off for the relay (every 0.5 s: its work shows in its messages' traces)
         self.running = True
 
     def run(self, iterations: Optional[int] = None) -> None:
         n = 0
         while self.running and (iterations is None or n < iterations):
             try:
-                with trace(None):
+                with trace(None), span(self.name) if self.traced else nullcontext():
                     result = self.job()
                 if result:
                     log.info("%s: %s", self.name, result, extra=log_fields(job=self.name, result=result))

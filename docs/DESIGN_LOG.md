@@ -761,4 +761,21 @@ there: the admin lists stay on the primary (an admin reloads them right after a 
 (the primary). Not done: a pooler for the read side, and a fallback when the read URL fails (with `-r` it fails only
 when the whole cluster does).
 
+## 48. Distributed tracing with OpenTelemetry (2026-11-11)
+
+The design review's item 9 (one of its smaller points), done for practice; the user's choice: Jaeger, the Python
+services. Trace ids already ran from the request through every outbox message to every worker, in logs only. Now
+spans: one per API request (named by route template, like the metrics), per pipeline message, per reconciler or
+housekeeping run, with Postgres, HTTP and S3 calls as children (the standard instrumentations). The design keeps the
+layers: `obs.span()` is a hook that does nothing until `__main__` installs the OpenTelemetry adapter
+(`adapters/tracing.py`), so services still import only `obs`. One id, not two: a root span takes the current trace id
+(generated ids are W3C-shaped), so the worker's span joins the trace of the request that wrote its message (as a
+second root in that trace: the hop through the outbox carries the trace id, not the parent span), and a log line's
+`trace_id` opens its trace. Where a trace starts: a pipeline's trace starts at the finalizer (the storage event that starts it carries no trace
+id; the upload request is its own trace: tying them would mean keeping the request's trace id on the version). A
+database, HTTP or S3 call with no span of ours around it is not recorded (a sampler rule): on the first run the
+relay's polling made 872 one-span traces in ten minutes. Not traced: the relay's ticks (every 0.5 s; empty spans), the extractor (no network), the
+web apps (the other option; their server actions start the API's spans today). Jaeger keeps traces in memory: a lab,
+not retention.
+
 ## Known gaps (see docs/STATUS.md)

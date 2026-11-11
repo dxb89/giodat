@@ -36,5 +36,5 @@ spec:
               -- a login made on an earlier run: make sure it's in the role (idempotent)
               GRANT giodat_app TO giodat;
               -- the timeout lives on the login: behind PgBouncer the app can't send it per connection
-              ALTER ROLE giodat SET statement_timeout = '5s';
+              ALTER ROLE giodat SET statement_timeout = '5000ms';
               SQL

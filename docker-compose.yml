@@ -18,6 +18,8 @@ x-app: &app
     # service. Changing the model needs a rebuild of the index: README "Rebuilding the search index"
     EMBEDDER: http
     EMBEDDING_URL: http://embeddings:80
+    # traces (DESIGN_LOG 48): every service to Jaeger, the UI on http://localhost:16686; empty: off
+    OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
     EMBEDDING_MODEL: intfloat/multilingual-e5-small
     EMBEDDING_DIMS: "384"
     EMBEDDING_QUERY_PREFIX: "query: "      # e5 models are trained with these prefixes
@@ -271,6 +273,13 @@ services:
       postgres:
         condition: service_healthy
 
+  # Traces: OTLP from every service (4318, inside the network only), kept in memory; the UI on :16686
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:16686:16686"
+
   prometheus:
     image: prom/prometheus:v2.54.1
     ports:
@@ -404,7 +413,7 @@ services:
       - DO $$$$ BEGIN
           BEGIN CREATE ROLE giodat LOGIN PASSWORD 'dev-app' IN ROLE giodat_app;
           EXCEPTION WHEN duplicate_object THEN NULL; END;
-          ALTER ROLE giodat SET statement_timeout = '5s';
+          ALTER ROLE giodat SET statement_timeout = '5000ms';
         END $$$$
     depends_on:
       migrate:

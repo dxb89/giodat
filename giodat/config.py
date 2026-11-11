@@ -285,6 +285,8 @@ class Settings:
     jwt_platform_admin_role: str = "platform_admin"
     # serve /v1/platform/* (cross-tenant operator API) only from an internal instance
     platform_api_enabled: bool = False
+    # distributed tracing (OpenTelemetry, DESIGN_LOG 48): OTLP over HTTP to a collector or Jaeger; empty: off
+    otel_exporter_otlp_endpoint: str = ""
 
     # identity cache: suspensions/deactivations take effect within this window
     identity_cache_ttl_s: float = 30.0
@@ -490,6 +492,7 @@ class Settings:
             jwt_admin_role=_env("JWT_ADMIN_ROLE", d.jwt_admin_role),
             jwt_platform_admin_role=_env("JWT_PLATFORM_ADMIN_ROLE", d.jwt_platform_admin_role),
             platform_api_enabled=_env("PLATFORM_API_ENABLED", "false").lower() in ("1", "true", "yes"),
+            otel_exporter_otlp_endpoint=_env("OTEL_EXPORTER_OTLP_ENDPOINT", d.otel_exporter_otlp_endpoint),
             max_stage_attempts=_env_int("MAX_STAGE_ATTEMPTS", d.max_stage_attempts),
             embedder=_env("EMBEDDER", d.embedder),
             embedding_dims=_env_int("EMBEDDING_DIMS", d.embedding_dims),

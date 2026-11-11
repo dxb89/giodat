@@ -15,7 +15,8 @@ import re
 import sys
 import time
 import uuid
-from typing import Generator, Optional
+from contextlib import AbstractContextManager
+from typing import Callable, Generator, Optional, Protocol
 
 _trace: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar("trace_id", default=None)
 _VALID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
@@ -42,6 +43,43 @@ def trace(trace_id: Optional[str] = None) -> Generator[str]:
         yield tid
     finally:
         _trace.reset(token)
+
+
+class Span(Protocol):
+    """What code may do to the current span: add attributes (never secrets), rename it once its route is known."""
+    def set(self, **attrs: object) -> None: ...
+    def rename(self, name: str) -> None: ...
+
+
+class _NoSpan:
+    def set(self, **attrs: object) -> None:
+        return None
+
+    def rename(self, name: str) -> None:
+        return None
+
+
+SpanFactory = Callable[[str, str, dict[str, object]], AbstractContextManager[Span]]
+_spans: Optional[SpanFactory] = None
+
+
+def set_span_factory(factory: Optional[SpanFactory]) -> Optional[SpanFactory]:
+    """Install the tracer (adapters/tracing.py, from __main__ when OTEL_EXPORTER_OTLP_ENDPOINT is set); returns the
+    previous one. Without one, spans cost nothing: this module stays dependency-free."""
+    global _spans
+    previous, _spans = _spans, factory
+    return previous
+
+
+@contextlib.contextmanager
+def span(name: str, kind: str = "internal", **attrs: object) -> Generator[Span]:
+    """A unit of work in the current trace (kind: server, consumer, internal). Its trace id is the current trace id
+    when that's a W3C one (32 hex): the id in the logs is the id to look up in the tracing UI."""
+    if _spans is None:
+        yield _NoSpan()
+        return
+    with _spans(name, kind, attrs) as s:
+        yield s
 
 
 def stamp(payload: dict) -> dict:

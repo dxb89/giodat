@@ -6,7 +6,11 @@ Update this file when something gets verified, found unverified, or a task opens
 
 ## Verified (2026-11-01; updated 2026-11-11)
 
-2026-11-04 (latest): unit + integration 716 passed on both backends; `make e2e` 30/30, `make web-e2e` 13/13,
+2026-11-11 (latest): unit + integration 988 passed, 9 skipped (tools absent here, e.g. tesseract) on both backends;
+`make e2e` 31, `make web-e2e` 13, `make admin-e2e` 5 on the rebuilt compose stack (PgBouncer, Jaeger: 66 of 71 recent pipeline
+traces hold all four stages) and on the kind lab (below; tracing not applied there yet).
+
+2026-11-04: unit + integration 716 passed on both backends; `make e2e` 30/30, `make web-e2e` 13/13,
 `make admin-e2e` 5/5 against the stack rebuilt with the 2026-11-04 audit fixes; a 2 MB unauthenticated POST gets 413.
 
 2026-11-03, end of day: unit + integration 702 passed on both backends; `make e2e` 30/30,
@@ -154,6 +158,9 @@ Per-service credentials (2026-11-03): unit + integration pass as the `searchsvc_
   by hand (RUNBOOK "Embedding service down"). Workflows not linted with `actionlint`.
 - OCR in the sandbox (`SandboxedOcr`): `make e2e` passed against the rebuilt stack (its facet test goes through OCR);
   the real-tesseract unit test skips where tesseract isn't installed (it isn't on the dev host).
+- The kind lab's recovery paths that haven't been run: OpenBao after a host reboot (sealed until `setup.sh`;
+  ESO keeps the Secrets it has meanwhile), rolling Terraform's state back to an older version (RUNBOOK), a
+  PgBouncer pod or the replica failing under load (the reads through `-r`, `postgres_read` in `/readyz`).
 - The `extractor` container (no network, Unix socket): `make e2e` (30/30) and `make web-e2e` pass against the rebuilt
   stack with `--concurrency 1`. Sharing one extractor between scaled extract workers (`--concurrency N`, "busy" →
   retried) is unit-tested only.
@@ -177,9 +184,9 @@ version); there is no "unlimited" value.
 - **Terraform on kind, what's left:** the Postgres backups go to the cluster's own SeaweedFS (practice only: a real
   deployment backs up outside the cluster's failure domain, e.g. to the `deploy/tfstate`-style store outside it).
   OpenBao's lab shortcuts (one unseal key on disk, the root token in use; production: auto-unseal and the IdP).
-  A leftover claim `data-kafka-0` (2 GiB, the base's Kafka from before Strimzi, unused): delete with the user's OK.
-- **Production deployment config (not started; target platform undecided: Kubernetes/Helm, ECS, …):** the repo
-  has only the dev compose file and the untested `deploy/edge-nginx.conf`. Needed: manifests per service carrying the
+- **Production deployment config (target platform undecided: Kubernetes/Helm, ECS, …):** practised on the kind lab
+  (`deploy/k8s` + `deploy/terraform`: per-service credentials from a secret manager, operators for the data services,
+  the no-network extractor, `migrate` as a Job), not a production deployment. Still needed: manifests per service carrying the
   per-service credentials and env split from compose; the extract sandbox with no network and gVisor (`runsc`) or
   Firecracker; secrets from a secret store (not env files); the README "Production swaps" (JWKS/RS256 auth, S3 with
   bucket notifications instead of SeaweedFS + `adapter/`, CDN download domain, managed Kafka/Postgres/ES/Redis);
@@ -202,12 +209,11 @@ version); there is no "unlimited" value.
 
 ### Deferred until load shows a need
 
-From the design review 2026-11-02 (`docs/DESIGN_REVIEW_2026-11.md`; items 1, 2, 3, 5 and 8 are done):
+From the design review 2026-11-02 (`docs/DESIGN_REVIEW_2026-11.md`): items 1-8 are done (4: the audit log in monthly
+partitions, DESIGN_LOG 46; 6: PgBouncer and replica reads, 47; 7: DESIGN_LOG 36-38), and 9's distributed tracing
+(OpenTelemetry to Jaeger, 48). Left from 9:
 
-- 4 is done (the audit log in monthly partitions, DESIGN_LOG 46). 6 is done (PgBouncer and replica reads, DESIGN_LOG 47). 7 is done (shared identity invalidation, purge as a
-  job, the Redis refresh cache: DESIGN_LOG 36-38).
-- 9, smaller points: distributed tracing (OpenTelemetry; trace ids exist in logs and messages only); sharing
-  needs the recipient's prior sign-in (SCIM or invitations, see the product ideas); a share change rewrites all of a
+- Sharing needs the recipient's prior sign-in (SCIM or invitations, see the product ideas); a share change rewrites all of a
   file's chunks (store ACLs per file or batch, if share changes become frequent); search fetches 250 chunks per
   query to keep pages consistent (measure the latency on the real cluster).
 - A dedicated index (behind a per-tenant alias) for the few largest tenants, everyone else on the shared routed
@@ -250,5 +256,7 @@ From the design review 2026-11-02 (`docs/DESIGN_REVIEW_2026-11.md`; items 1, 2, 
   (neither used here). Left open, not exploitable here: `postcss` (high) bundled by Next 15 (8.4.31): build-time,
   only our own CSS; the fix is Next 16 (major). Dev-only moderates (`minimatch` ReDoS via eslint, typescript-eslint,
   openapi-typescript): tooling over our own files. Re-run: the commands in CLAUDE.md "Security audits".
+- Dependency scan (2026-11-11, `uv.lock`: OpenTelemetry SDK 1.45.2, the OTLP/HTTP exporter, the psycopg, requests and
+  botocore instrumentations 0.66b2, protobuf 7.36.2): pip-audit, runtime: none.
 - Dependency scan (2026-11-11, `@redis/client` 6.3.1 added to `packages/shared`): `npm audit --omit=dev`: nothing new,
   the same two (`postcss` high via `next` 15, `next` moderate through it), left open as above. Python locks unchanged.

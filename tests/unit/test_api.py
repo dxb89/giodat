@@ -398,6 +398,17 @@ def test_readyz_reports_dependencies_and_fails_only_on_required_ones(settings):
     assert r.headers["cache-control"] == "no-store"
 
 
+def test_a_read_replica_down_degrades_readyz_and_never_makes_it_fail(settings):
+    c, api = app_with(settings, ready_cache_s=0, database_read_url="postgresql://replica.invalid/search")
+    r = api.get("/readyz")
+    check = r.json()["checks"]["postgres_read"]
+    assert check["ok"] is True and check["required"] is False
+    c.repo.read_down = True  # the audit log, usage and stats can't be read: everything else still works
+    r = api.get("/readyz")
+    assert r.status_code == 200 and r.json()["status"] == "degraded"
+    assert r.json()["checks"]["postgres_read"]["ok"] is False
+
+
 def test_bad_token_flood_is_cut_off_before_verification(settings, monkeypatch):
     from giodat.config import RateLimit, RateLimits
     c, _ = app_with(settings, auth_mode="jwt", jwt_secret="s" * 32, jwt_algorithms="HS256",

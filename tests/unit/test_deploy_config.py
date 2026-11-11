@@ -422,7 +422,7 @@ def test_postgres_goes_through_pgbouncer_and_the_login_role_holds_the_settings_s
     import re
 
     from giodat.config import Settings
-    timeout = f"ALTER ROLE giodat SET statement_timeout = '{Settings().db_statement_timeout_ms // 1000}s'"
+    timeout = f"ALTER ROLE giodat SET statement_timeout = '{Settings().db_statement_timeout_ms}ms'"
     compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
     assert timeout in " ".join(compose["services"]["init-db-roles"]["command"])
     assert timeout in (ROOT / "deploy/k8s/base/db-login-job.yaml").read_text()

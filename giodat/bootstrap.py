@@ -164,6 +164,8 @@ class Container:
             "kafka": self.bus.ping,
             "storage": lambda timeout: self.store.ping(timeout, s.untrusted_bucket),
         }
+        if s.database_read_url:  # a replica down degrades the audit log, usage and stats, nothing else
+            checks["postgres_read"] = self.repo.ping_read
         if s.rate_limit_backend == "redis":
             checks["redis"] = self.rate_limiter.ping
         if hasattr(self.embedder, "ping"):

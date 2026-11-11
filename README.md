@@ -426,6 +426,7 @@ its own values in `docker-compose.yml`.
 | Setting | Default | What |
 |---|---|---|
 | `DATABASE_URL` | `postgresql://postgres:dev@localhost:5432/search` | Postgres (services connect as the `giodat_app` role; `migrate` as the owner) |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | (empty: tracing off) | OpenTelemetry collector or Jaeger, OTLP over HTTP (`/v1/traces` is appended): see Observability |
 | `DATABASE_READ_URL` | (empty: `DATABASE_URL`) | A replica for the reads that tolerate its lag: the audit log reader, usage, tenant stats (never a read of something the request just wrote) |
 | `KAFKA_BOOTSTRAP` | `localhost:19092` | Kafka brokers (`localhost:19092`: compose's broker from the host, which needs a user too: `KAFKA_SECURITY_PROTOCOL=SASL_PLAINTEXT` and one of `kafka-setup`'s) |
 | `KAFKA_SECURITY_PROTOCOL` | `PLAINTEXT` | `PLAINTEXT` (a service that doesn't use Kafka), `SASL_PLAINTEXT` (compose's services: `kafka:9094`, users and ACLs from `kafka/access.json` by `kafka-setup`) or `SASL_SSL` (the kind lab: Strimzi, TLS); checked at start |
@@ -477,6 +478,7 @@ its own values in `docker-compose.yml`.
 | Dev passwords and keys in `docker-compose.yml` / `seaweedfs/s3.json` | Per-service credentials from a secret store; IAM policies per service |
 | Single Redis | Managed Redis with a replica (the limiter fails open meanwhile) |
 | `files-proxy` nginx on `:8334` | CDN on a separate registrable domain with a response-headers policy |
+| `pgbouncer/` with the dev password in `userlist.txt` | Your pooler (or the platform's, e.g. CNPG's Pooler, RDS Proxy): users looked up with `auth_query` or listed as SCRAM secrets, never plain passwords; the login's password generated |
 | Admin CLI | An admin API behind an operator role claim, with an audit log |
 | Single-node ES / Kafka | Replicated clusters, index aliases per tenant tier |
 
@@ -576,6 +578,7 @@ New uploads aren't searchable between steps 1 and 3. It refuses to switch when t
 - **Alerts:** outbox backlog, dead letters, files failing after retries, lost storage events, 5xx rate, search p99, rate limiter down, slow stages, consumer lag, a worker down (`WorkerDown`, pages), a stalled stage (`StageStalled`, pages), an outage flag up for over an hour (`StageOutageLong`). The rules have unit tests: `make alerts-test` (`observability/alerts.test.yml`, also in CI). Prometheus reads the rules at start: after changing them, `docker compose restart prometheus`.
 - **Logs:** JSON lines (`LOG_FORMAT=json`) with a `trace_id`.
 - **Tracing:** the trace id comes from `X-Request-Id` (or is generated) and is echoed back in the response. It's stamped into every outbox message, travels through Kafka, and is restored by each worker. Search the logs for one id to see a file's whole journey from upload to indexed.
+- **Distributed tracing (OpenTelemetry):** with `OTEL_EXPORTER_OTLP_ENDPOINT` set (compose and the Kubernetes manifests: Jaeger, UI on http://localhost:16686), every API request is a server span named by its route template (`GET /v1/files/{file_id}`), every pipeline message a consumer span (stage, `file_id`, outcome), every reconciler and housekeeping run a span; their Postgres, HTTP (Elasticsearch, embeddings, the LLM) and S3 calls are child spans. The trace id is the log's `trace_id` (when it's 32 hex characters, as generated ones are), so one id finds the logs and the trace. A file's pipeline is one trace from its storage event on (finalizer, scan, extract, index); the upload request is a trace of its own (the bytes go from the browser to storage, and the storage event carries no trace id). A database, HTTP or S3 call is recorded only inside one of these spans (the relay's polling would otherwise be thousands of one-span traces). Exporting never slows or fails a request (batched, dropped if the collector is down); the extractor (no network) exports nothing.
 - **Kafka consumer lag:** compose runs `kafka-exporter`; Prometheus scrapes `kafka_consumergroup_lag_sum` per `giodat-*` group. `ConsumerLagHigh` fires when a stage has been over 100 messages behind for 15 minutes, stuck or too slow (the retrier is excluded: holding retries is its job); `KafkaLagUnmonitored` when the exporter is down.
 
 Don't expose port 9100 publicly.

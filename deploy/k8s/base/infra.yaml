@@ -84,6 +84,34 @@ spec:
           readinessProbe: {exec: {command: ["redis-cli", "ping"]}, periodSeconds: 5}
           resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 320Mi}}
 ---
+# --- Jaeger: traces from every service (OTLP on 4318, the UI on 16686: port-forward it), in memory as compose ----
+apiVersion: v1
+kind: Service
+metadata:
+  name: jaeger
+spec:
+  selector: {app: jaeger}
+  ports: [{name: otlp-http, port: 4318}, {name: ui, port: 16686}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jaeger
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: jaeger}}
+  template:
+    metadata: {labels: {app: jaeger}}
+    spec:
+      securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true}
+      containers:
+        - name: jaeger
+          image: jaegertracing/jaeger:2.23.0
+          imagePullPolicy: IfNotPresent
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          readinessProbe: {tcpSocket: {port: 4318}, periodSeconds: 5}
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
+---
 # --- Elasticsearch: one node, security off (dev), a 1 GiB heap as compose ---------------------------------------
 apiVersion: v1
 kind: Service
