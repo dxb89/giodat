@@ -20,7 +20,7 @@ client ──POST /v1/uploads──► API ──presigned URL──► client �
    files.uploaded ─► scan (magic bytes, zip-bomb guard, ClamAV) ─► uploads-clean | uploads-quarantine
    files.scanned  ─► extract (parsing + OCR in the no-network `extractor`, chunking) ─► artifact JSON
    files.extracted─► index (embed + bulk into ES alias `chunks`) ─► status=indexed
-   files.deleted  ─► deleter (purge ES docs + all objects)
+   files.deleted  ─► deleter (purge ES docs + all objects; user purge jobs, in batches)
    files.acl      ─► acl worker (rewrite chunk ACLs after share/unshare)
    failures       ─► files.dlq
 ```
@@ -176,7 +176,7 @@ Admin CLI (run inside any app container, e.g. `docker compose exec api ...`):
 python -m giodat admin tenant-update acme --quota-gb 50 --plan pro --rate-multiplier 5
 python -m giodat admin tenant-suspend acme        # / tenant-activate
 python -m giodat admin user-deactivate <user_id>  # / user-activate
-python -m giodat admin user-purge <user_id>       # deactivate + delete owned files + revoke received shares
+python -m giodat admin user-purge <user_id>       # deactivate now; the deleter worker deletes owned files + revokes received shares
 ```
 
 ### Versions
@@ -321,7 +321,7 @@ The API surfaces:
 | Routes | Role | What |
 |---|---|---|
 | `GET /v1/admin/overview`, `/v1/admin/usage?days=`, `/v1/admin/users` | `tenant_admin` | own tenant: plan, quota, counts, daily usage, users (search, paginate) |
-| `POST /v1/admin/users/{id}/deactivate\|activate`, `/purge` `{"confirm": "<id>"}` | `tenant_admin` | own tenant's users only; can't target yourself |
+| `POST /v1/admin/users/{id}/deactivate\|activate`, `/purge` `{"confirm": "<id>"}` | `tenant_admin` | own tenant's users only; can't target yourself. Purge answers `202` `{user_id, status: "purging"}`: the user is deactivated at once, the deleter worker deletes their files and revokes their shares in batches of 200, and the audit log gets `admin.user_purge_done` with the counts when it's done |
 | `GET/PATCH /v1/platform/tenants[/{id}]`, `POST .../suspend\|activate`, `GET .../usage`, `GET /v1/platform/usage` | `platform_admin` | every tenant |
 
 - **Platform routes are only mounted with `PLATFORM_API_ENABLED=true`.** Compose runs that as `api-internal` on `:8001`, which only the operator console uses. The public API on `:8000` doesn't have them, so keep the internal instance off the internet.

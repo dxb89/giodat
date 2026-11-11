@@ -268,7 +268,12 @@ def test_acl_change_during_indexing_is_reconciled(c):
 
 
 # ------------------------------------------------------------------ admin purge
-def test_purge_user_deletes_owned_files_and_revokes_received_shares(c):
+def _purge_done(c, tenant="acme"):
+    return [e.details for e in c.repo.list_audit(tenant, limit=50) if e.action == "admin.user_purge_done"]
+
+
+def test_purge_user_deactivates_at_once_and_a_job_deletes_owned_files_and_revokes_received_shares(c):
+    # design review 7c: a user with thousands of files can't time the request out; the deleter worker does the work
     login(c, ALICE, BOB)
     mine = upload(c, BOB, "bob.txt", b"bob private notes about budgets")["file_id"]
     alices = upload(c, ALICE, "plan.txt", TEXT)["file_id"]
@@ -277,13 +282,46 @@ def test_purge_user_deletes_owned_files_and_revokes_received_shares(c):
     drain(c)
 
     result = c.admin.purge_user("bob")
+    assert result == {"user_id": "bob", "status": "purging"}
+    with pytest.raises(Forbidden):
+        c.identity.resolve(BOB)                               # locked out at once
+    assert c.repo.get(mine).status != FileStatus.DELETED      # the job hasn't run yet
     drain(c)
-    assert result == {"user_id": "bob", "files_deleted": 1, "shares_revoked": 1}
+    assert _purge_done(c) == [{"target_user": "bob", "files_deleted": 1, "shares_revoked": 1}]
     assert c.repo.get(mine).status == FileStatus.DELETED
     assert c.repo.get(alices).acl == []
     assert all(d["file_id"] != mine and "bob" not in d["acl"] for d in c.index.docs.values())
     with pytest.raises(Forbidden):
         c.identity.resolve(BOB)
+
+
+def test_a_large_purge_runs_in_batches_and_counts_every_file_once(c):
+    login(c, BOB)
+    files = [upload(c, BOB, f"b{n}.txt", f"bob file number {n}".encode())["file_id"] for n in range(5)]
+    drain(c)
+    c.admin.PURGE_BATCH = 2                                   # each message ends at most 2 files, then re-queues
+    c.admin.purge_user("bob")
+    drain(c)
+    assert all(c.repo.get(f).status == FileStatus.DELETED for f in files)
+    assert _purge_done(c) == [{"target_user": "bob", "files_deleted": 5, "shares_revoked": 0}]
+
+
+def test_a_purge_queued_before_a_crash_still_deactivates_and_deletes(c):
+    # the job is queued first, then the user deactivated: if the request dies in between, the job does both
+    login(c, BOB)
+    mine = upload(c, BOB, "bob.txt", b"bob private notes about budgets")["file_id"]
+    drain(c)
+    real = c.repo.update_account
+
+    def crash(*a, **kw):
+        raise RuntimeError("the API process died")
+    c.repo.update_account = crash
+    with pytest.raises(RuntimeError):
+        c.admin.purge_user("bob")
+    c.repo.update_account = real
+    drain(c)
+    assert c.repo.get_account("bob").status == AccountStatus.DEACTIVATED
+    assert c.repo.get(mine).status == FileStatus.DELETED
 
 
 # ------------------------------------------------------------------ download safety helpers

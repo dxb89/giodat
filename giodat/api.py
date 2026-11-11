@@ -531,8 +531,8 @@ def create_app(container: Container) -> FastAPI:
                        c: Container = Depends(get_container)):
         return c.tenant_admin.set_user_status(ident(request), user_id, AccountStatus.ACTIVE)
 
-    @app.post("/v1/admin/users/{user_id}/purge", tags=["admin"], responses=ERRORS,
-              summary="Deactivate + delete everything the user owns (body: {confirm: <user id>})")
+    @app.post("/v1/admin/users/{user_id}/purge", tags=["admin"], responses=ERRORS, status_code=202,
+              summary="Deactivate now; a job deletes everything the user owns (body: {confirm: <user id>})")
     def admin_purge(request: Request, body: PurgeBody, user_id: str = UserId,
                     user: User = Depends(rate_limit("upload")), c: Container = Depends(get_container)):
         return c.tenant_admin.purge_user(ident(request), user_id, body.confirm)

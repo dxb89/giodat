@@ -338,6 +338,8 @@ def test_admin_routes_need_tenant_admin(c):
     assert admin.post("/v1/admin/users/alice/deactivate").json()["status"] == "deactivated"
     assert member.get("/v1/me").status_code == 403  # admin action invalidates the identity cache
     assert admin.post("/v1/admin/users/alice/purge", json_body={"confirm": "nope"}).status_code == 400
+    r = admin.post("/v1/admin/users/alice/purge", json_body={"confirm": "alice"})
+    assert r.status_code == 202 and r.json() == {"user_id": "alice", "status": "purging"}   # a job does the rest
     assert admin.get("/v1/admin/usage", params={"days": 7}).json()["days"] == 7
     assert admin.get("/v1/admin/overview").json()["tenant"]["tenant_id"] == "acme"
 

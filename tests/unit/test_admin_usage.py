@@ -74,9 +74,11 @@ def test_purge_requires_typed_confirmation_and_is_audited(c):
     with pytest.raises(ValidationError):
         c.tenant_admin.purge_user(i["root"], "bob", confirm="yes")
     out = c.tenant_admin.purge_user(i["root"], "bob", confirm="bob")
-    assert out["files_deleted"] == 1 and c.repo.get(fid).deleted
+    assert out == {"user_id": "bob", "status": "purging"}
+    drain(c)
+    assert c.repo.get(fid).deleted
     events = c.audit.query(c.identity.resolve(ADMIN), actor_id="root")["events"]
-    assert {"admin.user_purge", "admin.user_deactivated"} <= {e["action"] for e in events}
+    assert {"admin.user_purge", "admin.user_deactivated", "admin.user_purge_done"} <= {e["action"] for e in events}
 
 
 # ================================================================== platform admin

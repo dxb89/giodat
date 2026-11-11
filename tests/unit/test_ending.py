@@ -161,8 +161,8 @@ def test_purging_the_owner_removes_a_quarantined_copy_too(c, alice):
     gone = upload(c, alice, "b.txt", b"another file, ready and searchable")
     drain(c)
     assert where(c, kept) == {"quarantine_bucket"}
-    assert c.admin.purge_user(alice.user_id)["files_deleted"] == 2
-    drain(c)
+    c.admin.purge_user(alice.user_id)
+    drain(c)                                                  # the purge job, then the deleter
     assert where(c, kept) == set()
     assert where(c, c.repo.get(gone["file_id"], 1)) == set()
 

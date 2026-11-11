@@ -6,9 +6,9 @@ Pure: no I/O; the outbox relay publishes them.
 """
 from __future__ import annotations
 
-from typing import Iterable
+from typing import Iterable, Optional
 
-from .domain import FileRecord
+from .domain import FileRecord, User
 from .ports import OutboxMessage
 
 
@@ -46,3 +46,19 @@ def acl_message(topic: str, file_id: str) -> OutboxMessage:
     # carries no ACL: the consumer reads the current one, so out-of-order
     # events can't resurrect a revoked share (latest state always wins)
     return OutboxMessage(topic=topic, key=file_id, payload={"file_id": file_id})
+
+
+def purge_message(topic: str, user_id: str, tenant_id: str, actor: Optional[User],
+                  files_deleted: int = 0, shares_revoked: int = 0) -> OutboxMessage:
+    """Purge a user: a job for the deleter (on its topic, a kind of its own), one batch per message, the counts so far
+    carried along for the audit entry at the end."""
+    return OutboxMessage(topic=topic, key=user_id, payload={
+        "purge_user": user_id, "tenant_id": tenant_id,
+        "actor": [actor.user_id, actor.tenant_id] if actor else None,
+        "files_deleted": files_deleted, "shares_revoked": shares_revoked,
+    })
+
+
+def is_purge(payload: dict) -> bool:
+    """A purge job, not a file deletion (both arrive on the deleter's topic)."""
+    return "purge_user" in payload

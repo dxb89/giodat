@@ -10,6 +10,7 @@ from .config import Settings
 from .domain import STAGE_INPUT
 from .finalizer import Finalizer, Housekeeper, OutboxRelay, Reconciler
 from .identity import IdentityService
+from .messages import is_purge
 from .outage import OutageWatch, Ping, stale_after_s
 from .pipeline import ExtractStage, IndexStage, ScanStage
 from .search import SearchService
@@ -319,7 +320,9 @@ class Container:
             "scan": (t.uploaded, lambda v: self.scan_stage.handle(v)),
             "extract": (t.scanned, lambda v: self.extract_stage.handle(v)),
             "index": (t.extracted, lambda v: self.index_stage.handle(v)),
-            "deleter": (t.deleted, lambda v: self.index_stage.handle_deleted(v)),
+            # the deleter's topic carries purge jobs too (messages.purge_message)
+            "deleter": (t.deleted, lambda v: (self.admin.purge_step(v) if is_purge(v)
+                                              else self.index_stage.handle_deleted(v))),
             "acl": (t.acl, lambda v: self.index_stage.handle_acl(v)),
         }
         if name not in table:

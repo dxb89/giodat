@@ -32,7 +32,7 @@ from .domain import (
 )
 from .ending import end_file
 from .identity import Identity, IdentityService
-from .messages import acl_message
+from .messages import acl_message, purge_message
 
 if TYPE_CHECKING:  # for annotations only
     from .audit import AuditService
@@ -123,27 +123,54 @@ class AdminService:
         self._audit(acct.tenant_id if acct else "", f"admin.user_{status.value}", actor, target_user=user_id)
         return {"user_id": user_id, "status": status.value}
 
+    # files (or shares) one purge message handles: a few seconds of work, well within a handler's time budget
+    PURGE_BATCH = 200
+
     def purge_user(self, user_id: str, actor: Optional[User] = None) -> dict:
-        """Offboarding / erasure: deactivate, delete all owned files, revoke
-        every share granted to the user."""
+        """Offboarding / erasure (GLOSSARY "Purge"): the user is deactivated at once; deleting every file they own
+        and revoking every share granted to them is a job for the deleter worker (purge_step), so a user with
+        thousands of files can't time the request out. Its audit entry, with the counts, comes when it's done."""
         account = self.repo.get_account(user_id)
         if account is None:
             raise NotFound(f"user {user_id} not found")
+        # the job first: should this request die before deactivating, the job deactivates too
+        self.repo.enqueue([purge_message(self.s.topics.deleted, user_id, account.tenant_id, actor)])
         self.set_user_status(user_id, AccountStatus.DEACTIVATED, actor)
+        self._audit(account.tenant_id, "admin.user_purge", actor, target_user=user_id)
+        return {"user_id": user_id, "status": "purging"}
 
-        deleted = 0
-        for rec in self.repo.files_owned_by(user_id):
+    def purge_step(self, payload: dict) -> None:
+        """One step of a purge (the deleter): up to PURGE_BATCH of the user's files ended, then shares revoked, the
+        rest re-queued. Idempotent: ended files and revoked shares are no longer listed. A step run twice (redelivery)
+        may write the final audit entry twice; the deletions themselves happen once."""
+        user_id = payload["purge_user"]
+        account = self.repo.get_account(user_id)
+        if account is None:
+            return
+        actor = User(user_id=payload["actor"][0], tenant_id=payload["actor"][1]) if payload.get("actor") else None
+        if account.status != AccountStatus.DEACTIVATED:
+            self.set_user_status(user_id, AccountStatus.DEACTIVATED, actor)
+        deleted, revoked = int(payload.get("files_deleted", 0)), int(payload.get("shares_revoked", 0))
+        # shortcut: lists every remaining file per step (quadratic in a user's files over the whole job); fine for
+        # thousands, page through the repo if a user ever owns millions
+        owned = self.repo.files_owned_by(user_id)
+        for rec in owned[:self.PURGE_BATCH]:
             if end_file(self.repo, self.s, rec.file_id, self.repo.list_versions(rec.file_id), reason="owner purged"):
                 deleted += 1
-
-        revoked = 0
-        for file_id in self.repo.files_shared_with(user_id):
-            if self.repo.remove_share(file_id, user_id, outbox=[acl_message(self.s.topics.acl, file_id)]):
-                revoked += 1
-        self._audit(account.tenant_id, "admin.user_purge", actor, target_user=user_id,
+        more = len(owned) > self.PURGE_BATCH
+        if not more:
+            budget = self.PURGE_BATCH - len(owned)
+            shared = self.repo.files_shared_with(user_id)
+            for file_id in shared[:budget]:
+                if self.repo.remove_share(file_id, user_id, outbox=[acl_message(self.s.topics.acl, file_id)]):
+                    revoked += 1
+            more = len(shared) > budget
+        if more:
+            self.repo.enqueue([purge_message(self.s.topics.deleted, user_id, account.tenant_id, actor,
+                                             files_deleted=deleted, shares_revoked=revoked)])
+            return
+        self._audit(account.tenant_id, "admin.user_purge_done", actor, target_user=user_id,
                     files_deleted=deleted, shares_revoked=revoked)
-        return {"user_id": user_id, "files_deleted": deleted, "shares_revoked": revoked}
-
 
 class TenantAdmin:
     """Tenant admins manage *their own* tenant only (tenant_admin role)."""
