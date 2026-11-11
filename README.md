@@ -414,7 +414,7 @@ cd apps/web && sudo env "PATH=$PATH" npx playwright install-deps chromium
 
 With none of them available, the Postgres variants are skipped. CI sets `GIODAT_REQUIRE_POSTGRES=1` so they can't be.
 
-**Browser tests** (`apps/web/e2e`, see its README) drive the web app through the whole stack. They cover upload → ready → search → download → ask → delete, rejections, malware, duplicates, retry and cancel, versions and conflicts, and sharing between two users. CI (`.github/workflows/e2e.yml`) runs both e2e suites on every PR and keeps Playwright traces and videos of failures.
+**Browser tests** (`apps/web/e2e`, see its README) drive the web app through the whole stack. They cover upload → ready → search → download → ask → delete, rejections, malware, duplicates, retry and cancel, versions and conflicts, and sharing between two users. CI (`.github/workflows/e2e.yml`) runs both e2e suites on every PR, on a disposable runner VM (`deploy/ci-runner`), and keeps Playwright traces and videos of failures.
 
 ## Configuration reference
 

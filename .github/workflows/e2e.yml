@@ -1,7 +1,7 @@
 # Full-stack tests on every PR: API e2e (pytest) and browser e2e (Playwright).
-# Runs on the Gitea runner in host mode (label vm-host, ~/gitea/host-runner): directly on the dev VM, with its
-# rootless Docker. It borrows the dev stack (project giodat-dev, its volumes and loaded model) and leaves it
-# stopped: `make up` from the working copy brings it back. Safe only while nobody else can open pull requests.
+# Runs on the isolated CI runner (label e2e-vm, deploy/ci-runner): a disposable VM that takes one job per boot and is
+# reset to a clean snapshot after it, never a developer's machine. The job has the VM's Docker to itself: it starts
+# its own stack (project giodat-ci) and removes it at the end. It uses no secrets (the stack's dev values only).
 name: e2e
 
 on:
@@ -12,9 +12,12 @@ concurrency:
   group: e2e-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  COMPOSE_PROJECT_NAME: giodat-ci   # a stable name: a runner image may warm its volumes (the model), README
+
 jobs:
   e2e:
-    runs-on: vm-host
+    runs-on: e2e-vm
     timeout-minutes: 45
     steps:
       # no marketplace actions: fetching them from GitHub hangs or breaks on this network, and the VM has the tools
@@ -23,7 +26,7 @@ jobs:
           git init -q .
           git fetch -q --depth 50 "${{ github.server_url }}/${{ github.repository }}.git" "${{ github.ref }}"
           git checkout -q "${{ github.sha }}"
-      - name: Tools on the VM
+      - name: Tools on the runner VM (pinned in deploy/ci-runner/cloud-init.yaml)
         run: uv --version && node --version && docker compose version --short
 
       - name: Start the stack
@@ -33,7 +36,7 @@ jobs:
         run: |
           uv sync --frozen
           npm ci
-          npx --prefix apps/web playwright install chromium  # system libraries: installed on the VM once (sudo)
+          npx --prefix apps/web playwright install chromium  # its system libraries: baked into the runner image
 
       - name: Wait for API, web app, ClamAV and the embedding model
         run: |
@@ -64,8 +67,7 @@ jobs:
         if: failure()
         run: docker compose logs --no-color --timestamps --tail 200
 
-      # the stack ran from this job's checkout, which the runner deletes: stop it rather than leave containers
-      # mounting files that are gone (volumes and the loaded model stay)
-      - name: Leave the dev stack stopped
+      # the VM is reset after the job anyway; removing the stack keeps a reused VM (a manual run) clean too
+      - name: Remove the stack
         if: always()
-        run: docker compose -p giodat-dev down  # by project name: works even if the checkout failed
+        run: docker compose -p giodat-ci down -v --remove-orphans  # by name: works even if the checkout failed

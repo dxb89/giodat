@@ -246,3 +246,19 @@ def test_on_kind_the_repointed_services_select_the_clusters_terraform_names():
     assert specs["postgres"]["externalName"].startswith(name["postgres.tf"] + "-rw.")   # CNPG's primary Service
     kafka = yaml.safe_load((ROOT / "deploy/terraform/charts/kafka/values.yaml").read_text())["name"]
     assert specs["kafka"]["externalName"].startswith(kafka + "-kafka-bootstrap.")       # Strimzi's bootstrap
+
+
+def test_ci_jobs_run_only_on_labels_the_isolated_runner_offers():
+    # pull requests' jobs run on the disposable runner VM (deploy/ci-runner), never on a developer's machine: every
+    # workflow's runs-on must be one of its labels, and each tool it downloads is checked against a pinned checksum
+    import re
+    cloud = (ROOT / "deploy/ci-runner/cloud-init.yaml").read_text()
+    config = yaml.safe_load(next(f["content"] for f in yaml.safe_load(cloud)["write_files"]
+                                 if f["path"] == "/etc/ci-runner/config.yaml"))
+    offered = {label.split(":", 1)[0] for label in config["runner"]["labels"]}
+    for wf in (ROOT / ".github/workflows").glob("*.yml"):
+        for name, job in yaml.safe_load(wf.read_text())["jobs"].items():
+            assert job["runs-on"] in offered, f"{wf.name}:{name} runs on {job['runs-on']!r}"
+    downloads = re.findall(r"curl -fsSLo (\S+) https://", cloud)
+    assert downloads and all(re.search(rf'echo "[0-9a-f]{{64}}  {re.escape(d)}" \| sha256sum -c -', cloud)
+                             for d in downloads)

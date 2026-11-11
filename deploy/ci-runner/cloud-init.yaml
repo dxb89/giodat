@@ -1,0 +1,112 @@
+#cloud-config
+# The CI runner VM (deploy/ci-runner/README.md): a disposable Ubuntu 24.04 VM that runs pull requests' jobs, one per
+# boot, and is reset to a clean snapshot after each. Nothing here is shared with a developer's machine.
+#
+# Before the first boot, put the runner registration token (Gitea: Site/Org/Repo settings > Actions > Runners >
+# Create new runner) in /etc/ci-runner/token (root, 0600), and Gitea's URL in /etc/ci-runner/instance: e.g. with
+# write_files below, or `virt-customize`. The register unit deletes the token before any job runs.
+
+package_update: true
+packages:
+  - docker.io             # Ubuntu's Docker Engine: jobs' containers (ci.yml) and the app stack (e2e.yml)
+  - docker-compose-v2
+  - git
+  - make
+  - curl
+  - xz-utils
+  - netcat-openbsd        # e2e.yml waits on ClamAV with nc
+
+users:
+  - default
+  - name: runner          # runs the jobs; in the docker group, so root-equivalent on this VM: which is why the VM is
+    groups: [docker]      # disposable, isolated on the network, and holds no secret once registered
+    shell: /bin/bash
+    lock_passwd: true
+
+write_files:
+  - path: /etc/ci-runner/config.yaml
+    permissions: "0644"
+    content: |
+      log: {level: info}
+      runner:
+        file: /home/runner/.runner       # the runner's own credential: valid for one job (ephemeral)
+        capacity: 1
+        timeout: 1h
+        # e2e-vm: straight on this VM (e2e.yml: the app stack in this VM's Docker); ubuntu-latest: in a container
+        # (ci.yml). Both run only here, never on a developer's machine.
+        labels:
+          - "e2e-vm:host"
+          - "ubuntu-latest:docker://gitea/runner-images:ubuntu-24.04-v26.11.03"
+      container:
+        privileged: false
+        valid_volumes: []
+      host:
+        workdir_parent: /home/runner/work
+
+  - path: /usr/local/sbin/ci-runner-register
+    permissions: "0700"
+    content: |
+      #!/bin/sh
+      # Registers this boot's runner for one job (--ephemeral), then deletes the registration token: the job (a pull
+      # request's code, root-equivalent here through Docker) never finds it on disk. The VM comes back with it from
+      # the clean snapshot next time.
+      set -eu
+      token=/etc/ci-runner/token
+      [ -s "$token" ] || { echo "no registration token in $token" >&2; exit 1; }
+      rm -f /home/runner/.runner
+      cd /home/runner
+      runuser -u runner -- /usr/local/bin/act_runner register --no-interactive --ephemeral \
+        --instance "$(cat /etc/ci-runner/instance)" --token "$(cat "$token")" \
+        --name "ci-$(hostname)-$(date +%s)" --config /etc/ci-runner/config.yaml   # its labels: the config's
+      shred -u "$token"
+
+  - path: /etc/systemd/system/ci-runner-register.service
+    content: |
+      [Unit]
+      Description=Register this boot's CI runner (one job)
+      After=network-online.target docker.service
+      Wants=network-online.target
+      ConditionPathExists=/etc/ci-runner/token
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/sbin/ci-runner-register
+      [Install]
+      WantedBy=multi-user.target
+
+  - path: /etc/systemd/system/ci-runner.service
+    content: |
+      [Unit]
+      Description=CI runner: one job, then the VM powers off (the host resets it to the clean snapshot)
+      After=ci-runner-register.service
+      Requires=ci-runner-register.service
+      [Service]
+      User=runner
+      WorkingDirectory=/home/runner
+      Environment=PATH=/usr/local/bin:/usr/bin:/bin
+      ExecStart=/usr/local/bin/act_runner daemon --once --config /etc/ci-runner/config.yaml
+      # done (or failed): power off, so the host's loop resets the VM before the next job
+      ExecStopPost=+/usr/bin/systemctl poweroff
+      [Install]
+      WantedBy=multi-user.target
+
+runcmd:
+  # pinned tools, each checked against its publisher's checksum (never a script piped into a shell)
+  - |
+    set -eu
+    cd /tmp
+    curl -fsSLo act_runner.xz https://dl.gitea.com/act_runner/0.6.1/act_runner-0.6.1-linux-amd64.xz
+    echo "dacfbe0b2cade71926ff6bd4c8082a851b2f737916c13d6bae235c95640d42d6  act_runner.xz" | sha256sum -c -
+    xz -d act_runner.xz && install -m 0755 act_runner /usr/local/bin/act_runner
+    curl -fsSLo node.tar.xz https://nodejs.org/dist/v24.22.1/node-v24.22.1-linux-x64.tar.xz
+    echo "6c172a9ab6718f7b801fb5a7bd486af2ee5e32758086a04b84fcce2aa77095e6  node.tar.xz" | sha256sum -c -
+    tar -xJf node.tar.xz -C /usr/local --strip-components=1 --exclude CHANGELOG.md --exclude LICENSE --exclude README.md
+    curl -fsSLo uv.tar.gz https://github.com/astral-sh/uv/releases/download/0.12.19/uv-x86_64-unknown-linux-gnu.tar.gz
+    echo "23bf5552d220e0842b65c862097b2ebaeba0064b74eda5e565e77fd25969d8c8  uv.tar.gz" | sha256sum -c -
+    tar -xzf uv.tar.gz && install -m 0755 uv-x86_64-unknown-linux-gnu/uv uv-x86_64-unknown-linux-gnu/uvx /usr/local/bin/
+    # Chromium's system libraries for the Playwright suites (the browser itself is per job, as the repo pins it)
+    npx --yes playwright@1.64.1 install-deps chromium
+    rm -rf /tmp/act_runner /tmp/node.tar.xz /tmp/uv.tar.gz /tmp/uv-x86_64-unknown-linux-gnu
+  - systemctl daemon-reload
+  - systemctl enable ci-runner-register.service ci-runner.service
+  # the image is built: power off, so the host takes the clean snapshot (README); the units start on the next boot
+  - systemctl poweroff

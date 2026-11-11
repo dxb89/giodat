@@ -87,9 +87,11 @@ on the kind lab (DESIGN_LOG 34): a primary and a replica; the stack tests pass; 
 delete 183 s, a crash 20 s; data intact, the API recovered by itself). Kafka through Strimzi (DESIGN_LOG 35): Kafka
 4.2.1, one KRaft node; the stack tests pass. The kind lab: practice, not
 production; not in CI.
-`e2e.yml` green (2026-11-06, `2079f95`, run by hand): API e2e 30, web 13, admin 5, about 9 minutes. It runs on a
-second runner in host mode (label `vm-host`, `~/gitea/host-runner`, a user service with the VM's uv and Node),
-borrows the dev stack (project `giodat-dev`, its volumes and loaded model) and leaves it stopped; it fetches
+`e2e.yml` green (2026-11-06, `2079f95`, run by hand): API e2e 30, web 13, admin 5, about 9 minutes, then on a
+second runner in host mode on the dev VM (label `vm-host`). Since 2026-11-11 both workflows ask for the isolated
+runner VM's labels instead (`e2e-vm`, `ubuntu-latest`; `deploy/ci-runner`, DESIGN_LOG 39), which isn't built yet:
+until it is, their jobs wait (not run on Gitea since, the user's decision). `e2e.yml` then runs its own stack
+(project `giodat-ci`) instead of borrowing the dev stack; it fetches
 nothing from GitHub (marketplace actions hung on this network). `ci.yml`'s container jobs still clone their actions
 from GitHub: one run in six failed on a broken transfer (re-run passes).
 Per-service credentials (2026-11-03): unit + integration pass as the `searchsvc_app` role; `make e2e` and
@@ -173,9 +175,10 @@ version); there is no "unlimited" value.
   artifacts (move, or read both during a transition).
 - **Answers carry Markdown** (a local model writes `**bold**`): the web app renders answers as text (security
   class 10), so the asterisks show. Ask for plain text in the system prompt, or strip the markup before display.
-- **If others will open pull requests:** `e2e.yml`'s host-mode runner runs jobs as the VM's user with its Docker;
-  move it to an isolated runner (a separate VM, or Docker-in-Docker) first. If `ci.yml`'s GitHub action clones keep
-  breaking: mirror the actions in Gitea (`DEFAULT_ACTIONS_URL = self`).
+- **The isolated CI runner** (`deploy/ci-runner`, DESIGN_LOG 39): written, not built or tested (the user's
+  decision): build the VM, make Gitea reachable from its network, run `runner-loop.sh`, then retire the dev VM's two
+  runners (the README says how). If `ci.yml`'s GitHub action clones keep breaking: mirror the actions in Gitea
+  (`DEFAULT_ACTIONS_URL = self`).
 
 ### Deferred until load shows a need
 

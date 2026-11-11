@@ -100,7 +100,8 @@ origin); `observability/` (Prometheus config + alert rules); `deploy/edge-nginx.
 `deploy/k8s` (Kustomize manifests, practice) + `deploy/terraform` (kind + Terraform, applies `deploy/k8s/overlays/kind`).
 
 **Locks and CI:** `uv.lock`, `package-lock.json`, `adapter/requirements.txt` (hashed); `renovate.json`;
-`.github/workflows/ci.yml` (locks, unit + integration with Postgres, npm checks) and `e2e.yml` (stack + Playwright).
+`.github/workflows/ci.yml` (locks, unit + integration with Postgres, npm checks) and `e2e.yml` (stack + Playwright),
+both on the disposable runner VM only (`deploy/ci-runner`: one job per boot, reset after each; never a developer's machine).
 
 **Docs:** `README.md` (user-facing), `docs/DESIGN_LOG.md` (why), `docs/RUNBOOK.md` (outages), `docs/STATUS.md`
 (verified / open), `docs/DESIGN_REVIEW_2026-11.md`.
