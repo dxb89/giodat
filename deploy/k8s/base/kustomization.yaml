@@ -20,6 +20,8 @@ resources:
 # the repo's config files, the same ones compose mounts (one source of truth); kustomize adds a hash to each name,
 # so changing a file rolls the pods that use it
 configMapGenerator:
+  - name: jaeger-config
+    files: [config.yaml=../../../observability/jaeger.yaml]
   - name: seaweedfs-notification
     files: [../../../seaweedfs/notification.toml]
   - name: bucket-setup

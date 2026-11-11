@@ -775,7 +775,11 @@ second root in that trace: the hop through the outbox carries the trace id, not 
 id; the upload request is its own trace: tying them would mean keeping the request's trace id on the version). A
 database, HTTP or S3 call with no span of ours around it is not recorded (a sampler rule): on the first run the
 relay's polling made 872 one-span traces in ten minutes. Not traced: the relay's ticks (every 0.5 s; empty spans), the extractor (no network), the
-web apps (the other option; their server actions start the API's spans today). Jaeger keeps traces in memory: a lab,
-not retention.
+web apps (the other option; their server actions start the API's spans today). Jaeger keeps traces in memory, capped at 20,000 (`observability/jaeger.yaml`): a lab,
+not retention. On Kubernetes only the ingest port is open in the cluster (a NetworkPolicy); the UI has no login, so it
+is reached only through `kubectl port-forward`. FastAPI 0.16x traces requests itself once a global tracer exists: its
+span would be the root, before our middleware sets the trace id, so it's switched off (`telemetry={"tracing": False}`;
+found on the stack, not by the first tests, which never set the global tracer). A client's `X-Request-Id` picks its
+request's trace id: it can pile its own requests into one trace, no one else's data (attributes hold no content).
 
 ## Known gaps (see docs/STATUS.md)

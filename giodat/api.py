@@ -217,7 +217,10 @@ def create_app(container: Container) -> FastAPI:
     app = FastAPI(title="giodat", version="1.0.0", lifespan=lifespan,
                   description="File upload, ingestion pipeline and hybrid search",
                   docs_url="/docs" if docs else None, redoc_url="/redoc" if docs else None,
-                  openapi_url="/openapi.json" if docs else None)
+                  openapi_url="/openapi.json" if docs else None,
+                  # FastAPI's own spans would be each request's root, started before `observe` sets its trace id:
+                  # the trace would get a random id. Our span (observe) is the request's (DESIGN_LOG 48)
+                  telemetry={"tracing": False})
     app.state.container = container
 
     # Registered first = runs inside `observe` (so rejections still get metrics,

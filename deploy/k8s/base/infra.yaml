@@ -108,9 +108,25 @@ spec:
         - name: jaeger
           image: jaegertracing/jaeger:2.23.0
           imagePullPolicy: IfNotPresent
+          args: ["--config=/etc/jaeger/config.yaml"]   # observability/jaeger.yaml: memory capped at 20,000 traces
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: config, mountPath: /etc/jaeger, readOnly: true}]
           readinessProbe: {tcpSocket: {port: 4318}, periodSeconds: 5}
           resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
+      volumes: [{name: config, configMap: {name: jaeger-config}}]
+---
+# The services may send spans (4318); nothing in the cluster may read them: the UI (16686, no login) only through
+# `kubectl port-forward`, which needs the cluster's credentials. Traces hold routes and file ids, not contents.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: jaeger-ingest-only
+spec:
+  podSelector: {matchLabels: {app: jaeger}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {}}]
+      ports: [{port: 4318}]
 ---
 # --- Elasticsearch: one node, security off (dev), a 1 GiB heap as compose ---------------------------------------
 apiVersion: v1

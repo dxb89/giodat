@@ -99,3 +99,22 @@ def test_a_database_or_http_call_is_recorded_inside_our_spans_only(spans):
         with instrumentation.start_as_current_span("SELECT", kind=SpanKind.CLIENT):
             pass
     assert sorted(s.name for s in spans.get_finished_spans()) == ["SELECT", "index process"]
+
+
+def test_with_the_global_tracer_set_as_in_production_a_request_is_still_one_trace_under_its_request_id(spans, settings):
+    # FastAPI traces requests itself once a global tracer provider exists (as tracing.install sets one): its span
+    # would be the root, started before our middleware sets the trace id, so the trace would get a random id
+    from dataclasses import replace
+
+    from opentelemetry import trace as ot
+
+    from giodat.api import create_app
+    from giodat.bootstrap import Container
+    ot.set_tracer_provider(spans.provider)          # once per process: only this test sets it
+    c = Container(replace(settings), memory=True)
+    api = AsgiClient(create_app(c), headers={"X-User-Id": "alice", "X-Tenant-Id": "acme"})
+    tid = "aaaabbbbccccddddeeeeffff00001111"
+    api.get("/v1/files", headers={"X-Request-Id": tid})
+    servers = [s for s in spans.get_finished_spans() if s.kind.name == "SERVER"]
+    assert [s.name for s in servers] == ["GET /v1/files"]
+    assert {format(s.context.trace_id, "032x") for s in spans.get_finished_spans()} == {tid}

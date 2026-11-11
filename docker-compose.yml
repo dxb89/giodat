@@ -277,6 +277,9 @@ services:
   jaeger:
     image: jaegertracing/jaeger:2.23.0
     restart: unless-stopped
+    command: ["--config=/etc/jaeger/config.yaml"]   # memory capped at 20,000 traces
+    volumes:
+      - ./observability/jaeger.yaml:/etc/jaeger/config.yaml:ro
     ports:
       - "127.0.0.1:16686:16686"
 

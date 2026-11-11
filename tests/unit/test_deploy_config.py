@@ -440,3 +440,16 @@ def test_postgres_goes_through_pgbouncer_and_the_login_role_holds_the_settings_s
     assert re.search(r'max_prepared_statements\s*=\s*"200"', pg_tf)
     chart = (ROOT / "deploy/terraform/charts/secrets/templates/secrets.yaml").read_text()
     assert "@giodat-pg-pooler-rw:5432/search" in chart and "@giodat-pg-r:5432/search" in chart
+
+
+def test_jaeger_runs_one_capped_config_and_the_cluster_may_only_send_to_it():
+    config = yaml.safe_load((ROOT / "observability/jaeger.yaml").read_text())
+    assert config["extensions"]["jaeger_storage"]["backends"]["memstore"]["memory"]["max_traces"] > 0
+    compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text())["services"]["jaeger"]
+    assert "./observability/jaeger.yaml:/etc/jaeger/config.yaml:ro" in compose["volumes"]
+    assert all(p.startswith("127.0.0.1:") for p in compose["ports"])             # the UI on this machine only
+    base = (ROOT / "deploy/k8s/base/kustomization.yaml").read_text()
+    assert "config.yaml=../../../observability/jaeger.yaml" in base
+    docs = [d for d in yaml.safe_load_all((ROOT / "deploy/k8s/base/infra.yaml").read_text()) if d]
+    (policy,) = [d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "jaeger-ingest-only"]
+    assert [p["port"] for rule in policy["spec"]["ingress"] for p in rule["ports"]] == [4318]
