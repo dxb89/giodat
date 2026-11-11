@@ -114,7 +114,8 @@ Per-service credentials (2026-11-03): unit + integration pass as the `searchsvc_
   real browser signed in by SSO firing 12 parallel requests at each of two rotations, served by both instances: all
   200, one refresh request per rotation (2), signed in throughout, no refresh warnings. The control without
   `REDIS_URL`: 6 refresh requests, 18 refused as reused, signed out at the second rotation. (nginx note: an upstream
-  needs a shared `zone`, or each worker round-robins from the first server.) Sticky sessions
+  needs a shared `zone`, or each worker round-robins from the first server.) Repeatable: `make oidc-refresh-check`
+  (`tests/e2e/oidc_refresh/`; switches compose for ~4 minutes, then back). Sticky sessions
   (`deploy/edge-nginx.conf`) are only the fallback while Redis is down. Check against the mock-provider overlay first, then your IdP.
 - Consumer-lag alerts: fire/no-fire cases are unit-tested (`make alerts-test`), but they've never fired on real lag;
   the thresholds (over 100 messages for 15 min) are untuned until there's production traffic.

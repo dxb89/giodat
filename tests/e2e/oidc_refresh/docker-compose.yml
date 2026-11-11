@@ -1,0 +1,15 @@
+# `make oidc-refresh-check` (run.sh): on top of docker-compose.yml + docker-compose.oidc.yml, two web app instances
+# behind a round-robin balancer on :3001 (no affinity), and the mock provider logging its requests (to count refreshes).
+services:
+  oidc:
+    environment:
+      LOG_LEVEL: DEBUG          # logs each token request: run.sh counts grant_type=refresh_token
+  web:
+    ports: !reset []            # scaled to two; the balancer publishes 3001
+  web-lb:
+    image: nginx:1.27-alpine
+    volumes:
+      - ./tests/e2e/oidc_refresh/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - "3001:3001"
+    depends_on: [web]

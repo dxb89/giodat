@@ -1,4 +1,4 @@
-.PHONY: up down test test-fast lint typecheck check e2e search-eval load-ingest load-probe ollama-seed logs web-test web-e2e admin-e2e alerts-test lock migrate
+.PHONY: up down test test-fast lint typecheck check e2e search-eval load-ingest load-probe oidc-refresh-check ollama-seed logs web-test web-e2e admin-e2e alerts-test lock migrate
 up: lock
 	docker compose up -d --build
 down:
@@ -23,6 +23,9 @@ load-ingest:    # behaviour under load (STATUS): a backlog past STUCK_AFTER_S x 
 load-probe:     # behaviour under load (STATUS): overloaded search/ask answer 429/503 fast, never 500 or time out; ~2 min
 	LLM_TIMEOUT_S=$$(docker compose exec -T api printenv LLM_TIMEOUT_S 2>/dev/null || echo 30) \
 	  E2E_API_URL=http://localhost:8000 PYTHONPATH=tests/e2e:tests:. uv run python tests/e2e/load_probe.py
+
+oidc-refresh-check:  # two web app instances behind a balancer keep an SSO user signed in (OIDC refresh via Redis); ~4 min
+	tests/e2e/oidc_refresh/run.sh
 
 # the container has no internet: copy one model the host's Ollama pulled (its manifest and the blobs it lists)
 OLLAMA_STORE ?= /usr/share/ollama/.ollama/models

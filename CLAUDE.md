@@ -34,6 +34,7 @@ make web-e2e / make admin-e2e                # Playwright: user app / admin cons
 make search-eval                             # search quality, keyword vs vector vs hybrid (needs the stack; not a test)
 make load-ingest                             # behaviour under load: a long backlog ends with every file ready (~20 min)
 make load-probe                              # behaviour under overload: search/ask answer 429/503 fast, never 500 (~2 min)
+make oidc-refresh-check                      # two web instances behind a balancer keep an SSO user signed in (~4 min)
 make logs                                    # follow the logs of the API and the main pipeline workers
 make down                                    # DESTRUCTIVE: removes all volumes (data, embedding model cache)
 docker compose -f docker-compose.yml -f docker-compose.oidc.yml up -d   # SSO via a mock OIDC provider (dev login off)
