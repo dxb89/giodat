@@ -105,8 +105,10 @@ class RedisInvalidations:
     def from_url(cls, url: str) -> "RedisInvalidations":
         import redis
 
+        # the subscriber pings when idle (health_check_interval) and gives up on a silent socket after socket_timeout,
+        # so a dead connection raises and reconnects instead of blocking the thread for good
         return cls(redis.Redis.from_url(url, socket_timeout=0.25, socket_connect_timeout=0.25),
-                   redis.Redis.from_url(url, socket_connect_timeout=2, health_check_interval=30))
+                   redis.Redis.from_url(url, socket_connect_timeout=2, socket_timeout=20, health_check_interval=10))
 
     def publish(self, tenant_id: Optional[str], user_id: Optional[str]) -> None:
         try:
@@ -124,8 +126,9 @@ class RedisInvalidations:
                 pubsub = self.subscriber.pubsub(ignore_subscribe_messages=True)
                 pubsub.subscribe(self.CHANNEL)
                 handler(None, None)   # (re)connected: whatever changed meanwhile is dropped with everything
-                for message in pubsub.listen():
-                    if message.get("type") == "message":
+                while True:
+                    message = pubsub.get_message(timeout=5)   # None when quiet: the loop pings and goes on
+                    if message and message.get("type") == "message":
                         handler(*_who(message.get("data")))
             except Exception as exc:
                 BROADCAST_FAILED.inc(op="subscribe")

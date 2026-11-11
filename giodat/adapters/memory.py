@@ -903,8 +903,7 @@ class MemorySearchIndex:
         return scored[:k]
 
 
-# ------------------------------------------------------------------ rate limiting
-# same token-bucket math as adapters/redis.py, in-process (tests, single-process dev)
+# ------------------------------------------------------------------ the identity broadcast
 class MemoryInvalidations:
     """The identity broadcast within one process: the API processes of a test share one."""
 
@@ -919,6 +918,8 @@ class MemoryInvalidations:
         self._handlers.append(handler)
 
 
+# ------------------------------------------------------------------ rate limiting
+# same token-bucket math as adapters/redis.py, in-process (tests, single-process dev)
 class MemoryRateLimiter:
     def __init__(self, clock: Callable[[], float] = time.monotonic):
         self.clock = clock

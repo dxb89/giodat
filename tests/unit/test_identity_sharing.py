@@ -90,6 +90,29 @@ def test_a_change_made_in_one_api_process_applies_at_once_in_the_others(c):
         there.resolve(ALICE)
 
 
+def test_a_change_broadcast_while_a_lookup_is_loading_is_not_cached_over(c):
+    # resolve() reads the old state, the change commits and its broadcast evicts, then resolve() would store the old
+    # state it read for another TTL; it must not cache a load an invalidation overtook
+    from giodat.adapters.memory import MemoryInvalidations
+    from giodat.identity import IdentityService
+    bus = MemoryInvalidations()
+    here, there = (IdentityService(c.settings, c.repo, invalidations=bus) for _ in range(2))
+    there.resolve(ALICE)
+    there.invalidate()                                        # empty: the next resolve() loads
+    real = c.repo.get_account
+
+    def get_account_then_the_change_lands(user_id):           # the competing step, at the right moment
+        account = real(user_id)                               # the old state, read
+        c.repo.update_account("alice", status=AccountStatus.DEACTIVATED)
+        here.invalidate(user_id="alice")                      # committed and broadcast meanwhile
+        return account
+    c.repo.get_account = get_account_then_the_change_lands
+    assert there.resolve(ALICE)                               # answered from what it read: fine, once
+    c.repo.get_account = real
+    with pytest.raises(Forbidden, match="deactivated"):
+        there.resolve(ALICE)                                  # but not cached: the next one reads again
+
+
 def test_cache_size_is_bounded(c):
     # one entry per user ever seen would grow with the user base; the cache is
     # emptied when full, so it stays bounded and every user still resolves

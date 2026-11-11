@@ -59,6 +59,7 @@ class IdentityService:
         self.clock = clock
         self._cache: dict[tuple[str, str], tuple[float, Tenant, Account]] = {}
         self._lock = threading.Lock()
+        self._generation = 0   # bumped by every eviction: a load an eviction overtook isn't cached
         self.invalidations = invalidations
         if invalidations is not None:
             invalidations.subscribe(self._evict)   # what other processes change
@@ -68,14 +69,16 @@ class IdentityService:
         now = self.clock()
         with self._lock:
             hit = self._cache.get(key)
+            generation = self._generation
         if hit and hit[0] > now:
             tenant, account = hit[1], hit[2]
         else:
             tenant, account = self._load(user, now)
             with self._lock:
-                if len(self._cache) >= self.MAX_CACHE:
-                    self._cache.clear()
-                self._cache[key] = (now + self.s.identity_cache_ttl_s, tenant, account)
+                if self._generation == generation:   # else a change landed while loading: don't keep what we read
+                    if len(self._cache) >= self.MAX_CACHE:
+                        self._cache.clear()
+                    self._cache[key] = (now + self.s.identity_cache_ttl_s, tenant, account)
 
         if tenant.status != TenantStatus.ACTIVE:
             raise Forbidden("organisation is suspended", code="tenant_suspended")
@@ -133,6 +136,7 @@ class IdentityService:
 
     def _evict(self, tenant_id: Optional[str], user_id: Optional[str]) -> None:
         with self._lock:
+            self._generation += 1
             for key in list(self._cache):
                 if (tenant_id is None or key[0] == tenant_id) and (user_id is None or key[1] == user_id):
                     del self._cache[key]

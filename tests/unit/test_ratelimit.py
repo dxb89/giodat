@@ -219,11 +219,13 @@ class _PubSub:
     def subscribe(self, channel):
         self.channels.append(channel)
 
-    def listen(self):
-        for item in self.script:
-            if isinstance(item, BaseException):
-                raise item
-            yield item
+    def get_message(self, timeout):
+        if not self.script:
+            raise ConnectionError("connection lost")          # a dead connection: the read times out
+        item = self.script.pop(0)
+        if isinstance(item, BaseException):
+            raise item
+        return item
 
 
 class _Subscriber:
@@ -241,7 +243,7 @@ def test_identity_broadcast_delivers_changes_and_clears_everything_after_each_re
     seen = []
     sub = _Subscriber(
         [{"type": "message", "data": b'{"tenant_id": "acme", "user_id": null}'}, ConnectionError("redis restarted")],
-        [{"type": "message", "data": b"not json"}, {"type": "message", "data": b'{"user_id": "bob"}'}],
+        [None, {"type": "message", "data": b"not json"}, {"type": "message", "data": b'{"user_id": "bob"}'}],
     )
     bus = RedisInvalidations(client=None, subscriber=sub, retry_s=0)
     with pytest.raises(_Stop):
