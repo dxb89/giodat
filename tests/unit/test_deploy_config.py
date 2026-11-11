@@ -233,12 +233,16 @@ def test_in_compose_every_elasticsearch_client_has_a_user_init_es_creates():
 
 def test_on_kind_the_repointed_services_select_the_clusters_terraform_names():
     # a chart names its cluster its own way unless told (eck-elasticsearch made it "<release>-eck-elasticsearch" and
-    # the Service selected nothing): the overlay's selectors and Terraform's fullnameOverride must agree
+    # the Service selected nothing): the overlay's Services and Terraform's fullnameOverride must agree
     import re
     overlay = yaml.safe_load((ROOT / "deploy/k8s/overlays/kind/kustomization.yaml").read_text())
-    selectors = {p["target"]["name"]: yaml.safe_load(p["patch"])[0]["value"] for p in overlay["patches"]
-                 if p.get("target", {}).get("kind") == "Service"}
+    specs = {p["target"]["name"]: yaml.safe_load(p["patch"])[0]["value"] for p in overlay["patches"]
+             if p.get("target", {}).get("kind") == "Service"}
     tf = {f: (ROOT / "deploy/terraform" / f).read_text() for f in ("elasticsearch.tf", "postgres.tf")}
-    name = {f: re.search(r'fullnameOverride\s*=\s*"([^"]+)"', t).group(1) for f, t in tf.items()}
-    assert selectors["elasticsearch"] == {"elasticsearch.k8s.elastic.co/cluster-name": name["elasticsearch.tf"]}
-    assert selectors["postgres"] == {"cnpg.io/cluster": name["postgres.tf"], "cnpg.io/instanceRole": "primary"}
+    found = {f: re.search(r'fullnameOverride\s*=\s*"([^"]+)"', t) for f, t in tf.items()}
+    name = {f: m.group(1) for f, m in found.items() if m}
+    assert set(name) == set(tf)
+    assert specs["elasticsearch"] == {"elasticsearch.k8s.elastic.co/cluster-name": name["elasticsearch.tf"]}
+    assert specs["postgres"]["externalName"].startswith(name["postgres.tf"] + "-rw.")   # CNPG's primary Service
+    kafka = yaml.safe_load((ROOT / "deploy/terraform/charts/kafka/values.yaml").read_text())["name"]
+    assert specs["kafka"]["externalName"].startswith(kafka + "-kafka-bootstrap.")       # Strimzi's bootstrap

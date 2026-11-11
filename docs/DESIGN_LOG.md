@@ -560,10 +560,20 @@ users; one definition of who may do what.
 ## 34. Postgres through CloudNativePG on the kind lab (2026-11-11)
 
 With the user (the agreed operators, one at a time): a primary and a streaming replica, promoted by the operator,
-instead of one StatefulSet. The overlay re-points the `postgres` Service at the primary (`cnpg.io/instanceRole`), so
+instead of one StatefulSet. The overlay makes the `postgres` Service a name for CNPG's `giodat-pg-rw` (a stable IP on the primary), so
 connection strings stay; `migrate` keeps running as the owner (CNPG's superuser access: migration 011 creates
 `giodat_app`), the services keep their own login. The lab's database started over (stack-test data; the user
 agreed) rather than a dump and restore. Learned: a graceful delete of the primary waits for its clients up to
 `smartShutdownTimeout` (180 s) before the replica takes over; a crash fails over in about 20 s. Backups next.
+
+## 35. Kafka through Strimzi on the kind lab (2026-11-11)
+
+With the user (the last of the agreed operators for now): Strimzi runs Kafka 4.2.1 as one KRaft node, compose's
+shape. Its custom resources live in a small chart in the repo (`deploy/terraform/charts/kafka`) that Terraform
+installs with `helm_release`, because `kubernetes_manifest` needs the CRDs at plan time, before the operator exists.
+As with Postgres (whose Service now names CNPG's `giodat-pg-rw`, after the review: a stable IP rather than the pod's
+own through DNS), the overlay makes `kafka` a name for Strimzi's bootstrap Service, so the app's settings stay. Kafka
+4 dropped old protocol versions; our clients (librdkafka 2.x, the 3.8 CLI in init-topics) are new enough. Not yet:
+users and TLS on Kafka, topics as `KafkaTopic`, three brokers.
 
 ## Known gaps (see docs/STATUS.md)

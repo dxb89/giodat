@@ -10,6 +10,7 @@ explains the manifests themselves (written for minikube, the cluster before this
 | Namespace, every credential (database, tokens, sessions, storage keys), ingress controller (Traefik) | Terraform | `main.tf`, `variables.tf` |
 | Elasticsearch: the ECK operator, the cluster (security and TLS on), one user per job | Terraform (Elastic's charts) | `elasticsearch.tf` |
 | Postgres: the CloudNativePG operator, a primary and a replica | Terraform (CloudNativePG's charts) | `postgres.tf` |
+| Kafka: the Strimzi operator, one KRaft node | Terraform (Strimzi's chart + our `charts/kafka`) | `kafka.tf` |
 | The app (every Deployment, StatefulSet, Job, the Ingress, the extractor's NetworkPolicy) | Kustomize, applied by Terraform | `deploy/k8s/base` via `deploy/k8s/overlays/kind` |
 
 ## Up (verified 2026-11-11)
@@ -114,9 +115,9 @@ kubectl -n giodat get secret es-user-admin -o jsonpath='{.data.password}' | base
 ## Postgres through CloudNativePG (2026-11-11)
 
 The CloudNativePG operator runs `giodat-pg`: Postgres 16 (compose's major version), a primary and a streaming
-replica; it promotes the replica when the primary goes. The overlay deletes the base's StatefulSet and points the
-`postgres` Service at whichever instance is primary (`cnpg.io/instanceRole: primary`), so every `DATABASE_URL`
-stays. `migrate` still runs as the owner (`postgres`, CNPG's superuser access, the password from
+replica; it promotes the replica when the primary goes. The overlay deletes the base's StatefulSet and makes the
+`postgres` Service a name (`ExternalName`) for CNPG's `giodat-pg-rw`, a stable IP the operator always routes to the
+primary, so every `DATABASE_URL` stays. `migrate` still runs as the owner (`postgres`, CNPG's superuser access, the password from
 `TF_VAR_postgres_password`); the services log in as `giodat` (db-login Job, member of `giodat_app`). Backups (base
 backups + WAL to the object store) are a later step.
 
@@ -131,7 +132,24 @@ after):
   for its clients to disconnect, up to CNPG's `smartShutdownTimeout` (180 s); the app's pool keeps its connections.
 - `kubectl delete pod <primary> --grace-period=0 --force` (a crash): **20 s**, the API ready after 32 s.
 
-A planned move is `kubectl cnpg promote` (the plugin) or a switchover, not a pod delete.
+A planned move is `kubectl cnpg promote` (the plugin) or a switchover, not a pod delete. The measurements above
+were with `postgres` selecting the primary's pod directly (headless: clients could get its old IP from DNS for a
+while); it's a name for `giodat-pg-rw` since: the same crash, the API ready after 28 s (32 s before). CNPG's owner role `search` (its password in `giodat-pg-app`) is set
+`NOLOGIN`: nothing uses it.
+
+## Kafka through Strimzi (2026-11-11)
+
+The Strimzi operator runs `giodat`: Kafka 4.2.1, one KRaft node that is both controller and broker (compose's
+shape, replication factor 1), plain listener on 9092 (no auth yet: STATUS). Its custom resources (`Kafka`,
+`KafkaNodePool`) are a small chart in the repo, `charts/kafka`, which Terraform installs with `helm_release`: a
+`kubernetes_manifest` would need Strimzi's CRDs at plan time, before the operator that brings them exists. The
+overlay deletes the base's StatefulSet and makes the `kafka` Service a name for `giodat-kafka-bootstrap`, so
+`KAFKA_BOOTSTRAP` stays `kafka:9092`; brokers advertise their own pod names. The init-topics Job creates the topics
+as before (Strimzi's topic operator, `KafkaTopic` resources, would be the next step).
+
+```bash
+kubectl -n giodat get kafka,kafkanodepool          # ready, version; the node pool's replicas
+```
 
 ## The tools
 
@@ -185,4 +203,5 @@ kind delete cluster --name lab               # everything, including the data
 
 ## Next practice steps
 
-The other shared services through operators: Kafka (Strimzi). Postgres backups to the object store. Then remote state (a local S3 bucket), and Argo CD for the app.
+Kafka: users and TLS (Strimzi's `KafkaUser`, SCRAM per service, as Elasticsearch has), topics as `KafkaTopic`, three
+brokers. Postgres backups to the object store. Then remote state (a local S3 bucket), and Argo CD for the app.

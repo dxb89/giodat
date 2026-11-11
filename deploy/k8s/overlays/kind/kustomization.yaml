@@ -3,7 +3,8 @@
 # seaweedfs/s3.json's dev keys); the Ingress uses Terraform's Traefik. Elasticsearch is Terraform's ECK cluster
 # (security and TLS on): the base's is deleted, its Service selects ECK's pods, each user's credentials and ECK's CA
 # go to its pods, and ES_URL is https. Postgres is Terraform's CloudNativePG cluster: the base's is deleted, its
-# `postgres` Service selects the current primary.
+# `postgres` Service is a name for CNPG's `giodat-pg-rw` (a stable IP the operator keeps on the primary). Kafka is
+# Terraform's Strimzi cluster: the base's is deleted, its `kafka` Service is a name for Strimzi's bootstrap Service.
 #   kubectl kustomize --load-restrictor LoadRestrictionsNone deploy/k8s/overlays/kind     (to look at it)
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -194,7 +195,15 @@ patches:
       metadata: {name: postgres, namespace: giodat}
   - target: {kind: Service, name: postgres}
     patch: |-
-      - {op: replace, path: /spec/selector, value: {cnpg.io/cluster: giodat-pg, cnpg.io/instanceRole: primary}}
+      - {op: replace, path: /spec, value: {type: ExternalName, externalName: giodat-pg-rw.giodat.svc.cluster.local}}
+  - patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: kafka, namespace: giodat}
+  - target: {kind: Service, name: kafka}
+    patch: |-
+      - {op: replace, path: /spec, value: {type: ExternalName, externalName: giodat-kafka-bootstrap.giodat.svc.cluster.local}}
   - target: {kind: Ingress, name: public}
     patch: |-
       - {op: replace, path: /spec/ingressClassName, value: traefik}

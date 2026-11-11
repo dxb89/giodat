@@ -1,0 +1,4 @@
+name: giodat
+replicas: 1
+storage: 2Gi
+kafkaVersion: 4.2.1

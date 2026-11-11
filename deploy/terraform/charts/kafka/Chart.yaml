@@ -1,0 +1,5 @@
+# Our Kafka cluster as Strimzi custom resources, in a chart so Terraform installs it with helm_release (a
+# kubernetes_manifest needs the CRDs at plan time, before the operator that brings them exists).
+apiVersion: v2
+name: giodat-kafka
+version: 0.1.0

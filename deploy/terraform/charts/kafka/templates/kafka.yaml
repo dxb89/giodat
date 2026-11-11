@@ -1,0 +1,30 @@
+# One KRaft node that is both controller and broker (compose's shape; replication factor 1). Strimzi runs it, rolls it
+# on config changes and gives it a stable identity; brokers advertise their own pod names, the bootstrap Service only
+# answers the first connection.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaNodePool
+metadata:
+  name: dual
+  labels: {strimzi.io/cluster: {{ .Values.name }}}
+spec:
+  replicas: {{ .Values.replicas }}
+  roles: [controller, broker]
+  storage: {type: persistent-claim, size: {{ .Values.storage }}, deleteClaim: true}
+  resources: {requests: {cpu: 100m, memory: 512Mi}, limits: {memory: 1536Mi}}
+---
+apiVersion: kafka.strimzi.io/v1
+kind: Kafka
+metadata:
+  name: {{ .Values.name }}
+spec:
+  kafka:
+    version: {{ .Values.kafkaVersion }}
+    listeners:
+      - {name: plain, port: 9092, type: internal, tls: false}   # as compose (no auth yet: STATUS)
+    config:
+      offsets.topic.replication.factor: 1
+      transaction.state.log.replication.factor: 1
+      transaction.state.log.min.isr: 1
+      default.replication.factor: 1
+      min.insync.replicas: 1
+      group.initial.rebalance.delay.ms: 0
