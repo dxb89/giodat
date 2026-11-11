@@ -273,7 +273,9 @@ def test_on_kind_the_postgres_backup_identity_reaches_its_bucket_only():
     actions = re.search(r"pg_backup_identity = \{.*?actions\s*=\s*\[([^\]]*)\]", tf, re.S)
     assert actions and set(re.findall(r'"([^"]+)"', actions.group(1))) == {
         "Read:pg-backups", "Write:pg-backups", "List:pg-backups"}
-    assert 'destinationPath = "s3://pg-backups/' in tf
+    assert re.search(r'destinationPath\s*=\s*"s3://pg-backups/', tf)
+    # through the Barman Cloud plugin (CNPG 1.31 removes the built-in method): the archiver, backups, the schedule
+    assert '"barmanObjectStore"' not in tf and tf.count('"barman-cloud.cloudnative-pg.io"') == 3
 
 
 KAFKA = json.loads((ROOT / "kafka/access.json").read_text())   # who may do what in Kafka: the one definition

@@ -91,7 +91,9 @@ refusal checked from inside the pods; the stack tests pass. Compose too, from th
 (`kafka-setup`): the same refusals checked from inside the scan worker's container (port 9092 is reachable there: only
 the anonymous ACL guards it), the exporter's describe-only login reports every group's lag, the stack tests pass. Postgres backups (DESIGN_LOG 40): WAL archived continuously, daily base
 backups; a restore drill into a new cluster matched the live database (219 files, 654 users, 910 audit events, a
-row written after the base backup) in 41 s; a backup that began before archiving worked couldn't be restored. The kind lab: practice, not
+row written after the base backup) in 41 s; a backup that began before archiving worked couldn't be restored. Through
+the Barman Cloud plugin since (CNPG 1.31 removes the built-in method): archiving, a base backup and the drill again,
+every count equal. The kind lab: practice, not
 production; not in CI.
 `e2e.yml` green (2026-11-06, `2079f95`, run by hand): API e2e 30, web 13, admin 5, about 9 minutes, then on a
 second runner in host mode on the dev VM (label `vm-host`). Since 2026-11-11 both workflows ask for the isolated
@@ -165,8 +167,7 @@ version); there is no "unlimited" value.
 ### Tasks
 
 - **Terraform on kind, next steps (DESIGN_LOG 32):** the shared services through operators or official charts, as
-  agreed: Redis and SeaweedFS. Postgres backups through the Barman Cloud plugin (with cert-manager) **before upgrading
-  CloudNativePG to 1.31**, which removes the built-in method the lab uses; backups outside the cluster. Remote state (a local S3
+  agreed: Redis and SeaweedFS. Postgres backups outside the cluster. Remote state (a local S3
   bucket).
 - **Production deployment config (not started; target platform undecided: Kubernetes/Helm, ECS, …):** the repo
   has only the dev compose file and the untested `deploy/edge-nginx.conf`. Needed: manifests per service carrying the

@@ -166,14 +166,16 @@ after):
 
 A planned move is `kubectl cnpg promote` (the plugin) or a switchover, not a pod delete.
 
-**Backups** (DESIGN_LOG 40): WAL streamed continuously and a base backup daily at 02:00 (from the replica,
+**Backups** (DESIGN_LOG 40), through the **Barman Cloud plugin** (with cert-manager, both Terraform's; the
+cluster's `ObjectStore` is `giodat-pg-backups`): WAL streamed continuously and a base backup daily at 02:00 (from the replica,
 `prefer-standby`), kept 7 days, gzip, into `s3://pg-backups/giodat-pg` with their own storage identity (`pgbackup`:
 that bucket only, appended by Terraform to the app's identities). In the cluster's own SeaweedFS: practice only, a real
 deployment backs up outside the cluster's failure domain. **After the first apply**, once archiving works, take a
 base backup and run the restore drill (`docs/RUNBOOK.md` "Postgres lost"): verified 2026-11-11, a new cluster
-recovered in 41 s with every count equal and a row written after the base backup. CNPG warns that its built-in backups
-(`barmanObjectStore`) go away in **1.31.0**: move to the Barman Cloud plugin (it needs cert-manager) before upgrading
-the operator. **Deleted data outlives its delete in the backups:** a deleted file's rows, a purged user's records stay
+recovered in 41 s with every count equal and a row written after the base backup. Moved from CNPG's built-in method (gone in 1.31) to the plugin on
+2026-11-11: archiving through its sidecar, a base backup through it, and the drill restored from it, every count equal.
+cert-manager's images couldn't be exported from this Docker for one platform: the kind nodes pulled them
+(`docker exec <node> crictl pull ...`). **Deleted data outlives its delete in the backups:** a deleted file's rows, a purged user's records stay
 restorable for the retention (7 days) through the base backups and the WAL (security class 9); a restore brings them
 back as records whose bytes are gone (RUNBOOK). Shorten the retention if that window is too long. The measurements above
 were with `postgres` selecting the primary's pod directly (headless: clients could get its old IP from DNS for a
@@ -264,4 +266,4 @@ kind delete cluster --name lab               # everything, including the data
 
 ## Next practice steps
 
-Kafka: the same logins and ACLs in compose (from `kafka/access.json`); three brokers. Postgres: the Barman Cloud plugin (before CNPG 1.31), backups outside the cluster. Then remote state (a local S3 bucket), and Argo CD for the app.
+Kafka: the same logins and ACLs in compose (from `kafka/access.json`); three brokers. Postgres: backups outside the cluster. Then remote state (a local S3 bucket), and Argo CD for the app.

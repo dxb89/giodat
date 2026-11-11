@@ -13,6 +13,27 @@ resource "helm_release" "cnpg_operator" {
   create_namespace = true
 }
 
+# Backups go through the Barman Cloud plugin (CNPG-I): CNPG 1.31 removes the built-in method. The plugin's TLS between
+# the operator and its sidecars needs cert-manager. Both pinned; the plugin lives next to the operator.
+resource "helm_release" "cert_manager" {
+  name             = "cert-manager"
+  repository       = "https://charts.jetstack.io"
+  chart            = "cert-manager"
+  version          = "v1.21.3"
+  namespace        = "cert-manager"
+  create_namespace = true
+  values           = [yamlencode({ crds = { enabled = true } })]
+}
+
+resource "helm_release" "barman_cloud" {
+  name       = "barman-cloud"
+  repository = "https://cloudnative-pg.github.io/charts"
+  chart      = "plugin-barman-cloud"
+  version    = "0.9.0" # plugin v0.16.0
+  namespace  = helm_release.cnpg_operator.namespace
+  depends_on = [helm_release.cert_manager, helm_release.cnpg_operator]
+}
+
 # the owner's login for CNPG (it wants a basic-auth Secret; the app's postgres-owner Secret holds the same password)
 resource "kubernetes_secret_v1" "postgres_superuser" {
   metadata {
@@ -63,27 +84,34 @@ resource "helm_release" "postgres" {
       enableSuperuserAccess = true # migrate runs as the owner, as in compose (it creates giodat_app: migration 011)
       superuserSecret       = kubernetes_secret_v1.postgres_superuser.metadata[0].name
       # CNPG requires an owner role and makes it a login (Secret giodat-pg-app); nothing uses it, so it may not log in
-      initdb    = { database = "search", owner = "search", postInitSQL = ["ALTER ROLE search NOLOGIN"] }
+      initdb = { database = "search", owner = "search", postInitSQL = ["ALTER ROLE search NOLOGIN"] }
+      plugins = [{ # the WAL archiver: the plugin, into the ObjectStore the chart makes from `backups`
+        name          = "barman-cloud.cloudnative-pg.io"
+        isWALArchiver = true
+        parameters    = { barmanObjectName = "giodat-pg-backups" }
+      }]
       resources = { requests = { cpu = "100m", memory = "256Mi" }, limits = { memory = "1Gi" } }
     }
     backups = {
-      enabled         = true
-      method          = "barmanObjectStore" # built in, deprecated for the Barman Cloud plugin (needs cert-manager)
-      target          = "prefer-standby"    # base backups from the replica: the primary keeps serving
-      provider        = "s3"
-      endpointURL     = "http://seaweedfs:8333"
-      destinationPath = "s3://pg-backups/giodat-pg"
-      secret          = { create = false, name = kubernetes_secret_v1.postgres_backup.metadata[0].name }
-      wal             = { compression = "gzip", encryption = "" } # SeaweedFS has no server-side encryption
-      data            = { compression = "gzip", encryption = "" }
+      enabled             = true
+      method              = "plugin" # the Barman Cloud plugin (the built-in barmanObjectStore goes in CNPG 1.31)
+      pluginConfiguration = { name = "barman-cloud.cloudnative-pg.io" }
+      target              = "prefer-standby" # base backups from the replica: the primary keeps serving
+      provider            = "s3"
+      endpointURL         = "http://seaweedfs:8333"
+      destinationPath     = "s3://pg-backups/giodat-pg"
+      secret              = { create = false, name = kubernetes_secret_v1.postgres_backup.metadata[0].name }
+      wal                 = { compression = "gzip", encryption = "" } # SeaweedFS has no server-side encryption
+      data                = { compression = "gzip", encryption = "" }
       scheduledBackups = [{
         name                 = "daily"
         schedule             = "0 0 2 * * *" # 02:00 (seconds first)
         backupOwnerReference = "self"
-        method               = "barmanObjectStore"
+        method               = "plugin"
+        pluginConfiguration  = { name = "barman-cloud.cloudnative-pg.io" }
       }]
       retentionPolicy = "7d"
     }
   })]
-  depends_on = [helm_release.cnpg_operator] # its CRDs first
+  depends_on = [helm_release.cnpg_operator, helm_release.barman_cloud] # their CRDs first
 }
