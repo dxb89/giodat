@@ -17,9 +17,10 @@ labels have no runner, so their jobs wait.
 
 ## Why it's safe enough
 
-- **Nothing to steal on the VM:** no secrets in the workflows; the registration token is deleted before the job
-  starts (the job is root-equivalent there, through Docker); the runner's own credential is valid for this one job
-  (`--ephemeral`).
+- **Nothing to steal on the VM:** no secrets in the workflows; the registration token is never in cloud-init's
+  user-data and is shredded before the job starts (the job is root-equivalent there, through Docker); the runner's
+  own credential is valid for this one job (`--ephemeral`). Residual: a root job could try to recover the shredded
+  file's blocks from the VM's disk; rotate the token if a job ever looks hostile.
 - **Nothing left behind:** every boot starts from the snapshot, so a job can't plant something for the next (a
   poisoned cache, a backdoored tool, a stolen token for later).
 - **Nothing else in reach:** the VM's network reaches Gitea and the internet (images, packages), not your LAN or the
@@ -29,23 +30,30 @@ labels have no runner, so their jobs wait.
 
 1. **The VM:** Ubuntu 24.04 cloud image (`noble-server-cloudimg-amd64.img`), 4 CPUs, 8 GB RAM, 60 GB disk (the
    stack's images and the embedding model).
-2. **Its network:** a host-only or NAT network of its own. Gitea must listen where the VM can reach it (today it
-   listens on `127.0.0.1` of the dev VM: bind it to that network's address too). Firewall the VM: Gitea's port and
-   outbound HTTPS only.
-3. **The seed:** `cloud-init.yaml` as user-data, plus two files for the runner, for example in a second user-data
-   part or with `virt-customize`:
-   - `/etc/ci-runner/instance`: Gitea's URL as the VM sees it, e.g. `http://gitea.ci.internal:8080`;
-   - `/etc/ci-runner/token` (root, 0600): a **repository-level** registration token (Gitea: the repo's Settings >
-     Actions > Runners > Create new runner), so these runners serve this repo only.
+**Requires** Gitea 1.23 or later and act_runner 0.2.12 or later (ephemeral runners; the image installs 0.6.1).
+
+1. **The VM:** Ubuntu 24.04 cloud image (`noble-server-cloudimg-amd64.img`), 4 CPUs, 8 GB RAM, 60 GB disk (the
+   stack's images and the embedding model).
+2. **Its network:** a host-only or NAT network of its own. Gitea must be reachable from it under the URL it calls
+   itself: today it listens on `127.0.0.1` of the dev VM, so bind it to that network's address too **and** set its
+   `ROOT_URL` to that address (jobs check the code out from `ROOT_URL`). Firewall the VM: Gitea's port and outbound
+   HTTPS only.
+3. **The seed:** `cloud-init.yaml` alone as user-data, **without the token** (cloud-init keeps its user-data under
+   `/var/lib/cloud`, where a job could read it):
 
    ```bash
    cloud-localds seed.iso cloud-init.yaml        # cloud-image-utils; attach seed.iso as a CD to the VM
    ```
-4. **First boot:** cloud-init installs everything and powers the VM off.
-5. **Optional, faster jobs:** boot once more with the token file moved aside (the units then don't start), check out
-   the repo as `runner`, `COMPOSE_PROJECT_NAME=giodat-ci docker compose pull` and `... up -d embeddings` until the model
-   is loaded, then `... down` (volumes stay: the model is in the image now). Put the token back, power off.
-6. **Snapshot it** as `clean`. That snapshot is what every job starts from.
+4. **First boot:** cloud-init installs everything and powers the VM off. Detach `seed.iso`.
+5. **Second boot, by hand** (no token yet: the runner units don't start):
+   - optional, faster jobs: check out the repo as `runner`, `COMPOSE_PROJECT_NAME=giodat-ci docker compose pull` and
+     `... up -d embeddings` until the model is loaded, then `... down` (volumes stay: the model is in the image);
+   - `/etc/ci-runner/instance`: Gitea's URL as the VM sees it, e.g. `http://gitea.ci.internal:8080`;
+   - `/etc/ci-runner/token` (root, 0600): a **repository-level** registration token (the repo's Settings > Actions >
+     Runners > Create new runner), so these runners serve this repo only;
+   - `sudo cloud-init clean --logs` (no copy of the seed left), then power off.
+6. **Snapshot it** as `clean`. That snapshot is what every job starts from. A token you rotate in Gitea means a new
+   snapshot (repeat 5 and 6).
 
 ## Run it
 

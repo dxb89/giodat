@@ -2,9 +2,8 @@
 # The CI runner VM (deploy/ci-runner/README.md): a disposable Ubuntu 24.04 VM that runs pull requests' jobs, one per
 # boot, and is reset to a clean snapshot after each. Nothing here is shared with a developer's machine.
 #
-# Before the first boot, put the runner registration token (Gitea: Site/Org/Repo settings > Actions > Runners >
-# Create new runner) in /etc/ci-runner/token (root, 0600), and Gitea's URL in /etc/ci-runner/instance: e.g. with
-# write_files below, or `virt-customize`. The register unit deletes the token before any job runs.
+# Never put the registration token in this file (cloud-init keeps a copy of its user-data where a job could read it):
+# the README adds it to the image after this first boot. The register unit deletes it before any job runs.
 
 package_update: true
 packages:
@@ -18,10 +17,9 @@ packages:
 
 users:
   - default
-  - name: runner          # runs the jobs; in the docker group, so root-equivalent on this VM: which is why the VM is
-    groups: [docker]      # disposable, isolated on the network, and holds no secret once registered
-    shell: /bin/bash
-    lock_passwd: true
+  - name: runner          # runs the jobs; in the docker group (added in runcmd, once docker.io has made the group), so
+    shell: /bin/bash      # root-equivalent on this VM: which is why the VM is disposable, isolated on the network,
+    lock_passwd: true     # and holds no secret once registered
 
 write_files:
   - path: /etc/ci-runner/config.yaml
@@ -36,7 +34,8 @@ write_files:
         # (ci.yml). Both run only here, never on a developer's machine.
         labels:
           - "e2e-vm:host"
-          - "ubuntu-latest:docker://gitea/runner-images:ubuntu-24.04-v26.11.03"
+          # ubuntu-24.04-v26.11.03, pinned by digest
+          - "ubuntu-latest:docker://gitea/runner-images@sha256:b96ba465021b1a4c6a1c9e79220c2b9bfad0f29b09dbb528bbfb35411443a3a4"
       container:
         privileged: false
         valid_volumes: []
@@ -67,9 +66,13 @@ write_files:
       After=network-online.target docker.service
       Wants=network-online.target
       ConditionPathExists=/etc/ci-runner/token
+      StartLimitIntervalSec=0
       [Service]
       Type=oneshot
       ExecStart=/usr/local/sbin/ci-runner-register
+      # Gitea not reachable yet: try again (the host's loop resets the VM after 2 h at most)
+      Restart=on-failure
+      RestartSec=15
       [Install]
       WantedBy=multi-user.target
 
@@ -90,6 +93,7 @@ write_files:
       WantedBy=multi-user.target
 
 runcmd:
+  - usermod -aG docker runner   # users are created before packages: the docker group exists only now
   # pinned tools, each checked against its publisher's checksum (never a script piped into a shell)
   - |
     set -eu
@@ -99,11 +103,14 @@ runcmd:
     xz -d act_runner.xz && install -m 0755 act_runner /usr/local/bin/act_runner
     curl -fsSLo node.tar.xz https://nodejs.org/dist/v24.22.1/node-v24.22.1-linux-x64.tar.xz
     echo "6c172a9ab6718f7b801fb5a7bd486af2ee5e32758086a04b84fcce2aa77095e6  node.tar.xz" | sha256sum -c -
-    tar -xJf node.tar.xz -C /usr/local --strip-components=1 --exclude CHANGELOG.md --exclude LICENSE --exclude README.md
+    tar -xJf node.tar.xz -C /usr/local --strip-components=1 \
+      --exclude 'node-v24.22.1-linux-x64/CHANGELOG.md' --exclude 'node-v24.22.1-linux-x64/LICENSE' \
+      --exclude 'node-v24.22.1-linux-x64/README.md'   # the archive's own top-level files only
     curl -fsSLo uv.tar.gz https://github.com/astral-sh/uv/releases/download/0.12.19/uv-x86_64-unknown-linux-gnu.tar.gz
     echo "23bf5552d220e0842b65c862097b2ebaeba0064b74eda5e565e77fd25969d8c8  uv.tar.gz" | sha256sum -c -
     tar -xzf uv.tar.gz && install -m 0755 uv-x86_64-unknown-linux-gnu/uv uv-x86_64-unknown-linux-gnu/uvx /usr/local/bin/
-    # Chromium's system libraries for the Playwright suites (the browser itself is per job, as the repo pins it)
+    # Chromium's system libraries for the Playwright suites (the browser itself is per job, as the repo pins it);
+    # version-pinned, checked by npm against the registry's integrity hash (not a hash pinned here)
     npx --yes playwright@1.64.1 install-deps chromium
     rm -rf /tmp/act_runner /tmp/node.tar.xz /tmp/uv.tar.gz /tmp/uv-x86_64-unknown-linux-gnu
   - systemctl daemon-reload

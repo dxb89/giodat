@@ -256,6 +256,7 @@ def test_ci_jobs_run_only_on_labels_the_isolated_runner_offers():
     config = yaml.safe_load(next(f["content"] for f in yaml.safe_load(cloud)["write_files"]
                                  if f["path"] == "/etc/ci-runner/config.yaml"))
     offered = {label.split(":", 1)[0] for label in config["runner"]["labels"]}
+    assert all("@sha256:" in label for label in config["runner"]["labels"] if "docker://" in label)   # by digest
     for wf in (ROOT / ".github/workflows").glob("*.yml"):
         for name, job in yaml.safe_load(wf.read_text())["jobs"].items():
             assert job["runs-on"] in offered, f"{wf.name}:{name} runs on {job['runs-on']!r}"
