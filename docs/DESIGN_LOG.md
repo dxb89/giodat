@@ -599,7 +599,8 @@ and answers `202` `{user_id, status: "purging"}`; the counts move to the audit l
 when the job finishes), where admins already look. The job runs in the deleter worker (no new deployment or
 credentials): up to 200 files per message, then the received shares, the rest re-queued, so no message runs past
 its time budget. The job is queued before the deactivation, and also deactivates: a request that dies in between
-still ends purged. Idempotent in its effects (ended files and revoked shares aren't listed again); a redelivered
+still ends purged. Idempotent in its effects (ended files and revoked shares aren't listed again); the counts are best effort: a
+step that crashes between ending files and re-queuing comes back with the old counts (low), and a redelivered last
 step may write the final audit entry twice. Contract order: the deleter must understand the job before the API
 sends it (deploy the workers first; an older deleter dead-letters it and the user stays deactivated, not purged:
 purge again after the rollout).

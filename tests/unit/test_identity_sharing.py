@@ -306,6 +306,29 @@ def test_a_large_purge_runs_in_batches_and_counts_every_file_once(c):
     assert _purge_done(c) == [{"target_user": "bob", "files_deleted": 5, "shares_revoked": 0}]
 
 
+def test_a_purge_revokes_more_shares_than_one_batch_holds(c):
+    login(c, ALICE, BOB)
+    bobs = upload(c, BOB, "b.txt", b"bob file to purge")["file_id"]
+    alices = [upload(c, ALICE, f"a{n}.txt", f"alice file {n}".encode())["file_id"] for n in range(3)]
+    drain(c)
+    for f in alices:
+        c.sharing.share(ALICE, f, {"email": "bob@acme.com"})
+    drain(c)
+    c.admin.PURGE_BATCH = 2                                   # 1 file + 1 share, then the 2 other shares
+    c.admin.purge_user("bob")
+    drain(c)
+    assert c.repo.files_shared_with("bob") == [] and c.repo.get(bobs).status == FileStatus.DELETED
+    assert _purge_done(c) == [{"target_user": "bob", "files_deleted": 1, "shares_revoked": 3}]
+
+
+def test_a_purge_step_for_an_account_that_no_longer_exists_does_nothing(c):
+    from giodat.messages import purge_message
+    msg = purge_message(c.settings.topics.deleted, "ghost", "acme", None)
+    before = len(c.repo.fetch_outbox())
+    c.admin.purge_step(msg.payload)                           # e.g. redelivered after the user was removed
+    assert len(c.repo.fetch_outbox()) == before and _purge_done(c) == []
+
+
 def test_a_purge_queued_before_a_crash_still_deactivates_and_deletes(c):
     # the job is queued first, then the user deactivated: if the request dies in between, the job does both
     login(c, BOB)

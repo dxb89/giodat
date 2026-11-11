@@ -141,8 +141,10 @@ class AdminService:
 
     def purge_step(self, payload: dict) -> None:
         """One step of a purge (the deleter): up to PURGE_BATCH of the user's files ended, then shares revoked, the
-        rest re-queued. Idempotent: ended files and revoked shares are no longer listed. A step run twice (redelivery)
-        may write the final audit entry twice; the deletions themselves happen once."""
+        rest re-queued. Idempotent: ended files and revoked shares are no longer listed, so the deletions happen once.
+        The counts are best effort: a step that crashes after ending files but before re-queuing is redelivered with
+        the old counts (those files aren't listed again, so the counts come out low), and a step run twice may write
+        the final audit entry twice."""
         user_id = payload["purge_user"]
         account = self.repo.get_account(user_id)
         if account is None:

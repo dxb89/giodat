@@ -143,7 +143,8 @@ class StageRunner:
 
     def _dead_letter(self, msg: Message, value: Any, exc: BaseException, meta: dict, calls: int) -> None:
         attempts = int(meta.get("calls", 0)) + calls
-        log.error("%s: sending message to DLQ after %d attempts: %s", self.name, attempts, exc)
+        # the key says what it was about: a file id, or a user id for a purge job
+        log.error("%s: sending message %s to DLQ after %d attempts: %s", self.name, msg.key, attempts, exc)
         self.publisher.publish(self.dlq_topic, msg.key or "", {
             "stage": self.name, "source_topic": msg.topic, "value": value,
             "error": repr(exc), "trace": traceback.format_exc(limit=5), "attempts": attempts,

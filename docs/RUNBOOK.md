@@ -163,6 +163,15 @@ docker run --rm -v giodat-dev_embeddings-models:/data -v "$PWD":/src:ro busybox 
 docker compose start embeddings   # ready in seconds: /readyz shows embedder ok
 ```
 
+## A user purge that never finished
+
+A purge is a job for the deleter (DESIGN_LOG 37): the user was deactivated at once, and the audit log gets
+`admin.user_purge_done` when every file is deleted and every share revoked. No such entry after a while: look for
+the deleter's `sending message <user id> to DLQ` error (a purge job's key is the user id). The user stays deactivated
+meanwhile, nothing half-deleted is lost. Fix the cause, then purge again (the console, or
+`python -m giodat admin user-purge <user id>`): it's idempotent and carries on with what's left. A purge sent by a
+new API to an older deleter dead-letters the same way (deploy the workers first).
+
 ## Redis down
 
 Rate limits are off while it's down (`RATE_LIMIT_FAIL_OPEN=true`, `RateLimiterBackendErrors` fires);
