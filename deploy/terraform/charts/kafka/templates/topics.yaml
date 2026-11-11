@@ -1,0 +1,13 @@
+# Topics as code (kafka/access.json): the topic operator creates them (and leaves existing ones' data alone)
+{{- range .Values.topics }}
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: {{ . | replace "_" "-" | replace "." "-" }}
+  labels: {strimzi.io/cluster: {{ $.Values.name }}}
+spec:
+  topicName: {{ . }}
+  partitions: 3
+  replicas: 1
+{{- end }}

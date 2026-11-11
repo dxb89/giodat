@@ -273,3 +273,40 @@ def test_on_kind_the_postgres_backup_identity_reaches_its_bucket_only():
     assert actions and set(re.findall(r'"([^"]+)"', actions.group(1))) == {
         "Read:pg-backups", "Write:pg-backups", "List:pg-backups"}
     assert 'destinationPath = "s3://pg-backups/' in tf
+
+
+KAFKA = json.loads((ROOT / "kafka/access.json").read_text())   # who may do what in Kafka: the one definition
+
+
+def test_kafka_topics_are_the_ones_the_init_job_creates_and_the_app_uses():
+    import re
+
+    from giodat.config import Settings
+    script = (ROOT / "deploy/k8s/base/init-jobs.yaml").read_text()
+    loop = re.search(r"for t in (.*?); do", script, re.S)
+    assert loop
+    created = set(loop.group(1).replace("\\", " ").split())
+    assert set(KAFKA["topics"]) == created
+    s = Settings()
+    assert set(s.stage_topics) | {s.topics.dlq} <= set(KAFKA["topics"])
+
+
+def test_on_kind_every_kafka_client_logs_in_as_a_user_with_only_its_own_reads():
+    overlay = yaml.safe_load((ROOT / "deploy/k8s/overlays/kind/kustomization.yaml").read_text())
+    logins = {}
+    for p in overlay["patches"]:
+        doc = yaml.safe_load(p["patch"]) if "KAFKA_USERNAME" in p["patch"] else None
+        if doc:
+            env = {e["name"]: e for e in doc["spec"]["template"]["spec"]["containers"][0]["env"]}
+            assert env["KAFKA_SECURITY_PROTOCOL"]["value"] == "SASL_SSL"
+            assert env["KAFKA_BOOTSTRAP"]["value"] == "kafka:9093"
+            assert env["KAFKA_PASSWORD"]["valueFrom"]["secretKeyRef"]["name"] == env["KAFKA_USERNAME"]["value"]
+            logins[doc["metadata"]["name"]] = env["KAFKA_USERNAME"]["value"]
+    assert set(logins.values()) == set(KAFKA["users"])          # every user is someone's, every login has a user
+    # a stage worker reads its own topic only (and the retrier the retry tiers): nobody reads what isn't theirs
+    reads = {u: {a["name"] for a in acls if a["type"] == "topic" and "Read" in a["operations"]}
+             for u, acls in KAFKA["users"].items()}
+    assert reads["giodat-scan"] == {"files.uploaded"} and reads["giodat-relay"] == set()
+    assert reads["giodat-api"] == reads["giodat-api-internal"] == reads["giodat-reconciler"] == set()
+    assert KAFKA["anonymous"] == [{"type": "topic", "name": "seaweedfs_filer", "patternType": "literal",
+                                   "operations": ["Write", "Describe"]}]   # SeaweedFS: its topic, write only

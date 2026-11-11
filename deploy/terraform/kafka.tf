@@ -1,6 +1,6 @@
-# Kafka through the Strimzi operator (DESIGN_LOG 35). The kind overlay deletes the base's StatefulSet and makes its
-# `kafka` Service a name for Strimzi's bootstrap Service, so KAFKA_BOOTSTRAP stays `kafka:9092`; the init-topics Job
-# creates the topics as before.
+# Kafka through the Strimzi operator (DESIGN_LOG 35, 41). The kind overlay deletes the base's StatefulSet and makes its
+# `kafka` Service a name for Strimzi's bootstrap Service. Every client logs in on 9093 (SCRAM over TLS, its own
+# KafkaUser); 9092 is SeaweedFS's alone. Topics are KafkaTopic resources (the overlay drops the init-topics Job).
 
 resource "helm_release" "strimzi_operator" {
   name             = "strimzi"
@@ -13,8 +13,10 @@ resource "helm_release" "strimzi_operator" {
 }
 
 resource "helm_release" "kafka" {
-  name       = "giodat-kafka"
-  chart      = "${path.module}/charts/kafka"                   # our cluster's custom resources (Kafka, KafkaNodePool)
-  namespace  = kubernetes_namespace_v1.giodat.metadata[0].name # its settings: charts/kafka/values.yaml
-  depends_on = [helm_release.strimzi_operator]                 # its CRDs first
+  name      = "giodat-kafka"
+  chart     = "${path.module}/charts/kafka"                   # our cluster's custom resources (Kafka, KafkaNodePool)
+  namespace = kubernetes_namespace_v1.giodat.metadata[0].name # its settings: charts/kafka/values.yaml
+  # who may do what (DESIGN_LOG 41): kafka/access.json, the one definition (compose's turn is next)
+  values     = [yamlencode({ for k, v in jsondecode(file("${path.module}/../../kafka/access.json")) : k => v if k != "_" })]
+  depends_on = [helm_release.strimzi_operator] # its CRDs first
 }

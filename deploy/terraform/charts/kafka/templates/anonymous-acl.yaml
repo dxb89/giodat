@@ -1,0 +1,36 @@
+# The anonymous user's ACLs (kafka/access.json "anonymous": SeaweedFS writing its topic on the 9092 listener).
+# Strimzi's KafkaUser can't be the anonymous user, so this job grants them as giodat-admin; it reruns on every
+# upgrade (idempotent: an ACL added twice stays one).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kafka-anonymous-acl
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 30
+  template:
+    spec:
+      restartPolicy: OnFailure
+      securityContext: {seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: acl
+          image: {{ .Values.image }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: JAAS, valueFrom: {secretKeyRef: {name: giodat-admin, key: sasl.jaas.config}}}
+          command: ["sh", "-c"]
+          args:
+            - |
+              set -e
+              printf 'security.protocol=SASL_SSL\nsasl.mechanism=SCRAM-SHA-512\nssl.truststore.type=PEM\nssl.truststore.location=/ca/ca.crt\n' > /tmp/admin.properties
+              printf 'sasl.jaas.config=%s\n' "$JAAS" >> /tmp/admin.properties
+              {{- range .Values.anonymous }}
+              /opt/kafka/bin/kafka-acls.sh --bootstrap-server {{ $.Values.name }}-kafka-bootstrap:9093 \
+                --command-config /tmp/admin.properties --add --allow-principal User:ANONYMOUS \
+                --{{ .type }} {{ .name | quote }} --resource-pattern-type {{ if eq .patternType "prefix" }}prefixed{{ else }}literal{{ end }}{{ range .operations }} --operation {{ . }}{{ end }}
+              {{- end }}
+          volumeMounts: [{name: ca, mountPath: /ca, readOnly: true}]
+      volumes:
+        - {name: ca, secret: {secretName: {{ .Values.name }}-cluster-ca-cert, items: [{key: ca.crt, path: ca.crt}]}}

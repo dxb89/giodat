@@ -4,7 +4,8 @@
 # (security and TLS on): the base's is deleted, its Service selects ECK's pods, each user's credentials and ECK's CA
 # go to its pods, and ES_URL is https. Postgres is Terraform's CloudNativePG cluster: the base's is deleted, its
 # `postgres` Service is a name for CNPG's `giodat-pg-rw` (DNS alias for a Service IP the operator keeps on the primary). Kafka is
-# Terraform's Strimzi cluster: the base's is deleted, its `kafka` Service is a name for Strimzi's bootstrap Service.
+# Terraform's Strimzi cluster: the base's is deleted, its `kafka` Service is a name for Strimzi's bootstrap Service;
+# each Kafka-using pod logs in on 9093 as its own user (SCRAM, TLS from Strimzi's CA); topics are KafkaTopics.
 #   kubectl kustomize --load-restrictor LoadRestrictionsNone deploy/k8s/overlays/kind     (to look at it)
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -204,6 +205,215 @@ patches:
   - target: {kind: Service, name: kafka}
     patch: |-
       - {op: replace, path: /spec, value: {type: ExternalName, externalName: giodat-kafka-bootstrap.giodat.svc.cluster.local}}
+  - patch: |-
+      $patch: delete
+      apiVersion: batch/v1
+      kind: Job
+      metadata: {name: init-topics, namespace: giodat}
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: api, namespace: giodat}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: api
+                env:
+                  - {name: KAFKA_BOOTSTRAP, value: "kafka:9093"}
+                  - {name: KAFKA_SECURITY_PROTOCOL, value: SASL_SSL}
+                  - {name: KAFKA_USERNAME, value: giodat-api}
+                  - {name: KAFKA_PASSWORD, valueFrom: {secretKeyRef: {name: giodat-api, key: password}}}
+                  - {name: KAFKA_CA_CERT, value: /etc/kafka-ca/ca.crt}
+                volumeMounts: [{name: kafka-ca, mountPath: /etc/kafka-ca, readOnly: true}]
+            volumes: [{name: kafka-ca, secret: {secretName: giodat-cluster-ca-cert, items: [{key: ca.crt, path: ca.crt}]}}]
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: api-internal, namespace: giodat}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: api-internal
+                env:
+                  - {name: KAFKA_BOOTSTRAP, value: "kafka:9093"}
+                  - {name: KAFKA_SECURITY_PROTOCOL, value: SASL_SSL}
+                  - {name: KAFKA_USERNAME, value: giodat-api-internal}
+                  - {name: KAFKA_PASSWORD, valueFrom: {secretKeyRef: {name: giodat-api-internal, key: password}}}
+                  - {name: KAFKA_CA_CERT, value: /etc/kafka-ca/ca.crt}
+                volumeMounts: [{name: kafka-ca, mountPath: /etc/kafka-ca, readOnly: true}]
+            volumes: [{name: kafka-ca, secret: {secretName: giodat-cluster-ca-cert, items: [{key: ca.crt, path: ca.crt}]}}]
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: worker-reconciler, namespace: giodat}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: worker-reconciler
+                env:
+                  - {name: KAFKA_BOOTSTRAP, value: "kafka:9093"}
+                  - {name: KAFKA_SECURITY_PROTOCOL, value: SASL_SSL}
+                  - {name: KAFKA_USERNAME, value: giodat-reconciler}
+                  - {name: KAFKA_PASSWORD, valueFrom: {secretKeyRef: {name: giodat-reconciler, key: password}}}
+                  - {name: KAFKA_CA_CERT, value: /etc/kafka-ca/ca.crt}
+                volumeMounts: [{name: kafka-ca, mountPath: /etc/kafka-ca, readOnly: true}]
+            volumes: [{name: kafka-ca, secret: {secretName: giodat-cluster-ca-cert, items: [{key: ca.crt, path: ca.crt}]}}]
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: worker-relay, namespace: giodat}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: worker-relay
+                env:
+                  - {name: KAFKA_BOOTSTRAP, value: "kafka:9093"}
+                  - {name: KAFKA_SECURITY_PROTOCOL, value: SASL_SSL}
+                  - {name: KAFKA_USERNAME, value: giodat-relay}
+                  - {name: KAFKA_PASSWORD, valueFrom: {secretKeyRef: {name: giodat-relay, key: password}}}
+                  - {name: KAFKA_CA_CERT, value: /etc/kafka-ca/ca.crt}
+                volumeMounts: [{name: kafka-ca, mountPath: /etc/kafka-ca, readOnly: true}]
+            volumes: [{name: kafka-ca, secret: {secretName: giodat-cluster-ca-cert, items: [{key: ca.crt, path: ca.crt}]}}]
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: worker-retrier, namespace: giodat}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: worker-retrier
+                env:
+                  - {name: KAFKA_BOOTSTRAP, value: "kafka:9093"}
+                  - {name: KAFKA_SECURITY_PROTOCOL, value: SASL_SSL}
+                  - {name: KAFKA_USERNAME, value: giodat-retrier}
+                  - {name: KAFKA_PASSWORD, valueFrom: {secretKeyRef: {name: giodat-retrier, key: password}}}
+                  - {name: KAFKA_CA_CERT, value: /etc/kafka-ca/ca.crt}
+                volumeMounts: [{name: kafka-ca, mountPath: /etc/kafka-ca, readOnly: true}]
+            volumes: [{name: kafka-ca, secret: {secretName: giodat-cluster-ca-cert, items: [{key: ca.crt, path: ca.crt}]}}]
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: worker-finalizer, namespace: giodat}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: worker-finalizer
+                env:
+                  - {name: KAFKA_BOOTSTRAP, value: "kafka:9093"}
+                  - {name: KAFKA_SECURITY_PROTOCOL, value: SASL_SSL}
+                  - {name: KAFKA_USERNAME, value: giodat-finalizer}
+                  - {name: KAFKA_PASSWORD, valueFrom: {secretKeyRef: {name: giodat-finalizer, key: password}}}
+                  - {name: KAFKA_CA_CERT, value: /etc/kafka-ca/ca.crt}
+                volumeMounts: [{name: kafka-ca, mountPath: /etc/kafka-ca, readOnly: true}]
+            volumes: [{name: kafka-ca, secret: {secretName: giodat-cluster-ca-cert, items: [{key: ca.crt, path: ca.crt}]}}]
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: worker-scan, namespace: giodat}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: worker-scan
+                env:
+                  - {name: KAFKA_BOOTSTRAP, value: "kafka:9093"}
+                  - {name: KAFKA_SECURITY_PROTOCOL, value: SASL_SSL}
+                  - {name: KAFKA_USERNAME, value: giodat-scan}
+                  - {name: KAFKA_PASSWORD, valueFrom: {secretKeyRef: {name: giodat-scan, key: password}}}
+                  - {name: KAFKA_CA_CERT, value: /etc/kafka-ca/ca.crt}
+                volumeMounts: [{name: kafka-ca, mountPath: /etc/kafka-ca, readOnly: true}]
+            volumes: [{name: kafka-ca, secret: {secretName: giodat-cluster-ca-cert, items: [{key: ca.crt, path: ca.crt}]}}]
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: worker-extract, namespace: giodat}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: worker-extract
+                env:
+                  - {name: KAFKA_BOOTSTRAP, value: "kafka:9093"}
+                  - {name: KAFKA_SECURITY_PROTOCOL, value: SASL_SSL}
+                  - {name: KAFKA_USERNAME, value: giodat-extract}
+                  - {name: KAFKA_PASSWORD, valueFrom: {secretKeyRef: {name: giodat-extract, key: password}}}
+                  - {name: KAFKA_CA_CERT, value: /etc/kafka-ca/ca.crt}
+                volumeMounts: [{name: kafka-ca, mountPath: /etc/kafka-ca, readOnly: true}]
+            volumes: [{name: kafka-ca, secret: {secretName: giodat-cluster-ca-cert, items: [{key: ca.crt, path: ca.crt}]}}]
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: worker-index, namespace: giodat}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: worker-index
+                env:
+                  - {name: KAFKA_BOOTSTRAP, value: "kafka:9093"}
+                  - {name: KAFKA_SECURITY_PROTOCOL, value: SASL_SSL}
+                  - {name: KAFKA_USERNAME, value: giodat-index}
+                  - {name: KAFKA_PASSWORD, valueFrom: {secretKeyRef: {name: giodat-index, key: password}}}
+                  - {name: KAFKA_CA_CERT, value: /etc/kafka-ca/ca.crt}
+                volumeMounts: [{name: kafka-ca, mountPath: /etc/kafka-ca, readOnly: true}]
+            volumes: [{name: kafka-ca, secret: {secretName: giodat-cluster-ca-cert, items: [{key: ca.crt, path: ca.crt}]}}]
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: worker-deleter, namespace: giodat}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: worker-deleter
+                env:
+                  - {name: KAFKA_BOOTSTRAP, value: "kafka:9093"}
+                  - {name: KAFKA_SECURITY_PROTOCOL, value: SASL_SSL}
+                  - {name: KAFKA_USERNAME, value: giodat-deleter}
+                  - {name: KAFKA_PASSWORD, valueFrom: {secretKeyRef: {name: giodat-deleter, key: password}}}
+                  - {name: KAFKA_CA_CERT, value: /etc/kafka-ca/ca.crt}
+                volumeMounts: [{name: kafka-ca, mountPath: /etc/kafka-ca, readOnly: true}]
+            volumes: [{name: kafka-ca, secret: {secretName: giodat-cluster-ca-cert, items: [{key: ca.crt, path: ca.crt}]}}]
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: worker-acl, namespace: giodat}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: worker-acl
+                env:
+                  - {name: KAFKA_BOOTSTRAP, value: "kafka:9093"}
+                  - {name: KAFKA_SECURITY_PROTOCOL, value: SASL_SSL}
+                  - {name: KAFKA_USERNAME, value: giodat-acl}
+                  - {name: KAFKA_PASSWORD, valueFrom: {secretKeyRef: {name: giodat-acl, key: password}}}
+                  - {name: KAFKA_CA_CERT, value: /etc/kafka-ca/ca.crt}
+                volumeMounts: [{name: kafka-ca, mountPath: /etc/kafka-ca, readOnly: true}]
+            volumes: [{name: kafka-ca, secret: {secretName: giodat-cluster-ca-cert, items: [{key: ca.crt, path: ca.crt}]}}]
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: s3-event-adapter, namespace: giodat}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: adapter
+                env:
+                  - {name: KAFKA_BOOTSTRAP, value: "kafka:9093"}
+                  - {name: KAFKA_SECURITY_PROTOCOL, value: SASL_SSL}
+                  - {name: KAFKA_USERNAME, value: giodat-adapter}
+                  - {name: KAFKA_PASSWORD, valueFrom: {secretKeyRef: {name: giodat-adapter, key: password}}}
+                  - {name: KAFKA_CA_CERT, value: /etc/kafka-ca/ca.crt}
+                volumeMounts: [{name: kafka-ca, mountPath: /etc/kafka-ca, readOnly: true}]
+            volumes: [{name: kafka-ca, secret: {secretName: giodat-cluster-ca-cert, items: [{key: ca.crt, path: ca.crt}]}}]
   - target: {kind: Ingress, name: public}
     patch: |-
       - {op: replace, path: /spec/ingressClassName, value: traefik}

@@ -1,0 +1,423 @@
+{
+ "_": "Who may do what in Kafka: the one definition (the kind lab's Strimzi KafkaUsers; compose next). DESIGN_LOG 41.",
+ "topics": [
+  "seaweedfs_filer",
+  "s3-events",
+  "files.uploaded",
+  "files.scanned",
+  "files.extracted",
+  "files.deleted",
+  "files.acl",
+  "files.dlq",
+  "files.retry.10s",
+  "files.retry.1m",
+  "files.retry.3m",
+  "files.retry.30s",
+  "files.retry.2m",
+  "files.retry.10m"
+ ],
+ "anonymous": [
+  {
+   "type": "topic",
+   "name": "seaweedfs_filer",
+   "patternType": "literal",
+   "operations": [
+    "Write",
+    "Describe"
+   ]
+  }
+ ],
+ "users": {
+  "giodat-acl": [
+   {
+    "type": "topic",
+    "name": "files.acl",
+    "patternType": "literal",
+    "operations": [
+     "Read",
+     "Describe"
+    ]
+   },
+   {
+    "type": "group",
+    "name": "giodat-acl",
+    "patternType": "literal",
+    "operations": [
+     "Read"
+    ]
+   },
+   {
+    "type": "topic",
+    "name": "files.retry.",
+    "patternType": "prefix",
+    "operations": [
+     "Write",
+     "Describe"
+    ]
+   },
+   {
+    "type": "topic",
+    "name": "files.dlq",
+    "patternType": "literal",
+    "operations": [
+     "Write",
+     "Describe"
+    ]
+   }
+  ],
+  "giodat-adapter": [
+   {
+    "type": "topic",
+    "name": "seaweedfs_filer",
+    "patternType": "literal",
+    "operations": [
+     "Read",
+     "Describe"
+    ]
+   },
+   {
+    "type": "group",
+    "name": "s3-event-adapter",
+    "patternType": "literal",
+    "operations": [
+     "Read"
+    ]
+   },
+   {
+    "type": "topic",
+    "name": "s3-events",
+    "patternType": "literal",
+    "operations": [
+     "Write",
+     "Describe"
+    ]
+   }
+  ],
+  "giodat-api": [],
+  "giodat-api-internal": [],
+  "giodat-deleter": [
+   {
+    "type": "topic",
+    "name": "files.deleted",
+    "patternType": "literal",
+    "operations": [
+     "Read",
+     "Describe"
+    ]
+   },
+   {
+    "type": "group",
+    "name": "giodat-deleter",
+    "patternType": "literal",
+    "operations": [
+     "Read"
+    ]
+   },
+   {
+    "type": "topic",
+    "name": "files.retry.",
+    "patternType": "prefix",
+    "operations": [
+     "Write",
+     "Describe"
+    ]
+   },
+   {
+    "type": "topic",
+    "name": "files.dlq",
+    "patternType": "literal",
+    "operations": [
+     "Write",
+     "Describe"
+    ]
+   }
+  ],
+  "giodat-extract": [
+   {
+    "type": "topic",
+    "name": "files.scanned",
+    "patternType": "literal",
+    "operations": [
+     "Read",
+     "Describe"
+    ]
+   },
+   {
+    "type": "group",
+    "name": "giodat-extract",
+    "patternType": "literal",
+    "operations": [
+     "Read"
+    ]
+   },
+   {
+    "type": "topic",
+    "name": "files.retry.",
+    "patternType": "prefix",
+    "operations": [
+     "Write",
+     "Describe"
+    ]
+   },
+   {
+    "type": "topic",
+    "name": "files.dlq",
+    "patternType": "literal",
+    "operations": [
+     "Write",
+     "Describe"
+    ]
+   }
+  ],
+  "giodat-finalizer": [
+   {
+    "type": "topic",
+    "name": "s3-events",
+    "patternType": "literal",
+    "operations": [
+     "Read",
+     "Describe"
+    ]
+   },
+   {
+    "type": "group",
+    "name": "giodat-finalizer",
+    "patternType": "literal",
+    "operations": [
+     "Read"
+    ]
+   },
+   {
+    "type": "topic",
+    "name": "files.retry.",
+    "patternType": "prefix",
+    "operations": [
+     "Write",
+     "Describe"
+    ]
+   },
+   {
+    "type": "topic",
+    "name": "files.dlq",
+    "patternType": "literal",
+    "operations": [
+     "Write",
+     "Describe"
+    ]
+   }
+  ],
+  "giodat-index": [
+   {
+    "type": "topic",
+    "name": "files.extracted",
+    "patternType": "literal",
+    "operations": [
+     "Read",
+     "Describe"
+    ]
+   },
+   {
+    "type": "group",
+    "name": "giodat-index",
+    "patternType": "literal",
+    "operations": [
+     "Read"
+    ]
+   },
+   {
+    "type": "topic",
+    "name": "files.retry.",
+    "patternType": "prefix",
+    "operations": [
+     "Write",
+     "Describe"
+    ]
+   },
+   {
+    "type": "topic",
+    "name": "files.dlq",
+    "patternType": "literal",
+    "operations": [
+     "Write",
+     "Describe"
+    ]
+   }
+  ],
+  "giodat-reconciler": [],
+  "giodat-relay": [
+   {
+    "type": "topic",
+    "name": "files.acl",
+    "patternType": "literal",
+    "operations": [
+     "Write",
+     "Describe"
+    ]
+   },
+   {
+    "type": "topic",
+    "name": "files.deleted",
+    "patternType": "literal",
+    "operations": [
+     "Write",
+     "Describe"
+    ]
+   },
+   {
+    "type": "topic",
+    "name": "files.extracted",
+    "patternType": "literal",
+    "operations": [
+     "Write",
+     "Describe"
+    ]
+   },
+   {
+    "type": "topic",
+    "name": "files.scanned",
+    "patternType": "literal",
+    "operations": [
+     "Write",
+     "Describe"
+    ]
+   },
+   {
+    "type": "topic",
+    "name": "files.uploaded",
+    "patternType": "literal",
+    "operations": [
+     "Write",
+     "Describe"
+    ]
+   },
+   {
+    "type": "topic",
+    "name": "s3-events",
+    "patternType": "literal",
+    "operations": [
+     "Write",
+     "Describe"
+    ]
+   }
+  ],
+  "giodat-retrier": [
+   {
+    "type": "topic",
+    "name": "files.retry.",
+    "patternType": "prefix",
+    "operations": [
+     "Read",
+     "Describe"
+    ]
+   },
+   {
+    "type": "group",
+    "name": "giodat-retrier",
+    "patternType": "literal",
+    "operations": [
+     "Read"
+    ]
+   },
+   {
+    "type": "topic",
+    "name": "files.acl",
+    "patternType": "literal",
+    "operations": [
+     "Write",
+     "Describe"
+    ]
+   },
+   {
+    "type": "topic",
+    "name": "files.deleted",
+    "patternType": "literal",
+    "operations": [
+     "Write",
+     "Describe"
+    ]
+   },
+   {
+    "type": "topic",
+    "name": "files.extracted",
+    "patternType": "literal",
+    "operations": [
+     "Write",
+     "Describe"
+    ]
+   },
+   {
+    "type": "topic",
+    "name": "files.scanned",
+    "patternType": "literal",
+    "operations": [
+     "Write",
+     "Describe"
+    ]
+   },
+   {
+    "type": "topic",
+    "name": "files.uploaded",
+    "patternType": "literal",
+    "operations": [
+     "Write",
+     "Describe"
+    ]
+   },
+   {
+    "type": "topic",
+    "name": "s3-events",
+    "patternType": "literal",
+    "operations": [
+     "Write",
+     "Describe"
+    ]
+   },
+   {
+    "type": "topic",
+    "name": "files.dlq",
+    "patternType": "literal",
+    "operations": [
+     "Write",
+     "Describe"
+    ]
+   }
+  ],
+  "giodat-scan": [
+   {
+    "type": "topic",
+    "name": "files.uploaded",
+    "patternType": "literal",
+    "operations": [
+     "Read",
+     "Describe"
+    ]
+   },
+   {
+    "type": "group",
+    "name": "giodat-scan",
+    "patternType": "literal",
+    "operations": [
+     "Read"
+    ]
+   },
+   {
+    "type": "topic",
+    "name": "files.retry.",
+    "patternType": "prefix",
+    "operations": [
+     "Write",
+     "Describe"
+    ]
+   },
+   {
+    "type": "topic",
+    "name": "files.dlq",
+    "patternType": "literal",
+    "operations": [
+     "Write",
+     "Describe"
+    ]
+   }
+  ]
+ }
+}

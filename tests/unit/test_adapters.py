@@ -393,12 +393,28 @@ def test_kafka_clients_get_the_security_settings(monkeypatch):
 
         def subscribe(self, *a, **k):
             pass
-    monkeypatch.setitem(sys.modules, "confluent_kafka", types.SimpleNamespace(Producer=Fake, Consumer=Fake))
+        def produce(self, *a, **k):
+            pass
+
+        def poll(self, *a):
+            pass
+
+        def list_topics(self, timeout):
+            seen.append("metadata")
+    admin = types.SimpleNamespace(AdminClient=Fake)
+    kafka = types.SimpleNamespace(Producer=Fake, Consumer=Fake, admin=admin)
+    monkeypatch.setitem(sys.modules, "confluent_kafka", kafka)
+    monkeypatch.setitem(sys.modules, "confluent_kafka.admin", admin)
     from giodat.adapters.kafka import KafkaConsumer, KafkaPublisher
     security = {"security.protocol": "SASL_SSL", "sasl.username": "giodat-scan"}
-    KafkaPublisher("kafka:9093", security)
+    pub = KafkaPublisher("kafka:9093", security)
+    pub.ping(1)                          # a ping makes no producer: no idempotence PID, no write rights needed
+    assert seen[-1] == "metadata" and not any(isinstance(c, dict) and c.get("enable.idempotence") for c in seen)
+    pub.publish("files.dlq", "k", {})    # the producer comes with the first publish
+    assert any(isinstance(c, dict) and c.get("enable.idempotence") for c in seen)
     KafkaConsumer("kafka:9093", "giodat-scan", ["files.uploaded"], security=security)
-    assert all(conf["security.protocol"] == "SASL_SSL" and conf["sasl.username"] == "giodat-scan" for conf in seen)
+    assert all(conf["security.protocol"] == "SASL_SSL" and conf["sasl.username"] == "giodat-scan"
+               for conf in seen if isinstance(conf, dict))
 
 
 def test_es_bulk_ndjson():

@@ -19,17 +19,29 @@ log = logging.getLogger(__name__)
 
 class KafkaPublisher:
     def __init__(self, bootstrap: str, security: Optional[dict[str, str]] = None):
-        from confluent_kafka import Producer
-
-        self.producer = Producer({
+        self.conf: dict[str, Any] = {
             **(security or {}),   # this service's login and the brokers' CA (Settings.kafka_client_config)
             "bootstrap.servers": bootstrap,
-            "enable.idempotence": True,  # no duplicates from producer retries
-            "acks": "all",
-            "linger.ms": 5,
-            "message.timeout.ms": 30_000,  # fail delivery instead of retrying forever
-        })
+        }
+        self._producer: Any = None
+        self._admin: Any = None
         self._errors: list[str] = []
+
+    @property
+    def producer(self) -> Any:
+        """Made at the first publish: an idempotent producer asks the brokers for a producer id, which needs write
+        rights; a process that only pings (the APIs, the reconciler) never makes one."""
+        if self._producer is None:
+            from confluent_kafka import Producer
+
+            self._producer = Producer({
+                **self.conf,
+                "enable.idempotence": True,  # no duplicates from producer retries
+                "acks": "all",
+                "linger.ms": 5,
+                "message.timeout.ms": 30_000,  # fail delivery instead of retrying forever
+            })
+        return self._producer
 
     def _on_delivery(self, err: Optional[KafkaError], msg: KafkaMessage) -> None:
         if err is not None:
@@ -41,11 +53,17 @@ class KafkaPublisher:
         self.producer.poll(0)
 
     def ping(self, timeout: float) -> None:
-        """Readiness: a broker answers a metadata request."""
-        self.producer.list_topics(timeout=timeout)
+        """Readiness: a broker answers a metadata request (an admin client: no producer, no rights needed)."""
+        if self._admin is None:
+            from confluent_kafka.admin import AdminClient
+
+            self._admin = AdminClient(self.conf)
+        self._admin.list_topics(timeout=timeout)
 
     def flush(self) -> None:
-        remaining = self.producer.flush(30)
+        if self._producer is None:
+            return   # nothing published
+        remaining = self._producer.flush(30)
         if remaining or self._errors:
             errors, self._errors = self._errors, []
             raise RuntimeError(f"kafka delivery failed: remaining={remaining} errors={errors[:3]}")

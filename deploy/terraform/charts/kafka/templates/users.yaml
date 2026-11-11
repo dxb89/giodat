@@ -1,0 +1,29 @@
+# One user per service (kafka/access.json): a SCRAM password the user operator generates into a Secret of the same
+# name (key: password), and ACLs allowing only that service's topics and consumer group
+{{- range $user, $acls := .Values.users }}
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: {{ $user }}
+  labels: {strimzi.io/cluster: {{ $.Values.name }}}
+spec:
+  authentication: {type: scram-sha-512}
+  authorization:
+    type: simple
+    acls:
+{{- if not $acls }} []{{- end }}
+{{- range $acls }}
+      - resource: {type: {{ .type }}, name: {{ .name | quote }}, patternType: {{ .patternType }}}
+        operations: {{ toJson .operations }}
+{{- end }}
+{{- end }}
+---
+# the superuser for the anonymous ACL job below (and nothing else)
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: giodat-admin
+  labels: {strimzi.io/cluster: {{ .Values.name }}}
+spec:
+  authentication: {type: scram-sha-512}
