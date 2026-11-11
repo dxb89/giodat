@@ -82,7 +82,9 @@ security on (DESIGN_LOG 33): one user per job, checked (no password 401; each us
 the stack tests pass, `reindex` works as the admin user. TLS on its HTTP since (ECK's CA, `ES_CA_CERT`): plain
 HTTP and an untrusted CA refused, the stack tests and `reindex` pass over it. Compose's Elasticsearch has security
 on too (plain HTTP; the users and roles from the same `es/roles.json`, created by `init-es`): no password 401, each
-user refused outside its job (compose's stack tests, and so `e2e.yml`, run with it). The kind lab: practice, not
+user refused outside its job (compose's stack tests, and so `e2e.yml`, run with it). Postgres through CloudNativePG
+on the kind lab (DESIGN_LOG 34): a primary and a replica; the stack tests pass; failover measured (a graceful pod
+delete 183 s, a crash 20 s; data intact, the API recovered by itself). The kind lab: practice, not
 production; not in CI.
 `e2e.yml` green (2026-11-06, `2079f95`, run by hand): API e2e 30, web 13, admin 5, about 9 minutes. It runs on a
 second runner in host mode (label `vm-host`, `~/gitea/host-runner`, a user service with the VM's uv and Node),
@@ -149,7 +151,7 @@ version); there is no "unlimited" value.
 ### Tasks
 
 - **Terraform on kind, next steps (DESIGN_LOG 32):** the shared services through operators or official charts, as
-  agreed: Postgres through CloudNativePG, Kafka through Strimzi; Redis and SeaweedFS after. Remote state (a local S3
+  agreed: Kafka through Strimzi; Redis and SeaweedFS after. Postgres backups (CNPG, to the object store). Remote state (a local S3
   bucket).
 - **Production deployment config (not started; target platform undecided: Kubernetes/Helm, ECS, …):** the repo
   has only the dev compose file and the untested `deploy/edge-nginx.conf`. Needed: manifests per service carrying the

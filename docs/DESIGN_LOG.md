@@ -557,4 +557,13 @@ points the client at it (checked at start; verification is never switched off). 
 (plain HTTP, dev passwords): `init-es` creates the roles from `es/roles.json`, the file Terraform reads too, and the
 users; one definition of who may do what.
 
+## 34. Postgres through CloudNativePG on the kind lab (2026-11-11)
+
+With the user (the agreed operators, one at a time): a primary and a streaming replica, promoted by the operator,
+instead of one StatefulSet. The overlay re-points the `postgres` Service at the primary (`cnpg.io/instanceRole`), so
+connection strings stay; `migrate` keeps running as the owner (CNPG's superuser access: migration 011 creates
+`giodat_app`), the services keep their own login. The lab's database started over (stack-test data; the user
+agreed) rather than a dump and restore. Learned: a graceful delete of the primary waits for its clients up to
+`smartShutdownTimeout` (180 s) before the replica takes over; a crash fails over in about 20 s. Backups next.
+
 ## Known gaps (see docs/STATUS.md)

@@ -2,7 +2,8 @@
 # credential (from TF_VAR_*), so they're deleted here (the storage identities too: the base generates them from
 # seaweedfs/s3.json's dev keys); the Ingress uses Terraform's Traefik. Elasticsearch is Terraform's ECK cluster
 # (security and TLS on): the base's is deleted, its Service selects ECK's pods, each user's credentials and ECK's CA
-# go to its pods, and ES_URL is https.
+# go to its pods, and ES_URL is https. Postgres is Terraform's CloudNativePG cluster: the base's is deleted, its
+# `postgres` Service selects the current primary.
 #   kubectl kustomize --load-restrictor LoadRestrictionsNone deploy/k8s/overlays/kind     (to look at it)
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -186,6 +187,14 @@ patches:
   - target: {kind: ConfigMap, name: app-config}
     patch: |-
       - {op: replace, path: /data/ES_URL, value: "https://elasticsearch:9200"}
+  - patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: postgres, namespace: giodat}
+  - target: {kind: Service, name: postgres}
+    patch: |-
+      - {op: replace, path: /spec/selector, value: {cnpg.io/cluster: giodat-pg, cnpg.io/instanceRole: primary}}
   - target: {kind: Ingress, name: public}
     patch: |-
       - {op: replace, path: /spec/ingressClassName, value: traefik}

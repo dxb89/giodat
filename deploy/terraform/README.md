@@ -8,7 +8,8 @@ explains the manifests themselves (written for minikube, the cluster before this
 |---|---|---|
 | The cluster | the kind CLI (production: an infra layer, EKS etc.) | `kind.yaml` |
 | Namespace, every credential (database, tokens, sessions, storage keys), ingress controller (Traefik) | Terraform | `main.tf`, `variables.tf` |
-| Elasticsearch: the ECK operator, the cluster (security on), one user per job | Terraform (Elastic's charts) | `elasticsearch.tf` |
+| Elasticsearch: the ECK operator, the cluster (security and TLS on), one user per job | Terraform (Elastic's charts) | `elasticsearch.tf` |
+| Postgres: the CloudNativePG operator, a primary and a replica | Terraform (CloudNativePG's charts) | `postgres.tf` |
 | The app (every Deployment, StatefulSet, Job, the Ingress, the extractor's NetworkPolicy) | Kustomize, applied by Terraform | `deploy/k8s/base` via `deploy/k8s/overlays/kind` |
 
 ## Up (verified 2026-11-11)
@@ -110,6 +111,28 @@ kubectl -n giodat get secret es-user-admin -o jsonpath='{.data.password}' | base
   sh -c 'read -r P; ES_USERNAME=giodat-admin ES_PASSWORD="$P" exec python -m giodat reindex --into chunks-v2 --swap'
 ```
 
+## Postgres through CloudNativePG (2026-11-11)
+
+The CloudNativePG operator runs `giodat-pg`: Postgres 16 (compose's major version), a primary and a streaming
+replica; it promotes the replica when the primary goes. The overlay deletes the base's StatefulSet and points the
+`postgres` Service at whichever instance is primary (`cnpg.io/instanceRole: primary`), so every `DATABASE_URL`
+stays. `migrate` still runs as the owner (`postgres`, CNPG's superuser access, the password from
+`TF_VAR_postgres_password`); the services log in as `giodat` (db-login Job, member of `giodat_app`). Backups (base
+backups + WAL to the object store) are a later step.
+
+```bash
+kubectl -n giodat get cluster.postgresql.cnpg.io giodat-pg      # instances, ready, the current primary
+kubectl -n giodat exec giodat-pg-1 -c postgres -- psql -U postgres -d search -c 'select pg_is_in_recovery()'
+```
+
+**Failover, measured 2026-11-11** (39 files before and after, the API recovering by itself, the stack tests green
+after):
+- `kubectl delete pod <primary>` (graceful): the replica took over after **183 s**. Postgres's smart shutdown waits
+  for its clients to disconnect, up to CNPG's `smartShutdownTimeout` (180 s); the app's pool keeps its connections.
+- `kubectl delete pod <primary> --grace-period=0 --force` (a crash): **20 s**, the API ready after 32 s.
+
+A planned move is `kubectl cnpg promote` (the plugin) or a switchover, not a pod delete.
+
 ## The tools
 
 In `~/.local/bin`, each downloaded as its release file and checked against the publisher's SHA-256 list before
@@ -162,5 +185,4 @@ kind delete cluster --name lab               # everything, including the data
 
 ## Next practice steps
 
-The other shared services through operators: Postgres
-(CloudNativePG), Kafka (Strimzi). Then remote state (a local S3 bucket), and Argo CD for the app.
+The other shared services through operators: Kafka (Strimzi). Postgres backups to the object store. Then remote state (a local S3 bucket), and Argo CD for the app.

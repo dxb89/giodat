@@ -110,7 +110,7 @@ locals {
 resource "kustomization_resource" "p0" {
   for_each   = local.app.ids_prio[0]
   manifest   = local.app.manifests[each.value]
-  depends_on = [kubernetes_secret_v1.postgres_owner, kubernetes_secret_v1.app_db, kubernetes_secret_v1.api_auth, kubernetes_secret_v1.web_auth, kubernetes_secret_v1.storage_keys, kubernetes_secret_v1.es_user, helm_release.elasticsearch]
+  depends_on = [kubernetes_secret_v1.postgres_owner, kubernetes_secret_v1.app_db, kubernetes_secret_v1.api_auth, kubernetes_secret_v1.web_auth, kubernetes_secret_v1.storage_keys, kubernetes_secret_v1.es_user, helm_release.elasticsearch, helm_release.postgres]
 }
 
 resource "kustomization_resource" "p1" {
