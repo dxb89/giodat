@@ -736,6 +736,10 @@ a row whose month doesn't exist yet, so a missed housekeeping run can't fail an 
 those rows in. Inserts and queries are unchanged, so the running release works on the new schema (invariant 16); the
 memory store has no partitions and answers the same. The migration copies the rows in its transaction (fine at this
 size; at production size: attach the old table as one partition and move it month by month). Not done: keeping
-search/question events apart from security events (the review's option): same retention today, no reason yet.
+search/question events apart from security events (the review's option): same retention today, no reason yet. Fixed
+by 014 after the review: the month arithmetic followed the session's time zone (a non-UTC server or session would
+have made months with gaps or overlaps); the functions now run in UTC. Dropping a month locks the parent table, so
+audit writes (and the fail-closed reads behind them) can wait up to the 2 s lock_timeout once a month; two runs at
+once: the loser errors, housekeeping logs it and retries next run.
 
 ## Known gaps (see docs/STATUS.md)

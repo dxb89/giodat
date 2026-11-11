@@ -357,3 +357,27 @@ def test_audit_months_are_dropped_whole_and_come_back_with_rows_written_meanwhil
         conn.execute("SELECT audit_month_partition(now())")
     with repo.pool.connection() as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
         conn.execute("UPDATE audit_events SET action = 'x'")
+
+
+def test_audit_months_are_utc_calendar_months_whatever_the_sessions_time_zone(pg_repo, pg_admin):
+    # month arithmetic on timestamptz follows the session's TimeZone: from New York, "+1 month" from 1 March 00:00 UTC
+    # lands on 28 March 23:00 UTC (gaps between months, or an overlap that fails the next CREATE)
+    import calendar
+    import re
+    import time
+    pg_admin.execute("SELECT audit_partitions_drop_before(%s)", (time.time() + 400 * 86400,))   # no months left
+    pg_admin.execute("SET timezone = 'America/New_York'")
+    try:
+        pg_admin.execute("SELECT audit_partitions_ensure(2)")
+    finally:
+        pg_admin.execute("RESET timezone")
+    bounds = sorted(tuple(float(x) for x in re.findall(r"'?([0-9.e+-]+)'?\)", b)) for (b,) in pg_admin.execute(
+        "SELECT pg_get_expr(c.relpartbound, c.oid) FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid "
+        "WHERE i.inhparent = 'audit_events'::regclass AND c.relname <> 'audit_events_default'").fetchall())
+    assert len(bounds) == 3
+    for lo, hi in bounds:
+        start = time.gmtime(lo)
+        assert (start.tm_mday, start.tm_hour, start.tm_min) == (1, 0, 0), time.asctime(start)
+        days = calendar.monthrange(start.tm_year, start.tm_mon)[1]
+        assert hi - lo == days * 86400
+    assert all(a[1] == b[0] for a, b in zip(bounds, bounds[1:], strict=False))     # no gaps between months
