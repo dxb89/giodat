@@ -132,6 +132,32 @@
     ]
    }
   ],
+  "giodat-exporter": [
+   {
+    "type": "cluster",
+    "name": "kafka-cluster",
+    "patternType": "literal",
+    "operations": [
+     "Describe"
+    ]
+   },
+   {
+    "type": "topic",
+    "name": "*",
+    "patternType": "literal",
+    "operations": [
+     "Describe"
+    ]
+   },
+   {
+    "type": "group",
+    "name": "*",
+    "patternType": "literal",
+    "operations": [
+     "Describe"
+    ]
+   }
+  ],
   "giodat-extract": [
    {
     "type": "topic",

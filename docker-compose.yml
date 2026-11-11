@@ -67,7 +67,7 @@ x-app: &app
       condition: service_healthy
     redis:
       condition: service_healthy
-    init-topics:
+    kafka-setup:
       condition: service_completed_successfully
     init-buckets:
       condition: service_completed_successfully
@@ -95,6 +95,11 @@ x-api-env: &api-env
   ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
   ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-sonnet-5-5}
 
+# Kafka: a service that uses it logs in as its own user (kafka/access.json; its password set by kafka-setup)
+x-kafka-login: &kafka-login
+  KAFKA_BOOTSTRAP: kafka:9094
+  KAFKA_SECURITY_PROTOCOL: SASL_PLAINTEXT
+
 services:
   kafka:
     image: apache/kafka:3.8.0
@@ -103,10 +108,28 @@ services:
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
-      KAFKA_LISTENERS: INTERNAL://:9092,EXTERNAL://:19092,CONTROLLER://:9093
-      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:19092
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
-      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      # Every service logs in as its own user (SCRAM) on CLIENT (kafka:9094; EXTERNAL from the host), its ACLs from
+      # kafka/access.json (kafka-setup). FILER (9092): SeaweedFS alone (it can't log in), where the anonymous user may
+      # only write seaweedfs_filer. CONTROLLER and BROKER (the broker's own traffic, the setup) log in as `admin`
+      # (SASL PLAIN, a static dev password): never anonymous, which would make the FILER port a superuser.
+      KAFKA_LISTENERS: FILER://:9092,CONTROLLER://:9093,CLIENT://:9094,BROKER://:9095,EXTERNAL://:19092
+      KAFKA_ADVERTISED_LISTENERS: FILER://kafka:9092,CLIENT://kafka:9094,BROKER://kafka:9095,EXTERNAL://localhost:19092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: FILER:PLAINTEXT,CONTROLLER:SASL_PLAINTEXT,CLIENT:SASL_PLAINTEXT,BROKER:SASL_PLAINTEXT,EXTERNAL:SASL_PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: BROKER
+      KAFKA_SASL_MECHANISM_INTER_BROKER_PROTOCOL: PLAIN
+      KAFKA_SASL_MECHANISM_CONTROLLER_PROTOCOL: PLAIN
+      KAFKA_LISTENER_NAME_CONTROLLER_SASL_ENABLED_MECHANISMS: PLAIN
+      KAFKA_LISTENER_NAME_CONTROLLER_PLAIN_SASL_JAAS_CONFIG: &kafka-admin-jaas >-
+        org.apache.kafka.common.security.plain.PlainLoginModule required
+        username="admin" password="dev-kafka-admin-password" user_admin="dev-kafka-admin-password";
+      KAFKA_LISTENER_NAME_BROKER_SASL_ENABLED_MECHANISMS: PLAIN
+      KAFKA_LISTENER_NAME_BROKER_PLAIN_SASL_JAAS_CONFIG: *kafka-admin-jaas
+      KAFKA_LISTENER_NAME_CLIENT_SASL_ENABLED_MECHANISMS: SCRAM-SHA-512
+      KAFKA_LISTENER_NAME_CLIENT_SCRAM___SHA___512_SASL_JAAS_CONFIG: &scram-jaas org.apache.kafka.common.security.scram.ScramLoginModule required;
+      KAFKA_LISTENER_NAME_EXTERNAL_SASL_ENABLED_MECHANISMS: SCRAM-SHA-512
+      KAFKA_LISTENER_NAME_EXTERNAL_SCRAM___SHA___512_SASL_JAAS_CONFIG: *scram-jaas
+      KAFKA_AUTHORIZER_CLASS_NAME: org.apache.kafka.metadata.authorizer.StandardAuthorizer
+      KAFKA_SUPER_USERS: User:admin
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
@@ -121,18 +144,34 @@ services:
       timeout: 10s
       retries: 30
 
-  init-topics:
-    image: apache/kafka:3.8.0
+  # Kafka's topics, a SCRAM user per service and their ACLs, from kafka/access.json (the kind lab's Strimzi reads the
+  # same file); as the admin, on the broker's own listener. Idempotent: every `up` runs it. Dev passwords.
+  kafka-setup:
+    <<: *app
+    restart: "no"
+    command: ["python", "/setup/kafka_setup.py", "/setup/access.json"]
+    volumes:
+      - ./deploy/kafka_setup.py:/setup/kafka_setup.py:ro
+      - ./kafka/access.json:/setup/access.json:ro
+    environment:
+      KAFKA_ADMIN_BOOTSTRAP: kafka:9095
+      KAFKA_ADMIN_PASSWORD: dev-kafka-admin-password
+      KAFKA_PW_API: &kafka-api-pw dev-kafka-api-password
+      KAFKA_PW_API_INTERNAL: &kafka-api-internal-pw dev-kafka-api-internal-password
+      KAFKA_PW_RECONCILER: &kafka-reconciler-pw dev-kafka-reconciler-password
+      KAFKA_PW_RELAY: &kafka-relay-pw dev-kafka-relay-password
+      KAFKA_PW_RETRIER: &kafka-retrier-pw dev-kafka-retrier-password
+      KAFKA_PW_FINALIZER: &kafka-finalizer-pw dev-kafka-finalizer-password
+      KAFKA_PW_SCAN: &kafka-scan-pw dev-kafka-scan-password
+      KAFKA_PW_EXTRACT: &kafka-extract-pw dev-kafka-extract-password
+      KAFKA_PW_INDEX: &kafka-index-pw dev-kafka-index-password
+      KAFKA_PW_DELETER: &kafka-deleter-pw dev-kafka-deleter-password
+      KAFKA_PW_ACL: &kafka-acl-pw dev-kafka-acl-password
+      KAFKA_PW_ADAPTER: &kafka-adapter-pw dev-kafka-adapter-password
+      KAFKA_PW_EXPORTER: &kafka-exporter-pw dev-kafka-exporter-password
     depends_on:
       kafka:
         condition: service_healthy
-    entrypoint: ["/bin/sh", "-c"]
-    command:
-      - |
-        for t in seaweedfs_filer s3-events files.uploaded files.scanned files.extracted files.deleted files.acl files.dlq \
-                 files.retry.10s files.retry.1m files.retry.3m files.retry.30s files.retry.2m files.retry.10m; do
-          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic $$t --partitions 3 --replication-factor 1
-        done
 
   seaweedfs:
     image: chrislusf/seaweedfs:latest
@@ -146,7 +185,7 @@ services:
       - ./seaweedfs/notification.toml:/etc/seaweedfs/notification.toml:ro
       - seaweed-data:/data
     depends_on:
-      init-topics:
+      kafka-setup:
         condition: service_completed_successfully
 
   init-buckets:
@@ -185,10 +224,12 @@ services:
   s3-event-adapter:
     build: ./adapter
     depends_on:
-      init-topics:
+      kafka-setup:
         condition: service_completed_successfully
     environment:
-      KAFKA_BOOTSTRAP: kafka:9092
+      <<: *kafka-login
+      KAFKA_USERNAME: giodat-adapter
+      KAFKA_PASSWORD: *kafka-adapter-pw
       IN_TOPIC: seaweedfs_filer
       OUT_TOPIC: s3-events
       WATCH_BUCKET: uploads-untrusted
@@ -220,10 +261,13 @@ services:
 
   kafka-exporter:   # consumer-group lag for Prometheus (kafka_consumergroup_lag_sum)
     image: danielqsj/kafka-exporter:v1.11.0
-    command: ["--kafka.server=kafka:9092"]
+    # its own user, describe only (kafka/access.json); the dev password on its command line (the image takes no env)
+    command: ["--kafka.server=kafka:9094", "--sasl.enabled", "--sasl.mechanism=scram-sha512",
+              "--sasl.username=giodat-exporter", "--sasl.password=dev-kafka-exporter-password"]
+    restart: unless-stopped
     depends_on:
-      kafka:
-        condition: service_healthy
+      kafka-setup:              # its user exists only once kafka-setup has run
+        condition: service_completed_successfully
 
   files-proxy:
     image: nginx:1.27-alpine
@@ -346,7 +390,10 @@ services:
   api:
     <<: *app
     command: ["python", "-m", "giodat", "api", "--port", "8000"]
-    environment: *api-env
+    environment:
+      <<: [*kafka-login, *api-env]   # first wins: the login's bootstrap
+      KAFKA_USERNAME: giodat-api
+      KAFKA_PASSWORD: *kafka-api-pw
     ports:
       - "8000:8000"
 
@@ -356,8 +403,10 @@ services:
     <<: *app
     command: ["python", "-m", "giodat", "api", "--port", "8000"]
     environment:
-      <<: *api-env
+      <<: [*kafka-login, *api-env]   # first wins: the login's bootstrap
       PLATFORM_API_ENABLED: "true"
+      KAFKA_USERNAME: giodat-api-internal
+      KAFKA_PASSWORD: *kafka-api-internal-pw
     ports:
       - "8001:8000"
 
@@ -434,23 +483,35 @@ services:
     <<: *app
     command: ["python", "-m", "giodat", "worker", "finalizer"]
     environment:
-      <<: *app-env
+      <<: [*kafka-login, *app-env]   # first wins: the login's bootstrap
+      KAFKA_USERNAME: giodat-finalizer
+      KAFKA_PASSWORD: *kafka-finalizer-pw
       S3_ACCESS_KEY: finalizer-key
       S3_SECRET_KEY: finalizer-dev-secret
 
   worker-relay:
     <<: *app
     command: ["python", "-m", "giodat", "relay"]
+    environment:
+      <<: [*kafka-login, *app-env]   # first wins: the login's bootstrap
+      KAFKA_USERNAME: giodat-relay
+      KAFKA_PASSWORD: *kafka-relay-pw
 
   worker-retrier:
     <<: *app
     command: ["python", "-m", "giodat", "retrier"]  # sends retry-tier messages back when due
+    environment:
+      <<: [*kafka-login, *app-env]   # first wins: the login's bootstrap
+      KAFKA_USERNAME: giodat-retrier
+      KAFKA_PASSWORD: *kafka-retrier-pw
 
   worker-reconciler:
     <<: *app
     command: ["python", "-m", "giodat", "reconciler", "--interval", "15"]
     environment:
-      <<: *app-env
+      <<: [*kafka-login, *app-env]   # first wins: the login's bootstrap
+      KAFKA_USERNAME: giodat-reconciler
+      KAFKA_PASSWORD: *kafka-reconciler-pw
       S3_ACCESS_KEY: finalizer-key
       S3_SECRET_KEY: finalizer-dev-secret
 
@@ -458,7 +519,9 @@ services:
     <<: *app
     command: ["python", "-m", "giodat", "worker", "acl"]
     environment:
-      <<: *app-env
+      <<: [*kafka-login, *app-env]   # first wins: the login's bootstrap
+      KAFKA_USERNAME: giodat-acl
+      KAFKA_PASSWORD: *kafka-acl-pw
       ES_USERNAME: giodat-acl
       ES_PASSWORD: *es-acl-pw
 
@@ -474,7 +537,9 @@ services:
     <<: *app
     command: ["python", "-m", "giodat", "worker", "scan"]
     environment:
-      <<: *app-env
+      <<: [*kafka-login, *app-env]   # first wins: the login's bootstrap
+      KAFKA_USERNAME: giodat-scan
+      KAFKA_PASSWORD: *kafka-scan-pw
       S3_ACCESS_KEY: scan-key
       S3_SECRET_KEY: scan-dev-secret
     depends_on:
@@ -486,7 +551,9 @@ services:
     <<: *app
     command: ["python", "-m", "giodat", "worker", "extract"]
     environment:
-      <<: *app-env
+      <<: [*kafka-login, *app-env]   # first wins: the login's bootstrap
+      KAFKA_USERNAME: giodat-extract
+      KAFKA_PASSWORD: *kafka-extract-pw
       S3_ACCESS_KEY: extract-key
       S3_SECRET_KEY: extract-dev-secret
       OCR: tesseract
@@ -536,7 +603,9 @@ services:
     <<: *app
     command: ["python", "-m", "giodat", "worker", "index"]
     environment:
-      <<: *app-env
+      <<: [*kafka-login, *app-env]   # first wins: the login's bootstrap
+      KAFKA_USERNAME: giodat-index
+      KAFKA_PASSWORD: *kafka-index-pw
       S3_ACCESS_KEY: index-key
       S3_SECRET_KEY: index-dev-secret
       ES_USERNAME: giodat-index
@@ -546,7 +615,9 @@ services:
     <<: *app
     command: ["python", "-m", "giodat", "worker", "deleter"]
     environment:
-      <<: *app-env
+      <<: [*kafka-login, *app-env]   # first wins: the login's bootstrap
+      KAFKA_USERNAME: giodat-deleter
+      KAFKA_PASSWORD: *kafka-deleter-pw
       S3_ACCESS_KEY: deleter-key
       S3_SECRET_KEY: deleter-dev-secret
       ES_USERNAME: giodat-deleter

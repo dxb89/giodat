@@ -148,9 +148,13 @@ A message goes to `files.dlq` after the quick retries and every retry tier (`RET
 at once for a permanent error. Read them:
 
 ```
-docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh \
-  --bootstrap-server kafka:9092 --topic files.dlq --from-beginning --timeout-ms 5000
+# as the admin on the broker's own listener (every client logs in; the anonymous user may only write SeaweedFS's topic)
+docker compose exec kafka sh -c 'printf "security.protocol=SASL_PLAINTEXT\nsasl.mechanism=PLAIN\nsasl.jaas.config=%s\n" \
+  "$KAFKA_LISTENER_NAME_BROKER_PLAIN_SASL_JAAS_CONFIG" > /tmp/admin.properties && /opt/kafka/bin/kafka-console-consumer.sh \
+  --bootstrap-server kafka:9095 --consumer.config /tmp/admin.properties --topic files.dlq --from-beginning --timeout-ms 5000'
 ```
+(On the kind lab: the same with the `giodat-admin` user's `sasl.jaas.config` and Strimzi's CA, as the
+`kafka-anonymous-acl` job in `deploy/terraform/charts/kafka` does.)
 
 Each entry has `stage`, `error`, `trace`, `attempts` and the original `value`. Fix the cause (a bug, a
 dependency, a config error), then:

@@ -427,7 +427,7 @@ its own values in `docker-compose.yml`.
 |---|---|---|
 | `DATABASE_URL` | `postgresql://postgres:dev@localhost:5432/search` | Postgres (services connect as the `giodat_app` role; `migrate` as the owner) |
 | `KAFKA_BOOTSTRAP` | `localhost:19092` | Kafka brokers |
-| `KAFKA_SECURITY_PROTOCOL` | `PLAINTEXT` | `PLAINTEXT` (compose), `SASL_PLAINTEXT` or `SASL_SSL` (the kind lab: Strimzi, TLS); checked at start |
+| `KAFKA_SECURITY_PROTOCOL` | `PLAINTEXT` | `PLAINTEXT` (a service that doesn't use Kafka), `SASL_PLAINTEXT` (compose's services: `kafka:9094`, users and ACLs from `kafka/access.json` by `kafka-setup`) or `SASL_SSL` (the kind lab: Strimzi, TLS); checked at start |
 | `KAFKA_USERNAME`, `KAFKA_PASSWORD`, `KAFKA_SASL_MECHANISM` | empty, empty, `SCRAM-SHA-512` | this service's own Kafka user, required with `SASL_*` (and refused without it); each user's ACLs allow only its topics and consumer group (the s3-event adapter reads the same settings) |
 | `KAFKA_CA_CERT` | empty | the CA file the brokers' certificate is checked against (`SASL_SSL` with a private CA, e.g. Strimzi's); must exist |
 | `ES_URL` | `http://localhost:9200` | Elasticsearch |

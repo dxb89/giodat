@@ -87,7 +87,9 @@ on the kind lab (DESIGN_LOG 34): a primary and a replica; the stack tests pass; 
 delete 183 s, a crash 20 s; data intact, the API recovered by itself). Kafka through Strimzi (DESIGN_LOG 35): Kafka
 4.2.1, one KRaft node; the stack tests pass. Hardened (DESIGN_LOG 41): a SCRAM user per service over TLS with
 least-privilege ACLs (`kafka/access.json`), SeaweedFS on its own port with write-only rights to its topic; each
-refusal checked from inside the pods; the stack tests pass. Postgres backups (DESIGN_LOG 40): WAL archived continuously, daily base
+refusal checked from inside the pods; the stack tests pass. Compose too, from the same `kafka/access.json`
+(`kafka-setup`): the same refusals checked from inside the scan worker's container (port 9092 is reachable there: only
+the anonymous ACL guards it), the exporter's describe-only login reports every group's lag, the stack tests pass. Postgres backups (DESIGN_LOG 40): WAL archived continuously, daily base
 backups; a restore drill into a new cluster matched the live database (219 files, 654 users, 910 audit events, a
 row written after the base backup) in 41 s; a backup that began before archiving worked couldn't be restored. The kind lab: practice, not
 production; not in CI.
@@ -164,9 +166,7 @@ version); there is no "unlimited" value.
 
 - **Terraform on kind, next steps (DESIGN_LOG 32):** the shared services through operators or official charts, as
   agreed: Redis and SeaweedFS. Postgres backups through the Barman Cloud plugin (with cert-manager) **before upgrading
-  CloudNativePG to 1.31**, which removes the built-in method the lab uses; backups outside the cluster. Kafka in compose has no
-  authentication yet (the kind lab has: DESIGN_LOG 41): the same users and ACLs from `kafka/access.json`, SASL on
-  compose's broker (its controller and inter-broker listeners need their own). Remote state (a local S3
+  CloudNativePG to 1.31**, which removes the built-in method the lab uses; backups outside the cluster. Remote state (a local S3
   bucket).
 - **Production deployment config (not started; target platform undecided: Kubernetes/Helm, ECS, …):** the repo
   has only the dev compose file and the untested `deploy/edge-nginx.conf`. Needed: manifests per service carrying the

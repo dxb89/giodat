@@ -109,7 +109,8 @@ def test_every_retry_tier_has_its_topic():
     # a tier without its topic can't be published to: retries would fail instead of waiting
     from giodat.config import parse_retry_tiers
 
-    created = COMPOSE["init-topics"]["command"][0].split()
+    # compose's kafka-setup and kind's KafkaTopics both create access.json's topics
+    created = json.loads((ROOT / "kafka/access.json").read_text())["topics"]
     for tier in parse_retry_tiers(APP["worker-scan"]["RETRY_TIERS"]):
         assert tier.topic in created, tier.topic
 
@@ -302,7 +303,8 @@ def test_on_kind_every_kafka_client_logs_in_as_a_user_with_only_its_own_reads():
             assert env["KAFKA_BOOTSTRAP"]["value"] == "kafka:9093"
             assert env["KAFKA_PASSWORD"]["valueFrom"]["secretKeyRef"]["name"] == env["KAFKA_USERNAME"]["value"]
             logins[doc["metadata"]["name"]] = env["KAFKA_USERNAME"]["value"]
-    assert set(logins.values()) == set(KAFKA["users"])          # every user is someone's, every login has a user
+    # every user is someone's, every login has a user (the exporter is compose's: kind has no Prometheus)
+    assert set(logins.values()) == set(KAFKA["users"]) - {"giodat-exporter"}
     # a stage worker reads its own topic only (and the retrier the retry tiers): nobody reads what isn't theirs
     reads = {u: {a["name"] for a in acls if a["type"] == "topic" and "Read" in a["operations"]}
              for u, acls in KAFKA["users"].items()}
@@ -310,3 +312,35 @@ def test_on_kind_every_kafka_client_logs_in_as_a_user_with_only_its_own_reads():
     assert reads["giodat-api"] == reads["giodat-api-internal"] == reads["giodat-reconciler"] == set()
     assert KAFKA["anonymous"] == [{"type": "topic", "name": "seaweedfs_filer", "patternType": "literal",
                                    "operations": ["Write", "Describe"]}]   # SeaweedFS: its topic, write only
+
+
+def test_in_compose_every_kafka_client_logs_in_with_the_password_kafka_setup_sets():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("kafka_setup", ROOT / "deploy/kafka_setup.py")
+    assert spec and spec.loader
+    kafka_setup = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(kafka_setup)
+    password_env = kafka_setup.password_env
+    setup = COMPOSE["kafka-setup"]["environment"]
+    logins = {name: svc["environment"] for name, svc in COMPOSE.items()
+              if isinstance(svc.get("environment"), dict) and "KAFKA_USERNAME" in svc["environment"]}
+    for name, env in logins.items():
+        assert env["KAFKA_SECURITY_PROTOCOL"] == "SASL_PLAINTEXT" and env["KAFKA_BOOTSTRAP"] == "kafka:9094", name
+        assert env["KAFKA_PASSWORD"] == setup[password_env(env["KAFKA_USERNAME"])], name
+    exporter = " ".join(COMPOSE["kafka-exporter"]["command"])
+    assert "--sasl.username=giodat-exporter" in exporter and setup[password_env("giodat-exporter")] in exporter
+    used = {env["KAFKA_USERNAME"] for env in logins.values()} | {"giodat-exporter"}
+    assert used == set(KAFKA["users"])                          # the same users as kind's, plus none
+    assert {password_env(u) for u in KAFKA["users"]} <= set(setup)
+    # the services that never touch Kafka keep no login (and plaintext: their settings would refuse SASL without one)
+    assert "KAFKA_USERNAME" not in COMPOSE["worker-housekeeping"]["environment"]
+    assert COMPOSE["kafka"]["environment"]["KAFKA_SUPER_USERS"] == "User:admin"
+
+
+def test_in_compose_every_kafka_client_starts_after_its_user_exists():
+    # a client that starts first fails to log in (the exporter exited for good)
+    for name, svc in COMPOSE.items():
+        logs_in = "KAFKA_USERNAME" in (svc.get("environment") or {}) or "--sasl.enabled" in (svc.get("command") or [])
+        if logs_in:
+            assert (svc.get("depends_on") or {}).get("kafka-setup", {}).get("condition") == \
+                "service_completed_successfully", name
