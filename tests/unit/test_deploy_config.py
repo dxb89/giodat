@@ -453,3 +453,14 @@ def test_jaeger_runs_one_capped_config_and_the_cluster_may_only_send_to_it():
     docs = [d for d in yaml.safe_load_all((ROOT / "deploy/k8s/base/infra.yaml").read_text()) if d]
     (policy,) = [d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "jaeger-ingest-only"]
     assert [p["port"] for rule in policy["spec"]["ingress"] for p in rule["ports"]] == [4318]
+
+
+def test_compose_publishes_every_port_on_this_machine_only_and_never_the_unauthenticated_storage_ones():
+    # the dev stack's credentials are public (dev, dev-app, the dev keys): reachable from the network, anyone near the
+    # machine could read the uploads or the database. SeaweedFS's filer (8888) and master (9333) have no auth at all
+    for f in sorted(ROOT.glob("docker-compose*.yml")):
+        services = (yaml.safe_load(f.read_text()) or {}).get("services") or {}
+        for name, svc in services.items():
+            for port in (svc or {}).get("ports") or []:
+                assert str(port).startswith("127.0.0.1:"), f"{f.name}: {name} publishes {port} on every interface"
+                assert str(port).split(":")[1] not in ("8888", "9333"), f"{f.name}: {name} publishes {port}"

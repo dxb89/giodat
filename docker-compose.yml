@@ -109,7 +109,7 @@ services:
   kafka:
     image: apache/kafka:3.8.0
     ports:
-      - "19092:19092"
+      - "127.0.0.1:19092:19092"
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
@@ -182,9 +182,7 @@ services:
     image: chrislusf/seaweedfs:latest
     command: server -dir=/data -filer -s3 -s3.config=/etc/seaweedfs/s3.json -master.volumeSizeLimitMB=64
     ports:
-      - "8333:8333"   # S3 API (use this from your browser and app)
-      - "8888:8888"   # filer UI
-      - "9333:9333"   # master UI
+      - "127.0.0.1:8333:8333"   # S3 API (use this from your browser and app)
     volumes:
       - ./seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
       - ./seaweedfs/notification.toml:/etc/seaweedfs/notification.toml:ro
@@ -246,7 +244,7 @@ services:
       POSTGRES_PASSWORD: dev
       POSTGRES_DB: search
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pg-data:/var/lib/postgresql/data
       # schema: the `migrate` service below (not initdb), so it also upgrades existing volumes
@@ -286,7 +284,7 @@ services:
   prometheus:
     image: prom/prometheus:v2.54.1
     ports:
-      - "9090:9090"   # http://localhost:9090/alerts
+      - "127.0.0.1:9090:9090"   # http://localhost:9090/alerts
     volumes:
       - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./observability/alerts.yml:/etc/prometheus/alerts.yml:ro
@@ -304,7 +302,7 @@ services:
   files-proxy:
     image: nginx:1.27-alpine
     ports:
-      - "8334:8334"   # download origin: attachment-only, nosniff, CSP sandbox
+      - "127.0.0.1:8334:8334"   # download origin: attachment-only, nosniff, CSP sandbox
     volumes:
       - ./files-proxy/nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
@@ -315,7 +313,7 @@ services:
     command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb",
               "--maxmemory-policy", "volatile-ttl"]   # limiter keys all carry TTLs
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 3s
@@ -325,7 +323,7 @@ services:
   clamav:
     image: clamav/clamav:stable
     ports:
-      - "3310:3310"   # clamd; first start takes a few minutes to load signatures
+      - "127.0.0.1:3310:3310"   # clamd; first start takes a few minutes to load signatures
 
   elasticsearch:
     image: docker.elastic.co/elasticsearch/elasticsearch:8.15.0
@@ -337,7 +335,7 @@ services:
       ELASTIC_PASSWORD: &es-elastic-pw dev-es-elastic-password   # the superuser: only init-es uses it
       ES_JAVA_OPTS: -Xms1g -Xmx1g
     ports:
-      - "9200:9200"
+      - "127.0.0.1:9200:9200"
     volumes:
       - es-data:/usr/share/elasticsearch/data
     healthcheck:
@@ -430,7 +428,7 @@ services:
       KAFKA_USERNAME: giodat-api
       KAFKA_PASSWORD: *kafka-api-pw
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
 
   # Internal API instance: same image, also serves /v1/platform/* (cross-tenant
   # operator routes). In production keep it off the public internet.
@@ -443,7 +441,7 @@ services:
       KAFKA_USERNAME: giodat-api-internal
       KAFKA_PASSWORD: *kafka-api-internal-pw
     ports:
-      - "8001:8000"
+      - "127.0.0.1:8001:8000"
 
   # Two deployments of one admin console image:
   # - admin-web: the tenant console, for customers' tenant admins. On the public API,
@@ -458,7 +456,7 @@ services:
     depends_on:
       - api
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment: &admin-web-env
       API_URL: http://api:8000         # public API (platform routes disabled)
       AUTH_SECRET: dev-only-auth-secret-change-me-0123456789
@@ -478,7 +476,7 @@ services:
     depends_on:
       - api-internal
     ports:
-      - "3002:3000"
+      - "127.0.0.1:3002:3000"
     environment:
       <<: *admin-web-env
       API_URL: http://api-internal:8000
@@ -501,7 +499,7 @@ services:
     depends_on:
       - api
     ports:
-      - "3001:3001"
+      - "127.0.0.1:3001:3001"
     environment:
       API_URL: http://api:8000         # public API (platform routes disabled)
       AUTH_SECRET: dev-only-web-auth-secret-change-me-0123456789
