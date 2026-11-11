@@ -1,0 +1,24 @@
+# Terraform's state store for the kind lab (DESIGN_LOG 43): an S3 bucket outside the cluster and the dev stack, like
+# a cloud bucket in production. One SeaweedFS (pinned), TLS with its own certificate, published on 127.0.0.1 only;
+# `setup.sh` makes the keys and the certificate (in ~/.config/giodat/tfstate, never in git), the bucket and its
+# versioning. Terraform locks with a lock file in the bucket (use_lockfile: S3 conditional writes).
+name: giodat-tfstate
+
+services:
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.50
+    restart: unless-stopped
+    # weed itself, as the container's root (rootless Docker: your own user): the image's entrypoint would switch to its
+    # own user, which can't read the keys (mode 600, yours)
+    entrypoint: ["/usr/bin/weed"]
+    command: ["server", "-master.telemetry=false", "-dir=/data", "-s3", "-s3.config=/etc/tfstate/s3.json", "-s3.port.https=8433",
+              "-s3.cert.file=/etc/tfstate/tls/server.crt", "-s3.key.file=/etc/tfstate/tls/server.key",
+              "-master.volumeSizeLimitMB=64", "-volume.max=0"]
+    volumes:
+      - ${TFSTATE_CONFIG:?run setup.sh}:/etc/tfstate:ro
+      - data:/data
+    ports:
+      - "127.0.0.1:8433:8433"      # HTTPS only: the plain port (8333) stays inside the container
+
+volumes:
+  data:

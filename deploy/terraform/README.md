@@ -23,13 +23,15 @@ explains the manifests themselves (written for minikube, the cluster before this
    About 8 CPUs, 24-32 GB RAM, 60 GB free disk.
 2. **Tools** into `~/.local/bin`, checksum-checked ("The tools" below): kind, kubectl, helm, terraform; plus uv and
    Node 24 for the stack tests.
-3. **The repo:** `git clone` (never copy `deploy/terraform/terraform.tfstate` or `.terraform/`: they describe the other
-   machine's cluster). `terraform init` downloads the providers, checked against the committed lock file.
+3. **The repo:** `git clone` (never copy `.terraform/`, or the other machine's state bucket: they describe its
+   cluster). `terraform init` downloads the providers, checked against the committed lock file.
 4. **The cluster, then OpenBao** (the secret manager; it joins kind's Docker network, so the cluster comes first):
    `kind create cluster --config deploy/terraform/kind.yaml`, then `deploy/openbao/setup.sh` (its own CA, started,
    initialised, unsealed; `~/.config/giodat/openbao/init.json` holds that machine's unseal key and root token: never
    copy it to another machine, never commit it). In every shell that runs Terraform or the CLI:
    `. ~/.config/giodat/openbao/env`. After each reboot, `deploy/openbao/setup.sh` again (it unseals).
+   **Then the state bucket:** `deploy/tfstate/setup.sh` (keys, certificate, a versioned bucket on 127.0.0.1:8433), and
+   `. ~/.config/giodat/tfstate/env` in the same shells: Terraform keeps its state there, never in a local file.
 5. **Compose once** (`make up`, then `docker compose stop`): it builds the app and web images and downloads the
    embedding model into a volume the seed step copies from.
 6. **The steps below**, in order. On a good network the nodes pull the public and operator images themselves: only
@@ -56,7 +58,7 @@ for i in $(grep -h "image:" deploy/k8s/base/*.yaml | awk '{print $NF}' | sort -u
   docker save --platform linux/amd64 -o /tmp/img.tar "$i" && kind load image-archive --name lab /tmp/img.tar; done
 
 # 3. OpenBao's plumbing (and the namespace) first, then its credentials: new random ones on a new machine
-. ~/.config/giodat/openbao/env
+. ~/.config/giodat/openbao/env && . ~/.config/giodat/tfstate/env
 cd deploy/terraform && terraform init && terraform apply -target=kubernetes_namespace_v1.giodat \
   -target=vault_mount.giodat -target=vault_kubernetes_auth_backend_role.eso -target=vault_kubernetes_auth_backend_config.kind \
   -target=kubernetes_cluster_role_binding_v1.eso_token_review -target=kubernetes_config_map_v1.openbao_ca \
@@ -219,6 +221,15 @@ can do everything; ESO may read `giodat/*`. Lab shortcuts: one unseal key on dis
 KMS/HSM), the root token in use (production: revoked after setup; people log in through the IdP, Terraform with its
 own limited role).
 
+## The state: an S3 bucket (2026-11-11)
+
+Terraform's state is in the bucket `tfstate` (`kind-lab/terraform.tfstate`) of its own SeaweedFS (`deploy/tfstate`,
+DESIGN_LOG 43): outside the cluster, which it describes (a state inside it would go with it), and outside compose.
+HTTPS with its own certificate, published on 127.0.0.1 only; two keys in `~/.config/giodat/tfstate` (your user only):
+`admin` for `setup.sh` and `terraform` for the state, both for this bucket only. Every write keeps the previous
+version (versioning), and a run holds a lock file next to the state: a second `terraform plan` or `apply` meanwhile
+stops with "Error acquiring the state lock" (checked). Recovering a state: `docs/RUNBOOK.md` "Terraform's state".
+
 ## The tools
 
 In `~/.local/bin`, each downloaded as its release file and checked against the publisher's SHA-256 list before
@@ -248,6 +259,8 @@ kind delete cluster --name lab               # everything, including the data
   where it can and records what it made.
 - **Multi-platform images** don't load with `kind load docker-image` from a Docker that holds one platform; an
   archive of `linux/amd64` does.
+- **A state store's key can do more than it seems:** SeaweedFS files bucket versioning under `Write`, so Terraform's
+  own key can switch versioning off (tried). On AWS a bucket policy denies that; here `setup.sh` re-enables and checks it.
 - **Secrets in Terraform:** `sensitive` hides them in plans, not in the state: `terraform.tfstate` held them in
   plain text, and the shell's umask (0002) made it readable by every local user. Since DESIGN_LOG 42 Terraform holds
   none: OpenBao does, and the state is safe to keep anywhere.

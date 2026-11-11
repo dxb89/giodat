@@ -261,6 +261,21 @@ Check a rotation: the ExternalSecret's status (`kubectl -n giodat get externalse
 detected in ..."), the service working. If OpenBao is sealed (after a restart: `deploy/openbao/setup.sh`), ESO can't
 refresh: the cluster keeps the Secrets it has, rotations wait.
 
+## Terraform's state (kind lab)
+
+The state is in the versioned bucket of `deploy/tfstate` (DESIGN_LOG 43). First `. ~/.config/giodat/tfstate/env` and
+`. ~/.config/giodat/openbao/env`.
+
+- **"Error acquiring the state lock"** with no other run going (a run killed mid-way leaves its lock file): check no
+  `terraform` runs (`pgrep -a terraform`), then `terraform force-unlock <the Lock ID from the error>`.
+- **The bucket doesn't answer** (after a reboot, or the container stopped): `deploy/tfstate/setup.sh` (idempotent).
+- **A bad state** (a broken apply, a wrong `state rm`): every write kept the previous version (`terraform state pull`
+  shows only the current one). With any S3 client and the env's key, list the versions of `kind-lab/terraform.tfstate`
+  in `tfstate` at `https://127.0.0.1:8433` (ListObjectVersions), download the one you want and
+  `terraform state push -force <file>`. Then `terraform plan`: it must show what the cluster really differs by.
+- **The volume lost** (`docker volume rm giodat-tfstate_data`): the state is gone, the cluster isn't. Rebuild the state
+  by `terraform import` of each resource (`terraform plan` lists them as to be created), or recreate the lab.
+
 ## Gaps (no tool yet)
 
 - **Orphaned storage objects:** after a Postgres restore, or lost `files.deleted` messages, objects
