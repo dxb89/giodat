@@ -1,6 +1,7 @@
-# The base on the kind cluster, applied by Terraform (deploy/terraform): Terraform owns the namespace and every
-# credential (from TF_VAR_*), so they're deleted here (the storage identities too: the base generates them from
-# seaweedfs/s3.json's dev keys); the Ingress uses Terraform's Traefik. Elasticsearch is Terraform's ECK cluster
+# The base on the kind cluster, applied by Terraform (deploy/terraform): Terraform owns the namespace, and ESO makes
+# every credential from OpenBao (charts/secrets), so the base's are deleted here (the storage identities too: the base
+# generates them from seaweedfs/s3.json's dev keys); the Ingress uses Terraform's Traefik. Redis is Terraform's Valkey
+# (with a password): the base's is deleted, REDIS_URL comes from the redis-url Secret. Elasticsearch is Terraform's ECK cluster
 # (security and TLS on): the base's is deleted, its Service selects ECK's pods, each user's credentials and ECK's CA
 # go to its pods, and ES_URL is https. Postgres is Terraform's CloudNativePG cluster: the base's is deleted, its
 # `postgres` Service is a name for CNPG's `giodat-pg-rw` (DNS alias for a Service IP the operator keeps on the primary). Kafka is
@@ -421,3 +422,51 @@ patches:
   - target: {kind: Ingress, name: public}
     patch: |-
       - {op: replace, path: /spec/ingressClassName, value: traefik}
+  # Redis: Terraform's Valkey (redis.tf); the base's has no password
+  - patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: redis, namespace: giodat}
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Service
+      metadata: {name: redis, namespace: giodat}
+  # REDIS_URL (with the password) from redis-url: a later envFrom source wins over app-config's passwordless one
+  - target: {kind: Deployment, name: "^(api|api-internal|worker-.*)$"}
+    patch: |-
+      - {op: add, path: /spec/template/spec/containers/0/envFrom/-, value: {secretRef: {name: redis-url}}}
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: web, namespace: giodat}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: web
+                env:
+                  - {name: REDIS_URL, value: null, valueFrom: {secretKeyRef: {name: redis-url, key: REDIS_URL}}}
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: admin-web, namespace: giodat}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: admin-web
+                env:
+                  - {name: REDIS_URL, value: null, valueFrom: {secretKeyRef: {name: redis-url, key: REDIS_URL}}}
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: operator-web, namespace: giodat}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: operator-web
+                env:
+                  - {name: REDIS_URL, value: null, valueFrom: {secretKeyRef: {name: redis-url, key: REDIS_URL}}}

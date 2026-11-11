@@ -369,3 +369,20 @@ def test_terraform_keeps_its_state_in_the_locked_bucket_the_tfstate_container_pu
     endpoint = re.search(r's3\s*=\s*"https://127\.0\.0\.1:(\d+)"', tf)
     compose = yaml.safe_load((ROOT / "deploy/tfstate/docker-compose.yml").read_text())
     assert endpoint and compose["services"]["seaweedfs"]["ports"] == [f"127.0.0.1:{endpoint.group(1)}:8433"]
+
+
+def test_on_kind_every_redis_client_gets_the_url_with_the_password():
+    # app-config's REDIS_URL has no password (compose's); on kind Valkey requires one: every workload reading
+    # app-config gets redis-url after it (a later envFrom source wins), the web apps by secretKeyRef
+    import re
+    base = [d for f in ("api.yaml", "workers.yaml", "web.yaml")
+            for d in yaml.safe_load_all((ROOT / "deploy/k8s/base" / f).read_text()) if d and d["kind"] == "Deployment"]
+    overlay = yaml.safe_load((ROOT / "deploy/k8s/overlays/kind/kustomization.yaml").read_text())
+    pattern = next(p["target"]["name"] for p in overlay["patches"] if "redis-url" in p["patch"] and "target" in p)
+    for d in base:
+        c = d["spec"]["template"]["spec"]["containers"][0]
+        name = d["metadata"]["name"]
+        if any(e.get("configMapRef", {}).get("name") == "app-config" for e in c.get("envFrom", [])):
+            assert re.fullmatch(pattern.strip("^$"), name), name
+        elif any(e["name"] == "REDIS_URL" for e in c.get("env", [])):
+            assert any(f"name: {name}," in p["patch"] and "redis-url" in p["patch"] for p in overlay["patches"]), name

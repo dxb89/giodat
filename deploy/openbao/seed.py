@@ -25,6 +25,7 @@ def layout(identities: list[str], es_users: list[str]) -> dict[str, list[str]]:
         "web-auth": ["web", "admin_web", "operator_web"],
         "storage": [*identities, "pgbackup"],
         "elasticsearch": es_users,
+        "redis": ["password"],
     }
 
 

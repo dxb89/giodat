@@ -231,6 +231,15 @@ HTTPS with its own certificate, published on 127.0.0.1 only; two keys in `~/.con
 version (versioning), and a run holds a lock file next to the state: a second `terraform plan` or `apply` meanwhile
 stops with "Error acquiring the state lock" (checked). Recovering a state: `docs/RUNBOOK.md` "Terraform's state".
 
+## Redis: Valkey with a password (2026-11-11)
+
+The base's Redis (a Deployment, no password) is replaced on kind by Valkey 9.1 through its official chart
+(`redis.tf`, DESIGN_LOG 44): the open-source fork, the same protocol (compose keeps `redis:7`). It requires a password
+(the ACL user `default`), from OpenBao's `giodat/redis`: ESO makes `redis-auth` (Valkey's) and `redis-url` (the
+clients' `REDIS_URL`). No persistence, 256 MB, `volatile-ttl`: it holds only rate-limit counters, the identity
+broadcast and the OIDC refresh cache. Checked: no password and a wrong one refused; the stack tests; a rotation in
+OpenBao reached Valkey and its clients (the old password refused).
+
 ## The tools
 
 In `~/.local/bin`, each downloaded as its release file and checked against the publisher's SHA-256 list before

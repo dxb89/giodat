@@ -251,6 +251,7 @@ printf '{"search": "%s"}' "$(openssl rand -hex 24)" | b kv patch -mount=giodat e
 | Storage key (`storage`, the identity) | nothing | SeaweedFS (its identities file) and the service restart together; a request in flight may fail once and is retried |
 | Postgres app login (`postgres`, `app_password`) | **first** `ALTER ROLE giodat PASSWORD '<new>'` in the primary, then the patch | else the services restart with a password Postgres refuses |
 | Postgres owner (`postgres`, `owner_password`) | the patch only | CNPG applies it (the Secret carries `cnpg.io/reload`: without that label CNPG ignored the change, found 2026-11-11); migrate uses it next run |
+| Redis password (`redis`, `password`) | nothing | Valkey and every client restart (checked: 102 s); rate-limit counters start over |
 | Backup key (`storage`, `pgbackup`) | nothing | CNPG's plugin reads the Secret per operation |
 
 All rotated together on 2026-11-11 (every value the old Terraform state held), then the stack tests passed. The

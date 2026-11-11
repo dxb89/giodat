@@ -51,7 +51,7 @@ locals {
 resource "kustomization_resource" "p0" {
   for_each   = local.app.ids_prio[0]
   manifest   = local.app.manifests[each.value]
-  depends_on = [helm_release.secrets, helm_release.elasticsearch, helm_release.postgres, helm_release.kafka]
+  depends_on = [helm_release.secrets, helm_release.elasticsearch, helm_release.postgres, helm_release.kafka, helm_release.valkey]
 }
 
 resource "kustomization_resource" "p1" {
