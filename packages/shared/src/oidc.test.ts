@@ -125,6 +125,8 @@ test("the app's instances share a refresh through the store: the IdP sees the re
   t.now += 30_000;
   assert.equal((await instance()("rt0")).accessToken, "at1", "a third instance, later, reuses the result too");
   assert.equal(idp.tokenCalls().length, 1);
+  // the claim is released once the result is stored (else the token stays blocked after the result expires)
+  assert.deepEqual([...data.keys()].filter((k) => k.startsWith("lock:")), []);
   // what the store holds says nothing: no token in keys or values
   for (const [k, v] of data) for (const secret of ["rt0", "rt1", "at1"]) {
     assert.ok(!k.includes(secret) && !v.value.includes(secret), `${secret} visible in the store`);
@@ -239,7 +241,9 @@ test("a result copied under another refresh token's key doesn't open", async () 
   data.set(otherKey, { value: sealed.value, until: Number.POSITIVE_INFINITY });
   const fresh = createRefresher({ issuer: "https://idp.test", clientId: "web", fetch: idp.fetchImpl, now: () => 0,
     store, storeSecret: SECRET });
-  await assert.rejects(fresh("rt1"));                         // not served at1 from the copy: the IdP is asked (rt1 reused)
+  const calls = idp.tokenCalls().length;
+  await assert.rejects(fresh("rt1"), (e: RefreshError) => e.permanent); // not served at1 from the copy: the IdP is
+  assert.equal(idp.tokenCalls().length, calls + 1);                     // asked, and refuses the reused rt1
 });
 
 test("refresherFromEnv shares through Redis only with REDIS_URL and AUTH_SECRET", () => {
