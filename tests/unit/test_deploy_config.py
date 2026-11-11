@@ -409,5 +409,8 @@ def test_on_kind_seaweedfs_runs_without_cluster_rights_and_with_the_repos_identi
     assert 'file("${path.module}/../../seaweedfs/notification.toml")' in tf     # compose's file: one owner
     chart = (ROOT / "deploy/terraform/charts/secrets/templates/secrets.yaml").read_text()
     assert has('existingConfigSecret = "seaweedfs-identities"') and "seaweedfs_s3_config: |" in chart
+    # the chart sets no security context: every component gets ours (non-root, seccomp, no escalation)
+    assert tf.count("merge(local.seaweedfs_security, {") == 4
+    assert has("runAsNonRoot = true") and has('type = "RuntimeDefault"') and has("allowPrivilegeEscalation = false")
     # the gateway reads its keys only at start: Reloader must restart it when they're rotated
     assert has(r'annotations = \{ "reloader.stakater.com/auto" = "true" \}')

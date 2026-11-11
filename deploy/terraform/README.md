@@ -107,7 +107,7 @@ operator console and `api-internal` are not routed (404: invariant 11). The stac
 forward them as in `deploy/k8s/README.md` (storage from `seaweedfs-s3`: `seaweedfs` is only a DNS name here, which
 port-forward can't use) and pass the JWT key from OpenBao: `E2E_JWT_SECRET=$(docker exec -e BAO_TOKEN
 giodat-openbao-openbao-1 bao kv get -mount=giodat -field=jwt-secret api-auth) make e2e`, then
-`make web-e2e` and `make admin-e2e`. Verified 2026-11-11: 30, 13 and 5 passed; a second `terraform plan`: "No
+`make web-e2e` and `make admin-e2e`. Verified 2026-11-11 (first apply): 30, 13 and 5 passed (31, 13, 5 since); a second `terraform plan`: "No
 changes".
 
 ## Elasticsearch through ECK (2026-11-11)
@@ -247,7 +247,8 @@ The base's single `weed server` pod is replaced on kind by the official chart (`
 volume server, filer and S3 gateway as their own pods, one each (claims of 1, 4 and 1 GiB); `seaweedfs` is a name for
 the gateway (`seaweedfs-s3`), so the app, `files-proxy`, `init-buckets` and the Postgres backups are unchanged. Keys:
 ESO's `seaweedfs-identities` (OpenBao), key `seaweedfs_s3_config`; the filer's Kafka notifications from
-`seaweedfs/notification.toml`, admitted on Kafka's 9092 by the filer's labels. Not the chart's defaults: no ClusterRole
+`seaweedfs/notification.toml`, admitted on Kafka's 9092 by the filer's labels. Not the chart's defaults: every pod as the image's own user (uid 1000, RuntimeDefault seccomp, no privilege
+escalation, no capabilities); no ClusterRole
 (its default lets the pods create and delete pods in every namespace, for a resize job, off too) and no API token in
 the pods. Moved with an S3-level copy (1,495 objects, 420 MB, each read back and compared by SHA-256), then the
 switch; checked: the stack tests, uploads finalized by their events (the reconciler finalized none), a fresh base
@@ -286,6 +287,10 @@ kind delete cluster --name lab               # everything, including the data
   own key can switch versioning off (tried). On AWS a bucket policy denies that; here `setup.sh` re-enables and checks it.
 - **A chart's defaults can grant more than the service needs:** SeaweedFS's gave its pods create/delete on pods in
   every namespace; read the rendered RBAC (`helm template`) before installing, switch off what you don't use.
+- **A volume's files keep the user that wrote them:** the chart starts `weed` as root (not through the image's
+  entrypoint, which drops to `seaweed`), so moving the pods to uid 1000 crash-looped the master on its own files.
+  kind's volumes are host directories, which ignore `fsGroup`: a one-off root pod per volume ran `chown -R 1000:1000`
+  (new volumes are world-writable, so a fresh lab needs nothing). Plan the user before the data exists.
 - **WAL archiving lags:** a restore taken right after a write misses it until its segment is archived (here up to
   ~2 min). The first drill after the move "lost" its marker row for that reason; wait for the segment in the bucket.
 - **Secrets in Terraform:** `sensitive` hides them in plans, not in the state: `terraform.tfstate` held them in
