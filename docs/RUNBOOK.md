@@ -86,8 +86,8 @@ means starting over). After restoring to time T:
 
 **On the kind lab** (CloudNativePG, `deploy/terraform/postgres.tf`): WAL is archived continuously and a base backup
 taken daily into `s3://pg-backups/giodat-pg`; restore into a **new** cluster, check it, then point `postgres` at it
-(the overlay's ExternalName) or copy back. The drill, verified 2026-11-11 through the Barman Cloud plugin (41 s, every count
-equal, a row written after the base backup present):
+(the overlay's ExternalName) or copy back. The drill, verified 2026-11-11 with the built-in method and again through the Barman Cloud plugin (each about 41 s,
+every count equal, a row written after the base backup present):
 
 ```bash
 kubectl -n giodat get backups          # completed base backups; the restore needs one taken after archiving worked

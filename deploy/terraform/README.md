@@ -43,7 +43,9 @@ explains the manifests themselves (written for minikube, the cluster before this
 6. **The steps below**, in order. On a good network the nodes pull the public and operator images themselves: only
    the four `giodat*` images need `kind load`. On a poor one, load those too, as archives: the base's (step 2) and
    the operators' (`docker.elastic.co/eck/eck-operator:3.5.0`, `ghcr.io/cloudnative-pg/cloudnative-pg:1.30.1`,
-   `ghcr.io/cloudnative-pg/postgresql:16`, `quay.io/strimzi/operator:1.3.1`, `quay.io/strimzi/kafka:1.3.1-kafka-4.2.1`).
+   `ghcr.io/cloudnative-pg/postgresql:16`, `quay.io/strimzi/operator:1.3.1`, `quay.io/strimzi/kafka:1.3.1-kafka-4.2.1`,
+   `ghcr.io/cloudnative-pg/plugin-barman-cloud:v0.16.0` and `-sidecar:v0.16.0`; cert-manager's four `quay.io/jetstack/cert-manager-*:v1.21.3`,
+   which this Docker couldn't export: `docker exec <node> crictl pull <image>` on each node).
 
 ## Up (verified 2026-11-11)
 
@@ -224,6 +226,8 @@ The providers are pinned in `.terraform.lock.hcl` (committed): `terraform init` 
 ```bash
 cd deploy/terraform && terraform destroy     # the platform and the app; the seeded claims stay with the cluster
 kind delete cluster --name lab               # everything, including the data
+# terraform destroy uninstalls cert-manager with its CRDs (their certificates go too) and leaves the chart's
+# ObjectStore (a Helm hook) behind: delete it by hand if the cluster stays
 ```
 
 ## What it taught
