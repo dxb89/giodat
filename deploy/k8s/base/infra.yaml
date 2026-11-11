@@ -1,6 +1,6 @@
 # The shared infrastructure, as compose runs it. Stateful ones are StatefulSets with a claim each (their data
-# survives a pod restart); Redis holds only rate-limit counters and runs as a Deployment. Images come from the
-# local Docker (minikube image load): imagePullPolicy IfNotPresent, nothing is pulled over the network.
+# survives a pod restart); Redis holds only short-lived data (rate-limit counters, the identity broadcast, the OIDC
+# refresh cache) and runs as a Deployment. Images come from the local Docker (minikube image load): imagePullPolicy IfNotPresent, nothing is pulled over the network.
 # --- Kafka: one KRaft node (broker and controller), as compose -------------------------------------------------
 apiVersion: v1
 kind: Service
@@ -55,7 +55,7 @@ spec:
     - metadata: {name: data}
       spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 2Gi}}}
 ---
-# --- Redis: rate-limit counters only (no persistence, as compose) -----------------------------------------------
+# --- Redis: short-lived data only (no persistence, as compose) ----------------------------------------------
 apiVersion: v1
 kind: Service
 metadata:

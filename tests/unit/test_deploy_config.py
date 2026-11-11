@@ -372,17 +372,25 @@ def test_terraform_keeps_its_state_in_the_locked_bucket_the_tfstate_container_pu
 
 
 def test_on_kind_every_redis_client_gets_the_url_with_the_password():
-    # app-config's REDIS_URL has no password (compose's); on kind Valkey requires one: every workload reading
-    # app-config gets redis-url after it (a later envFrom source wins), the web apps by secretKeyRef
+    # app-config's REDIS_URL has no password (compose's); on kind Valkey requires one. Every pod template in the base
+    # that reads app-config or REDIS_URL must get redis-url: the Deployments the overlay's target pattern names
+    # (redis-url after app-config: a later envFrom source wins), the web apps by their own patch; any other kind
+    # (a Job, a CronJob) has no such patch, so it fails here until it gets one
     import re
-    base = [d for f in ("api.yaml", "workers.yaml", "web.yaml")
-            for d in yaml.safe_load_all((ROOT / "deploy/k8s/base" / f).read_text()) if d and d["kind"] == "Deployment"]
     overlay = yaml.safe_load((ROOT / "deploy/k8s/overlays/kind/kustomization.yaml").read_text())
     pattern = next(p["target"]["name"] for p in overlay["patches"] if "redis-url" in p["patch"] and "target" in p)
-    for d in base:
-        c = d["spec"]["template"]["spec"]["containers"][0]
-        name = d["metadata"]["name"]
-        if any(e.get("configMapRef", {}).get("name") == "app-config" for e in c.get("envFrom", [])):
-            assert re.fullmatch(pattern.strip("^$"), name), name
-        elif any(e["name"] == "REDIS_URL" for e in c.get("env", [])):
-            assert any(f"name: {name}," in p["patch"] and "redis-url" in p["patch"] for p in overlay["patches"]), name
+    patched = {yaml.safe_load(p["patch"])["metadata"]["name"] for p in overlay["patches"]
+               if "target" not in p and "redis-url" in p["patch"]}
+    for f in sorted((ROOT / "deploy/k8s/base").glob("*.yaml")):
+        for d in yaml.safe_load_all(f.read_text()):
+            spec = (d or {}).get("spec", {})
+            pod = spec.get("jobTemplate", {}).get("spec", spec).get("template", {}).get("spec")
+            if not pod or d["metadata"]["name"] == "redis":
+                continue
+            for c in pod.get("containers", []) + pod.get("initContainers", []):
+                config = any(e.get("configMapRef", {}).get("name") == "app-config" for e in c.get("envFrom", []))
+                url = any(e["name"] == "REDIS_URL" for e in c.get("env", []))
+                name = d["metadata"]["name"]
+                if config or url:
+                    assert (d["kind"] == "Deployment" and config and re.search(pattern, name)) or name in patched, \
+                        f"{d['kind']} {name} reads Redis's URL: give it redis-url in the kind overlay"
