@@ -98,7 +98,9 @@ Terraform's state holds none of them (checked: 0 of 19 old values), the stack te
 in OpenBao reached the pods through ESO and Reloader in 12 s with the old password refused. Every credential since rotated
 (the stack tests passed after). Terraform's state since in a versioned, locked S3 bucket of its own (DESIGN_LOG
 43): migrated (23 resources, the plan unchanged), a concurrent run refused by the lock. Redis on kind is Valkey with a password (DESIGN_LOG 44): no password refused,
-the stack tests pass, a rotation reaches it and its clients. The kind lab: practice, not
+the stack tests pass, a rotation reaches it and its clients. SeaweedFS on kind through the official chart (DESIGN_LOG 45): data copied and
+verified, the stack tests pass, uploads finalized by events, a fresh backup restored in the drill. Open: the old
+store's claim `data-seaweedfs-0` (kept as the fallback; delete with the user's OK). The kind lab: practice, not
 production; not in CI.
 `e2e.yml` green (2026-11-06, `2079f95`, run by hand): API e2e 30, web 13, admin 5, about 9 minutes, then on a
 second runner in host mode on the dev VM (label `vm-host`). Since 2026-11-11 both workflows ask for the isolated

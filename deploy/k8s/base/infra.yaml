@@ -1,6 +1,7 @@
 # The shared infrastructure, as compose runs it. Stateful ones are StatefulSets with a claim each (their data
 # survives a pod restart); Redis holds only short-lived data (rate-limit counters, the identity broadcast, the OIDC
-# refresh cache) and runs as a Deployment. Images come from the local Docker (minikube image load): imagePullPolicy IfNotPresent, nothing is pulled over the network.
+# refresh cache) and runs as a Deployment. Images come from the local Docker (minikube image load):
+# imagePullPolicy IfNotPresent, nothing is pulled over the network.
 # --- Kafka: one KRaft node (broker and controller), as compose -------------------------------------------------
 apiVersion: v1
 kind: Service

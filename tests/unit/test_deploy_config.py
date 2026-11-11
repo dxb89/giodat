@@ -394,3 +394,18 @@ def test_on_kind_every_redis_client_gets_the_url_with_the_password():
                 if config or url:
                     assert (d["kind"] == "Deployment" and config and re.search(pattern, name)) or name in patched, \
                         f"{d['kind']} {name} reads Redis's URL: give it redis-url in the kind overlay"
+
+
+def test_on_kind_seaweedfs_runs_without_cluster_rights_and_with_the_repos_identities_and_notifications():
+    import re
+    tf = (ROOT / "deploy/terraform/seaweedfs.tf").read_text()
+
+    def has(setting: str) -> bool:                       # whatever alignment terraform fmt gives the line
+        return bool(re.search(setting.replace(" = ", r"\s*=\s*"), tf))
+
+    # the chart's default ClusterRole may create and delete pods in every namespace: never for the upload store
+    assert has("createClusterRole = false") and has("automountServiceAccountToken = false")
+    assert has(r"resizeHook = \{ enabled = false \}")
+    assert 'file("${path.module}/../../seaweedfs/notification.toml")' in tf     # compose's file: one owner
+    chart = (ROOT / "deploy/terraform/charts/secrets/templates/secrets.yaml").read_text()
+    assert has('existingConfigSecret = "seaweedfs-identities"') and "seaweedfs_s3_config: |" in chart

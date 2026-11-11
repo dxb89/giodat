@@ -35,7 +35,8 @@ spec:
         type: internal
         tls: false
         networkPolicyPeers:
-          - podSelector: {matchLabels: {app: seaweedfs}}
+          - podSelector: {matchLabels: {app.kubernetes.io/instance: seaweedfs, app.kubernetes.io/component: filer}}
+          - podSelector: {matchLabels: {app: seaweedfs}}   # the base's pod, until the switch (then removed)
     authorization:
       type: simple
       superUsers: [giodat-admin]   # only the job that grants the anonymous ACL logs in as it

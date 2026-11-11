@@ -104,7 +104,8 @@ terraform apply
 
 **Check it:** `curl -H "Host: api.giodat.test" http://127.0.0.1:8088/readyz` ("ok", every dependency); the
 operator console and `api-internal` are not routed (404: invariant 11). The stack tests use compose's ports, so
-forward them as in `deploy/k8s/README.md` and pass the JWT key from OpenBao: `E2E_JWT_SECRET=$(docker exec -e BAO_TOKEN
+forward them as in `deploy/k8s/README.md` (storage from `seaweedfs-s3`: `seaweedfs` is only a DNS name here, which
+port-forward can't use) and pass the JWT key from OpenBao: `E2E_JWT_SECRET=$(docker exec -e BAO_TOKEN
 giodat-openbao-openbao-1 bao kv get -mount=giodat -field=jwt-secret api-auth) make e2e`, then
 `make web-e2e` and `make admin-e2e`. Verified 2026-11-11: 30, 13 and 5 passed; a second `terraform plan`: "No
 changes".
@@ -240,6 +241,18 @@ clients' `REDIS_URL`). No persistence, 256 MB, `volatile-ttl`: it holds only rat
 broadcast and the OIDC refresh cache. Checked: no password and a wrong one refused; the stack tests; a rotation in
 OpenBao reached Valkey and its clients (the old password refused).
 
+## SeaweedFS: the official chart (2026-11-11)
+
+The base's single `weed server` pod is replaced on kind by the official chart (`seaweedfs.tf`, DESIGN_LOG 45): master,
+volume server, filer and S3 gateway as their own pods, one each (claims of 1, 4 and 1 GiB); `seaweedfs` is a name for
+the gateway (`seaweedfs-s3`), so the app, `files-proxy`, `init-buckets` and the Postgres backups are unchanged. Keys:
+ESO's `seaweedfs-identities` (OpenBao), key `seaweedfs_s3_config`; the filer's Kafka notifications from
+`seaweedfs/notification.toml`, admitted on Kafka's 9092 by the filer's labels. Not the chart's defaults: no ClusterRole
+(its default lets the pods create and delete pods in every namespace, for a resize job, off too) and no API token in
+the pods. Moved with an S3-level copy (1,495 objects, 420 MB, each read back and compared by SHA-256), then the
+switch; checked: the stack tests, uploads finalized by their events (the reconciler finalized none), a fresh base
+backup and the restore drill (every count equal, a row written after the backup restored).
+
 ## The tools
 
 In `~/.local/bin`, each downloaded as its release file and checked against the publisher's SHA-256 list before
@@ -271,6 +284,10 @@ kind delete cluster --name lab               # everything, including the data
   archive of `linux/amd64` does.
 - **A state store's key can do more than it seems:** SeaweedFS files bucket versioning under `Write`, so Terraform's
   own key can switch versioning off (tried). On AWS a bucket policy denies that; here `setup.sh` re-enables and checks it.
+- **A chart's defaults can grant more than the service needs:** SeaweedFS's gave its pods create/delete on pods in
+  every namespace; read the rendered RBAC (`helm template`) before installing, switch off what you don't use.
+- **WAL archiving lags:** a restore taken right after a write misses it until its segment is archived (here up to
+  ~2 min). The first drill after the move "lost" its marker row for that reason; wait for the segment in the bucket.
 - **Secrets in Terraform:** `sensitive` hides them in plans, not in the state: `terraform.tfstate` held them in
   plain text, and the shell's umask (0002) made it readable by every local user. Since DESIGN_LOG 42 Terraform holds
   none: OpenBao does, and the state is safe to keep anywhere.

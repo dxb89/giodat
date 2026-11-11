@@ -108,6 +108,8 @@ spec:
         parameters: {barmanObjectName: giodat-pg-backups, serverName: giodat-pg}
 YAML
 # compare with the live cluster, then remove the drill: kubectl -n giodat delete cluster.postgresql.cnpg.io giodat-pg-drill
+# a row written just before the drill is there only once its WAL segment is archived (up to ~2 min): wait for it in
+# s3://pg-backups/giodat-pg/giodat-pg/wals/ first
 ```
 
 A base backup can only be restored if every WAL segment from its start was archived: "WAL file ... does not exist"

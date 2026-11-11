@@ -2,4 +2,4 @@
 # kubernetes_manifest needs the CRDs at plan time, before the operator that brings them exists).
 apiVersion: v2
 name: giodat-kafka
-version: 0.3.0   # bump with every change: Terraform compares the version, not the files
+version: 0.4.0   # bump with every change: Terraform compares the version, not the files
