@@ -102,9 +102,9 @@ function fakeStore(now: () => number) {
   };
   const store: RefreshStore = {
     get: async (k) => live(k)?.value ?? null,
-    claim: async (k, ttl) => (live(k) ? false : (data.set(k, { value: "1", until: now() + ttl }), true)),
+    claim: async (k, owner, ttl) => (live(k) ? false : (data.set(k, { value: owner, until: now() + ttl }), true)),
     put: async (k, v, ttl) => void data.set(k, { value: v, until: now() + ttl }),
-    release: async (k) => void data.delete(k),
+    release: async (k, owner) => void (live(k)?.value === owner && data.delete(k)),
   };
   return { store, data };
 }
@@ -162,7 +162,6 @@ test("an instance waiting for another's refresh takes over when that one fails",
 test("an instance waiting too long gives up with a retryable error", async () => {
   const t = { now: 0 };
   const { store } = fakeStore(() => t.now);
-  await store.claim("lock:" + "x", 1); // shape only; the real lock below is held by a stuck instance
   const stuck: RefreshStore = { ...store, claim: async () => false, get: async () => null };
   const refresh = createRefresher({ issuer: "https://idp.test", clientId: "web", fetch: fakeIdp().fetchImpl,
     now: () => t.now, store: stuck, storeSecret: SECRET, timeoutMs: 10,
@@ -182,32 +181,65 @@ test("a sealed result from another secret (another app) counts as absent", async
   assert.equal(idp.tokenCalls().length, 2);
 });
 
-test("the Redis store claims with NX and an expiry, under its prefix", async () => {
+test("the Redis store claims with NX and an expiry, and releases only its own claim, under its prefix", async () => {
   const calls: unknown[][] = [];
-  const held = new Set<string>();
+  const held = new Map<string, string>();
   const client: RedisLike = {
     get: async (k) => (calls.push(["get", k]), null),
     set: async (k, v, o) => {
       calls.push(["set", k, v, o]);
       if (o.condition === "NX" && held.has(k)) return null;
-      held.add(k);
+      held.set(k, v);
       return "OK";
     },
-    del: async (k) => (calls.push(["del", k]), held.delete(k) ? 1 : 0),
+    eval: async (script, o) => (calls.push(["eval", o]), held.get(o.keys[0]) === o.arguments[0] && held.delete(o.keys[0]) ? 1 : 0),
   };
   const s = redisRefreshStore(client, "p:");
-  assert.equal(await s.claim("lock:a", 500), true);
-  assert.equal(await s.claim("lock:a", 500), false);
+  assert.equal(await s.claim("lock:a", "me", 500), true);
+  assert.equal(await s.claim("lock:a", "you", 500), false);
   await s.put("done:a", "v", 60_000);
-  await s.release("lock:a");
+  await s.release("lock:a", "you");                            // not yours: stays
+  assert.equal(held.get("p:lock:a"), "me");
+  await s.release("lock:a", "me");
+  assert.equal(held.has("p:lock:a"), false);
   assert.equal(await s.get("done:a"), null);
-  assert.deepEqual(calls, [
-    ["set", "p:lock:a", "1", { condition: "NX", expiration: { type: "PX", value: 500 } }],
-    ["set", "p:lock:a", "1", { condition: "NX", expiration: { type: "PX", value: 500 } }],
+  assert.deepEqual(calls.slice(0, 3), [
+    ["set", "p:lock:a", "me", { condition: "NX", expiration: { type: "PX", value: 500 } }],
+    ["set", "p:lock:a", "you", { condition: "NX", expiration: { type: "PX", value: 500 } }],
     ["set", "p:done:a", "v", { expiration: { type: "PX", value: 60_000 } }],
-    ["del", "p:lock:a"],
-    ["get", "p:done:a"],
   ]);
+});
+
+test("if the result can't be stored, the claim is kept: no waiter presents the rotated-away token", async () => {
+  // the IdP rotated rt0 away for the claimer; a waiter presenting rt0 again would get invalid_grant (permanent) and
+  // sign the user out; it must time out with a retryable error instead
+  const idp = fakeIdp();
+  const t = { now: 0 };
+  const { store } = fakeStore(() => t.now);
+  const noPut: RefreshStore = { ...store, put: async () => { throw new Error("redis hiccup"); } };
+  const instance = (sleep?: () => Promise<void>) => createRefresher({ issuer: "https://idp.test", clientId: "web",
+    fetch: idp.fetchImpl, now: () => t.now, store: noPut, storeSecret: SECRET, pollMs: 1, timeoutMs: 10, sleep });
+  assert.equal((await instance()("rt0")).accessToken, "at1");
+  await assert.rejects(instance(async () => { t.now += 1_000; })("rt0"), (e: RefreshError) => !e.permanent);
+  assert.equal(idp.tokenCalls().length, 1, "rt0 presented once");
+});
+
+test("a result copied under another refresh token's key doesn't open", async () => {
+  const idp = fakeIdp();
+  const { store, data } = fakeStore(() => 0);
+  const refresh = createRefresher({ issuer: "https://idp.test", clientId: "web", fetch: idp.fetchImpl, now: () => 0,
+    store, storeSecret: SECRET });
+  await refresh("rt0");                                       // at1 / rt1, stored under rt0's key
+  const [doneKey, sealed] = [...data].find(([k]) => k.startsWith("done:"))!;
+  const victim = createRefresher({ issuer: "https://idp.test", clientId: "web", fetch: idp.fetchImpl, now: () => 0,
+    store, storeSecret: SECRET });
+  // someone with write access copies it under the key another session's token (rt1) maps to
+  await victim("rt1");                                        // stores rt1's own result first: find its key
+  const otherKey = [...data.keys()].find((k) => k.startsWith("done:") && k !== doneKey)!;
+  data.set(otherKey, { value: sealed.value, until: Number.POSITIVE_INFINITY });
+  const fresh = createRefresher({ issuer: "https://idp.test", clientId: "web", fetch: idp.fetchImpl, now: () => 0,
+    store, storeSecret: SECRET });
+  await assert.rejects(fresh("rt1"));                         // not served at1 from the copy: the IdP is asked (rt1 reused)
 });
 
 test("refresherFromEnv shares through Redis only with REDIS_URL and AUTH_SECRET", () => {

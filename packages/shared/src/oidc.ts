@@ -41,10 +41,11 @@ export type RefresherOptions = {
 /** What the refresh cache needs from a store shared by the app's instances (Redis: `redisRefreshStore`). */
 export type RefreshStore = {
   get(key: string): Promise<string | null>;
-  /** true if this caller now holds `key` (absent before), for `ttlMs` */
-  claim(key: string, ttlMs: number): Promise<boolean>;
+  /** holds `key` for `ttlMs` if nobody does: true, with `owner` stored as its value */
+  claim(key: string, owner: string, ttlMs: number): Promise<boolean>;
   put(key: string, value: string, ttlMs: number): Promise<void>;
-  release(key: string): Promise<void>;
+  /** lets go of `key` only if `owner` still holds it (it may have expired and been claimed by another since) */
+  release(key: string, owner: string): Promise<void>;
 };
 
 /**
@@ -114,21 +115,33 @@ export function createRefresher(o: RefresherOptions): (refreshToken: string) => 
   /** The store's part: a finished refresh from any instance, else claim it, else wait for whoever has. */
   async function shared(store: RefreshStore, s: Sealer, refreshToken: string): Promise<Refreshed> {
     const id = s.key(refreshToken); // an HMAC: the store never sees the refresh token
-    const holdMs = timeoutMs + 2_000; // the claimer's request may take timeoutMs
+    const holdMs = 2 * timeoutMs + 2_000; // the claimer's refresh may take discovery + the token request
+    const owner = randomBytes(16).toString("base64url");
     const deadline = now() + holdMs;
     for (;;) {
       const done = await tryStore(() => store.get(`done:${id}`));
-      const opened = done ? s.open(done) : null;
+      const opened = done ? s.open(id, done) : null;
       if (opened) return opened;
-      const claimed = await tryStore(() => store.claim(`lock:${id}`, holdMs));
+      // held past the reuse window: if the result can't be stored, a later caller with the old token must not present it
+      const claimed = await tryStore(() => store.claim(`lock:${id}`, owner, holdMs + reuseMs));
       if (claimed !== false) { // ours, or the store is down: refresh here
+        let r: Refreshed;
         try {
-          const r = await request(refreshToken);
-          if (claimed) await tryStore(() => store.put(`done:${id}`, s.seal(r), reuseMs));
-          return r;
-        } finally {
-          if (claimed) await tryStore(() => store.release(`lock:${id}`));
+          r = await request(refreshToken);
+        } catch (err) {
+          if (claimed) await tryStore(() => store.release(`lock:${id}`, owner)); // not presented: a waiter may try
+          throw err;
         }
+        // presented: only release once the result is there; if it can't be stored, keep the claim until it expires,
+        // so no waiter presents the rotated-away token (waiters time out with a retryable error instead)
+        const stored = claimed && (await tryStore(async () => {
+          await store.put(`done:${id}`, s.seal(id, r), reuseMs);
+          return true; // (tryStore's undefined means it failed)
+        }));
+        if (stored) {
+          await tryStore(() => store.release(`lock:${id}`, owner));
+        }
+        return r;
       }
       if (now() >= deadline) throw new RefreshError("another instance's token refresh didn't finish in time", false);
       await sleep(pollMs);
@@ -160,7 +173,7 @@ async function tryStore<T>(op: () => Promise<T>): Promise<T | undefined> {
   }
 }
 
-type Sealer = { key(token: string): string; seal(r: Refreshed): string; open(blob: string): Refreshed | null };
+type Sealer = { key(token: string): string; seal(id: string, r: Refreshed): string; open(id: string, blob: string): Refreshed | null };
 
 /** Keys and encryption for what the store holds, derived from the app's secret (anyone reading Redis learns nothing). */
 function createSealer(secret: string): Sealer {
@@ -169,19 +182,21 @@ function createSealer(secret: string): Sealer {
   const encKey = derive("enc");
   return {
     key: (token) => createHmac("sha256", macKey).update(token).digest("base64url"),
-    seal: (r) => {
+    // the key is authenticated with the blob (AAD): one user's result copied under another's key doesn't open
+    seal: (id, r) => {
       const iv = randomBytes(12);
-      const c = createCipheriv("aes-256-gcm", encKey, iv);
+      const c = createCipheriv("aes-256-gcm", encKey, iv).setAAD(Buffer.from(id));
       const body = Buffer.concat([c.update(JSON.stringify(r), "utf8"), c.final()]);
       return Buffer.concat([iv, c.getAuthTag(), body]).toString("base64url");
     },
-    open: (blob) => {
+    open: (id, blob) => {
       try {
         const raw = Buffer.from(blob, "base64url");
-        const d = createDecipheriv("aes-256-gcm", encKey, raw.subarray(0, 12));
+        const d = createDecipheriv("aes-256-gcm", encKey, raw.subarray(0, 12)).setAAD(Buffer.from(id));
         d.setAuthTag(raw.subarray(12, 28));
         const r = JSON.parse(Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString("utf8")) as Refreshed;
-        return typeof r.accessToken === "string" && typeof r.refreshToken === "string" ? r : null;
+        return typeof r.accessToken === "string" && typeof r.refreshToken === "string" && typeof r.expiresAt === "number"
+          ? r : null;
       } catch {
         return null; // tampered, or sealed with another secret: as if absent
       }
@@ -193,20 +208,23 @@ function createSealer(secret: string): Sealer {
 export type RedisLike = {
   get(key: string): Promise<string | null>;
   set(key: string, value: string, options: { condition?: "NX"; expiration: { type: "PX"; value: number } }): Promise<string | null>;
-  del(key: string): Promise<number>;
+  eval(script: string, options: { keys: string[]; arguments: string[] }): Promise<unknown>;
 };
+
+/** Deletes the key only if it still holds the caller's value (an atomic compare-and-delete). */
+const RELEASE_IF_OWNER = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0";
 
 /** A refresh store in Redis, its keys under `prefix` (one per app and client id). */
 export function redisRefreshStore(client: RedisLike, prefix: string): RefreshStore {
   return {
     get: (key) => client.get(prefix + key),
-    claim: async (key, ttlMs) =>
-      (await client.set(prefix + key, "1", { condition: "NX", expiration: { type: "PX", value: ttlMs } })) === "OK",
+    claim: async (key, owner, ttlMs) =>
+      (await client.set(prefix + key, owner, { condition: "NX", expiration: { type: "PX", value: ttlMs } })) === "OK",
     put: async (key, value, ttlMs) => {
       await client.set(prefix + key, value, { expiration: { type: "PX", value: ttlMs } });
     },
-    release: async (key) => {
-      await client.del(prefix + key);
+    release: async (key, owner) => {
+      await client.eval(RELEASE_IF_OWNER, { keys: [prefix + key], arguments: [owner] });
     },
   };
 }
