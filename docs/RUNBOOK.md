@@ -135,7 +135,8 @@ while it's down).
 
 **Data lost** (topics recreated, offsets gone): events already marked sent are gone.
 
-1. Recreate the topics: `docker compose run --rm init-topics`.
+1. Recreate the topics, the users and their ACLs (lost with Kafka's data): `docker compose run --rm kafka-setup`
+   (the kind lab: Strimzi's operators recreate them from the KafkaTopic and KafkaUser resources).
 2. Files waiting in `uploaded` / `scanned` / `extracted` recover by themselves: the reconciler
    re-publishes their message after `STUCK_AFTER_S`.
 3. Shares and deletes are not reconciled: their index updates (`files.acl`, `files.deleted`) are lost.

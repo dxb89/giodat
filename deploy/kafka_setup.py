@@ -35,6 +35,7 @@ def password_env(user: str) -> str:
 
 
 def main(path: str) -> None:  # pragma: no cover - I/O against a broker; bindings() and password_env() are tested
+    from confluent_kafka import KafkaError, KafkaException
     from confluent_kafka.admin import (
         AclBinding,
         AclOperation,
@@ -54,16 +55,16 @@ def main(path: str) -> None:  # pragma: no cover - I/O against a broker; binding
                          "security.protocol": "SASL_PLAINTEXT", "sasl.mechanisms": "PLAIN",
                          "sasl.username": "admin", "sasl.password": os.environ["KAFKA_ADMIN_PASSWORD"]})
 
-    def settle(futures: dict[Any, Any], what: str, ignore: tuple[str, ...] = ()) -> None:
+    def settle(futures: dict[Any, Any], what: str, ignore: tuple[int, ...] = ()) -> None:
         for key, f in futures.items():
             try:
                 f.result()
-            except Exception as exc:  # noqa: BLE001 - reported per item; an existing topic is fine
-                if not any(i in str(exc) for i in ignore):
+            except KafkaException as exc:  # reported per item; an existing topic is fine
+                if exc.args[0].code() not in ignore:
                     raise SystemExit(f"{what} {key}: {exc}") from None
 
     settle(admin.create_topics([NewTopic(t, num_partitions=3, replication_factor=1) for t in access["topics"]]),
-           "topic", ignore=("TOPIC_ALREADY_EXISTS",))
+           "topic", ignore=(KafkaError.TOPIC_ALREADY_EXISTS,))
     info = ScramCredentialInfo(ScramMechanism.SCRAM_SHA_512, 4096)
     upserts: list[UserScramCredentialAlteration] = [
         UserScramCredentialUpsertion(user, info, os.environ[password_env(user)].encode())
