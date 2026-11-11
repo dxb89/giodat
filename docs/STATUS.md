@@ -109,10 +109,13 @@ Per-service credentials (2026-11-03): unit + integration pass as the `searchsvc_
 - OIDC refresh against a real IdP (refresh logic is unit-tested with a fake IdP; the Auth.js wiring isn't).
   With the mock-provider overlay (`docker-compose.oidc.yml`) SSO sign-in and quiet refresh work in both apps
   (local builds against the overlay stack, across two token expiries; refresh tokens rotate). Real IdPs differ.
-  Several Next instances share refreshes through Redis (`REDIS_URL`, DESIGN_LOG 38): checked with two processes
-  on compose's Redis and a counting token endpoint (one request, both got its result; without Redis two), not yet
-  with two Next instances behind a load balancer and the mock provider. Sticky sessions (`deploy/edge-nginx.conf`,
-  untested with real nginx) are only the fallback while Redis is down. Check against the mock-provider overlay first, then your IdP.
+  Several Next instances share refreshes through Redis (`REDIS_URL`, DESIGN_LOG 38). Checked 2026-11-11: two web
+  instances behind a round-robin nginx (no affinity), the mock provider (120 s tokens, rotating refresh tokens), a
+  real browser signed in by SSO firing 12 parallel requests at each of two rotations, served by both instances: all
+  200, one refresh request per rotation (2), signed in throughout, no refresh warnings. The control without
+  `REDIS_URL`: 6 refresh requests, 18 refused as reused, signed out at the second rotation. (nginx note: an upstream
+  needs a shared `zone`, or each worker round-robins from the first server.) Sticky sessions
+  (`deploy/edge-nginx.conf`) are only the fallback while Redis is down. Check against the mock-provider overlay first, then your IdP.
 - Consumer-lag alerts: fire/no-fire cases are unit-tested (`make alerts-test`), but they've never fired on real lag;
   the thresholds (over 100 messages for 15 min) are untuned until there's production traffic.
 - Downloads in WebKit/Safari: skipped in the browser tests (see above); Safari on macOS is expected

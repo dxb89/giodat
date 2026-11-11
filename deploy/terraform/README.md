@@ -13,6 +13,37 @@ explains the manifests themselves (written for minikube, the cluster before this
 | Kafka: the Strimzi operator, one KRaft node | Terraform (Strimzi's chart + our `charts/kafka`) | `kafka.tf` |
 | The app (every Deployment, StatefulSet, Job, the Ingress, the extractor's NetworkPolicy) | Kustomize, applied by Terraform | `deploy/k8s/base` via `deploy/k8s/overlays/kind` |
 
+## On another computer (the whole checklist)
+
+1. **Once, with sudo:** Docker (rootless or not) on cgroup v2, for rootless with the `cpu memory pids` controllers
+   delegated (`cat /sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/cgroup.controllers`); the
+   kernel modules `ip_tables iptable_nat ip6_tables ip6table_nat` (`lsmod`); the inotify limits (`deploy/k8s/README.md`
+   step 1); for rootless Docker on a network whose DNS containers can't reach, `dns` in `~/.config/docker/daemon.json`.
+   About 8 CPUs, 24-32 GB RAM, 60 GB free disk.
+2. **Tools** into `~/.local/bin`, checksum-checked ("The tools" below): kind, kubectl, helm, terraform; plus uv and
+   Node 24 for the stack tests.
+3. **The repo:** `git clone` (never copy `deploy/terraform/terraform.tfstate` or `.terraform/`: they describe the other
+   machine's cluster). `terraform init` downloads the providers, checked against the committed lock file.
+4. **The credentials**, new and random on each machine, outside the repo:
+
+   ```bash
+   mkdir -p ~/.config/giodat && f=~/.config/giodat/lab.env && (umask 077; r(){ openssl rand -hex 24; }; cat > $f <<EOT
+   TF_VAR_postgres_password=$(r)
+   TF_VAR_app_db_password=$(r)
+   TF_VAR_jwt_secret=$(r)
+   TF_VAR_web_auth_secrets='{"web":"$(r)","admin_web":"$(r)","operator_web":"$(r)"}'
+   TF_VAR_storage_secret_keys='{"setup":"$(r)","api":"$(r)","finalizer":"$(r)","scan":"$(r)","extract":"$(r)","index":"$(r)","deleter":"$(r)"}'
+   TF_VAR_es_passwords='{"search":"$(r)","index":"$(r)","acl":"$(r)","deleter":"$(r)","admin":"$(r)"}'
+   EOT
+   )
+   ```
+5. **Compose once** (`make up`, then `docker compose stop`): it builds the app and web images and downloads the
+   embedding model into a volume the seed step copies from.
+6. **The steps below**, in order. On a good network the nodes pull the public and operator images themselves: only
+   the four `giodat*` images need `kind load`. On a poor one, load those too, as archives: the base's (step 2) and
+   the operators' (`docker.elastic.co/eck/eck-operator:3.5.0`, `ghcr.io/cloudnative-pg/cloudnative-pg:1.30.1`,
+   `ghcr.io/cloudnative-pg/postgresql:16`, `quay.io/strimzi/operator:1.3.1`, `quay.io/strimzi/kafka:1.3.1-kafka-4.2.1`).
+
 ## Up (verified 2026-11-11)
 
 ```bash
