@@ -193,6 +193,12 @@ version); there is no "unlimited" value.
   Firecracker; secrets from a secret store (not env files); the README "Production swaps" (JWKS/RS256 auth, S3 with
   bucket notifications instead of SeaweedFS + `adapter/`, CDN download domain, managed Kafka/Postgres/ES/Redis);
   `migrate` as a pre-deploy job; `api-internal` + `operator-web` on an internal network only (invariant 11).
+- **Security classes 13-17 and the design pass** (added to CLAUDE.md 2026-11-11 against the OWASP Top 10:2025:
+  hardening, supply chain, cryptography, integrity, security logging and alerting; class 12 now also "failing safe"):
+  not yet audited. Known already (class 14): compose and the base manifests use floating image tags
+  (`chrislusf/seaweedfs:latest`, `amazon/aws-cli:latest`, `curlimages/curl:latest`, `clamav/clamav:stable`,
+  `redis:7-alpine`), and the workflows pin actions by tag, not SHA (`actions/checkout@v4`, `astral-sh/setup-uv@v5`,
+  `actions/setup-node@v4`). The next full audit (`/security-audit`) covers all 17.
 - **Runbook gaps** (`docs/RUNBOOK.md` "Gaps"): no orphaned-object sweep, no retry-a-failed-file or DLQ-replay command.
 - **Search quality:** `make search-eval` (12 docs EN/DE, 22 queries). Baseline 2026-11-03, hit@1 keyword 55% / vector
   86% / hybrid 82%; cross-lingual 0 / 50 / 50%. Open: hybrid trails vector alone (RRF gives a wrong keyword match

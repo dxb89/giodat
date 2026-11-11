@@ -298,7 +298,8 @@ the answer to "Rulings" below.
 ## Security audits
 
 **Every commit** is checked against the classes its diff touches (a route: 2 and 3; a query: 7; uploads: 5 and 8;
-...), named on its "Verified:" line. **A full audit** (every class, the whole repo, the dependency scan) runs
+a container, chart or compose service: 13 and 14; a new message or consumer: 16; ...), named on its "Verified:"
+line. **A full audit** (every class, the whole repo, the dependency scan) runs
 before a release, periodically, and when a lock file changes (`/security-audit`, `.claude/skills/`).
 
 Every security review or audit covers these classes explicitly, one by one, and reports "checked, nothing found"
@@ -335,16 +336,45 @@ for a clean class so coverage is visible (past audits and their findings: `docs/
     HTML (React text nodes, `Highlight`); downloads come from the separate origin as attachments.
 11. **Prompt injection and LLM data exposure:** document text is fenced (`prompting.py`), citations validated
     (`ask.py`), only chunks the user can see reach the prompt (`retrieve()`), and the model gets no tools.
-12. **Secrets and error exposure:** tokens, keys and presigned URLs never appear in logs or error responses;
-    failures answer generic messages (`/readyz` has no error text, unhandled errors are 500 "internal"). A setting
-    that is or holds a secret is `field(repr=False)` in `Settings`, so printing the settings never shows it.
+12. **Secrets, error exposure and failing safe:** tokens, keys and presigned URLs never appear in logs, error
+    responses or trace spans; failures answer generic messages (`/readyz` has no error text, unhandled errors are 500
+    "internal"). A setting that is or holds a secret is `field(repr=False)` in `Settings`, so printing the settings
+    never shows it. Every error path either fails closed (security checks, data-returning reads: invariant 10, ClamAV)
+    or degrades visibly (counted, logged, reported in `/readyz`), and never fails open by accident (a caught
+    exception that skips a check, a default that allows).
+13. **Misconfiguration and hardening:** containers non-root with seccomp `RuntimeDefault`, no privilege escalation,
+    capabilities dropped; NetworkPolicies where a pod mustn't be reached (the extractor, Kafka's filer port, Jaeger);
+    only intended ports published (`/metrics`, the Jaeger UI, OpenBao and the tfstate bucket on `127.0.0.1` or
+    internal only); storage CORS and the web apps' CSP as narrow as they work; no dev default (keys, passwords,
+    `ALLOW_*` switches, `API_DOCS_ENABLED`) reachable in a production build; a chart's or image's defaults read, not
+    trusted (its RBAC, its security context).
+14. **Software supply chain:** images pinned by version or digest (no `latest`, `stable` or bare major tags), CI
+    actions pinned by commit SHA, locks hashed (`uv.lock`, `package-lock.json`, `adapter/requirements.txt`) and
+    installed frozen, downloads in images and the CI runner checked against a published checksum, Renovate covering
+    each of them, CI jobs only on the isolated runner (`deploy/ci-runner`). The dependency scan below belongs here.
+15. **Cryptography:** TLS wherever the network isn't trusted (the kind lab's Elasticsearch, Kafka, OpenBao, the
+    tfstate bucket; compose's plain links are dev only: say so); what sits at rest unencrypted, stated (SeaweedFS has
+    no server-side encryption); randomness from `secrets` / Web Crypto, never `random`; keys and lifetimes (JWT
+    algorithms and expiry, presigned URL expiry, the OIDC refresh store's AES-GCM sealing and HMAC keys); no home-made
+    cryptography.
+16. **Integrity of code and data:** who may write each Kafka topic (`kafka/access.json` ACLs) and each bucket
+    (`seaweedfs/s3.json`), consumers validating a message's shape before acting on it, no unsafe deserialization
+    (JSON only: no pickle, no YAML `load`), migration checksums, uploads re-hashed (5), artifacts and indexed chunks
+    traceable to a scanned version.
+17. **Security logging and alerting:** security events are recorded (the audit log: downloads, searches, asks, admin
+    and sharing actions; failed authentication and IP-guard trips as metrics) and the ones that signal an attack are
+    alerted on (a burst of 401/403/429, the IP guard cutting off, dead letters), not only operational failures; logs
+    and audit rows carry the trace id, so an incident can be followed across services.
 
 **Dependency scan** (with every audit, and whenever `uv.lock`, `package-lock.json` or
 `adapter/requirements.txt` changes; results go to `docs/STATUS.md`):
 `uvx pip-audit -r <(uv export --frozen --no-dev --no-emit-project --format requirements-txt) --no-deps --disable-pip`,
 the same for `adapter/requirements.txt`, and `npm audit --omit=dev`.
 
-**How to run an audit:** reproduce a finding where it's cheap (a scratch index, a crafted request) and verify the
+**How to run an audit:** start with a design pass (OWASP A06, insecure design): walk the threat model (tenant isolation,
+the hostile-upload path, the tenant/operator split of invariant 11, what each deployable's credentials reach) and
+check the invariants still hold for what changed since the last audit; then the classes one by one. Reproduce a
+finding where it's cheap (a scratch index, a crafted request) and verify the
 fix the same way; rank findings by who can trigger them (anyone, any signed-in user, an admin, only a compromised
 service) and what they cost (another tenant's data, availability, money). Report each finding as what it is, the
 problem, the fix and the cost of skipping it (the ponytail-audit format), plus one line per class; no cap on the
