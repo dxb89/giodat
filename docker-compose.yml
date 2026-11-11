@@ -300,7 +300,7 @@ services:
         condition: service_completed_successfully
 
   files-proxy:
-    image: nginx:1.27-alpine
+    image: nginxinc/nginx-unprivileged:1.29.3-alpine   # uid 101, not root: it faces the internet
     ports:
       - "127.0.0.1:8334:8334"   # download origin: attachment-only, nosniff, CSP sandbox
     volumes:
@@ -322,6 +322,11 @@ services:
 
   clamav:
     image: clamav/clamav:stable
+    # clamd and freshclam run as clamav (uid 100); its root init needs only these five to set up and hand over
+    # (the default set also has raw sockets, mknod, chroot, ...: dropped)
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
+    security_opt: ["no-new-privileges:true"]
     ports:
       - "127.0.0.1:3310:3310"   # clamd; first start takes a few minutes to load signatures
 
@@ -606,6 +611,9 @@ services:
     restart: unless-stopped
     command: ["--model-id", "intfloat/multilingual-e5-small",
               "--revision", "614241f622f53c4eeff9890bdc4f31cfecc418b3"]
+    user: "1000:1000"            # not root (the image's default): it only serves the model from /data
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     volumes:
       - embeddings-models:/data
 

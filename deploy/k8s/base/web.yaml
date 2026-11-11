@@ -131,11 +131,12 @@ spec:
   template:
     metadata: {labels: {app: files-proxy}}
     spec:
-      securityContext: {seccompProfile: {type: RuntimeDefault}}
+      securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 101}
       containers:
         - name: nginx
-          image: nginx:1.27-alpine
+          image: nginxinc/nginx-unprivileged:1.29.3-alpine   # uid 101 (see nginx.conf): it faces the internet
           imagePullPolicy: IfNotPresent
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           ports: [{name: http, containerPort: 8334}]
           readinessProbe: {tcpSocket: {port: http}, periodSeconds: 5}
           resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {memory: 128Mi}}

@@ -230,6 +230,8 @@ spec:
       containers:
         - name: clamav
           image: clamav/clamav:stable
+          # clamd and freshclam run as clamav (uid 100); the root init needs only these five to set up and hand over
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL], add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]}}
           imagePullPolicy: IfNotPresent
           readinessProbe: {tcpSocket: {port: 3310}, periodSeconds: 10, failureThreshold: 60}   # loading signatures takes minutes
           resources: {requests: {cpu: 100m, memory: 1Gi}, limits: {memory: 2Gi}}
@@ -258,10 +260,11 @@ spec:
   template:
     metadata: {labels: {app: embeddings}}
     spec:
-      securityContext: {seccompProfile: {type: RuntimeDefault}}
+      securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000}
       containers:
         - name: embeddings
           image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.4
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           imagePullPolicy: IfNotPresent
           args: ["--model-id", "intfloat/multilingual-e5-small", "--revision", "614241f622f53c4eeff9890bdc4f31cfecc418b3"]
           readinessProbe: {httpGet: {path: /health, port: 80}, periodSeconds: 10, failureThreshold: 60}

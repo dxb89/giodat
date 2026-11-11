@@ -11,9 +11,11 @@ spec:
   template:
     spec:
       restartPolicy: OnFailure
+      securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000}
       containers:
         - name: topics
           image: apache/kafka:3.8.0
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           imagePullPolicy: IfNotPresent
           command: ["sh", "-c"]
           args:
@@ -35,12 +37,15 @@ spec:
   template:
     spec:
       restartPolicy: OnFailure
+      securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000}
       containers:
         - name: buckets
           image: amazon/aws-cli:latest
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           imagePullPolicy: IfNotPresent
           env:
             - {name: AWS_DEFAULT_REGION, value: us-east-1}
+            - {name: HOME, value: /tmp}                 # not root (the image's default): a home it may write
             - {name: AWS_ACCESS_KEY_ID, valueFrom: {secretKeyRef: {name: s3-setup, key: access-key}}}
             - {name: AWS_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: s3-setup, key: secret-key}}}
           command: ["sh", "-c"]
@@ -69,9 +74,11 @@ spec:
   template:
     spec:
       restartPolicy: OnFailure
+      securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 100}
       containers:
         - name: index
           image: curlimages/curl:latest
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           imagePullPolicy: IfNotPresent
           command: ["sh", "-c"]
           args:

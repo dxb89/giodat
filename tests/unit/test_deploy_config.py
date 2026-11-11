@@ -464,3 +464,34 @@ def test_compose_publishes_every_port_on_this_machine_only_and_never_the_unauthe
             for port in (svc or {}).get("ports") or []:
                 assert str(port).startswith("127.0.0.1:"), f"{f.name}: {name} publishes {port} on every interface"
                 assert str(port).split(":")[1] not in ("8888", "9333"), f"{f.name}: {name} publishes {port}"
+
+
+def test_every_base_workload_runs_hardened():
+    # non-root, seccomp RuntimeDefault, no privilege escalation, all capabilities dropped (audit 2026-11-11, finding 3).
+    # ClamAV's init is root by design (clamd itself runs as clamav, uid 100): it keeps the five capabilities it needs
+    exceptions = {"clamav": {"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID"}}
+    # the base's own Kafka, Postgres, Elasticsearch, Redis and SeaweedFS don't run on the kind lab (operators and
+    # charts do, hardened there: seaweedfs.tf, the operators' defaults): the overlay deletes them
+    overlay = yaml.safe_load((ROOT / "deploy/k8s/overlays/kind/kustomization.yaml").read_text())
+    deleted = {d["metadata"]["name"] for p in overlay["patches"] if "$patch: delete" in p.get("patch", "")
+               for d in [yaml.safe_load(p["patch"])] if d["kind"] in ("Deployment", "StatefulSet", "Job")}
+    seen = 0
+    for f in sorted((ROOT / "deploy/k8s/base").glob("*.yaml")):
+        for d in yaml.safe_load_all(f.read_text()):
+            if not d or d.get("kind") not in ("Deployment", "StatefulSet", "Job", "CronJob"):
+                continue
+            if d["metadata"]["name"] in deleted:
+                continue
+            spec = d["spec"].get("jobTemplate", {}).get("spec", d["spec"])["template"]["spec"]
+            pod = spec.get("securityContext") or {}
+            for c in spec["containers"]:
+                ctx, name = c.get("securityContext") or {}, d["metadata"]["name"]
+                seen += 1
+                assert (ctx.get("seccompProfile") or pod.get("seccompProfile") or {}).get("type") == "RuntimeDefault", name
+                assert ctx.get("allowPrivilegeEscalation") is False and ctx["capabilities"]["drop"] == ["ALL"], name
+                if name in exceptions:
+                    assert set(ctx["capabilities"].get("add", [])) <= exceptions[name], name
+                else:
+                    assert ctx.get("runAsNonRoot", pod.get("runAsNonRoot")) is True, name
+                    assert not ctx["capabilities"].get("add"), name
+    assert seen >= 20

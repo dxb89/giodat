@@ -12,9 +12,11 @@ spec:
   template:
     spec:
       restartPolicy: OnFailure
+      securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000}
       containers:
         - name: migrate
           image: giodat:dev
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           imagePullPolicy: Never     # a local image (minikube image load), never pulled from a registry
           command: ["python", "-m", "giodat", "migrate"]
           env:

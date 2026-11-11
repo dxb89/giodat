@@ -249,7 +249,7 @@ spec:
   template:
     metadata: {labels: {app: s3-event-adapter}}
     spec:
-      securityContext: {seccompProfile: {type: RuntimeDefault}}
+      securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true}   # the image's uid 10001
       containers:
         - name: adapter
           image: giodat-adapter:dev
