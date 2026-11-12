@@ -181,6 +181,49 @@ class StageRunner:
         self.running = False
 
 
+class DlqReplay:
+    """Sends dead letters back to the stage they failed in (an operator's command, docs/RUNBOOK.md), once the cause
+    is fixed: every consumer is idempotent, so replaying is safe. Only to a pipeline stage's topic (a forged entry, or
+    the retrier's "invalid envelope" one, goes nowhere: counted as refused). Runs until the queue is drained; an entry
+    dead-lettered after the run started (a permanent error coming straight back) waits for the next run, or the replay
+    would loop on it. No stage filter: Kafka commits one offset per partition, so skipping entries would lose them."""
+
+    def __init__(self, consumer: Consumer, publisher: Publisher, allowed_topics: Iterable[str],
+                 clock: Callable[[], float] = time.time):
+        self.consumer = consumer
+        self.publisher = publisher
+        self.allowed_topics = frozenset(allowed_topics)
+        self.clock = clock
+        self.started_at = clock()
+
+    def run(self, apply: bool, poll_timeout: float = 5.0) -> dict:
+        """apply=False: count what would go back, commit nothing."""
+        replayable: dict[str, int] = {}
+        replayed = refused = 0
+        while (msg := self.consumer.poll(poll_timeout)) is not None:
+            env = msg.value if isinstance(msg.value, dict) else {}
+            failed_at = env.get("failed_at")
+            if isinstance(failed_at, (int, float)) and failed_at >= self.started_at:
+                self.consumer.hold(msg, self.clock() + 3600)   # this partition is done for this run
+                continue
+            source, value, stage = env.get("source_topic"), env.get("value"), env.get("stage")
+            if source not in self.allowed_topics or not isinstance(value, dict):
+                refused += 1
+                log.warning("dlq replay: refused an entry (not a stage's message)",
+                            extra=log_fields(stage=str(stage), source_topic=str(source)))
+            else:
+                replayable[str(stage)] = replayable.get(str(stage), 0) + 1
+                if apply:
+                    self.publisher.publish(source, msg.key or "", value)
+                    self.publisher.flush()   # before the offset is committed
+                    replayed += 1
+                    log.info("dlq replay: %s -> %s", stage, source, extra=log_fields(file_id=_file_id(value)))
+            if apply:
+                self.consumer.commit(msg)
+        self.consumer.close()
+        return {"replayable": replayable, "replayed": replayed, "refused": refused}
+
+
 class RetryRelay:
     """Consumes the retry tier topics and sends each message back to its stage
     topic once it's due.

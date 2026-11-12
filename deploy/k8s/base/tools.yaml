@@ -1,0 +1,55 @@
+# The runbook's tools (docs/RUNBOOK.md), run by hand: suspended CronJobs never run on their schedule; each run is
+#   kubectl -n giodat create job --from=cronjob/dlq-replay dlq-replay-$(date +%s)
+#   kubectl -n giodat create job --from=cronjob/orphan-sweep orphan-sweep-$(date +%s)
+# The sweep only lists here: deleting is a decision made after reading its report (README "Orphaned objects").
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: dlq-replay
+spec:
+  suspend: true
+  schedule: "0 0 1 1 *"
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      ttlSecondsAfterFinished: 86400
+      template:
+        spec:
+          restartPolicy: Never
+          securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
+          containers:
+            - name: dlq-replay
+              image: giodat:dev
+              imagePullPolicy: Never
+              command: ["python", "-m", "giodat", "admin", "dlq-replay"]
+              envFrom: [{configMapRef: {name: app-config}}]
+              resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
+              securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: orphan-sweep
+spec:
+  suspend: true
+  schedule: "0 0 1 1 *"
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      ttlSecondsAfterFinished: 86400
+      template:
+        spec:
+          restartPolicy: Never
+          securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
+          containers:
+            - name: orphan-sweep
+              image: giodat:dev
+              imagePullPolicy: Never
+              command: ["python", "-m", "giodat", "admin", "sweep-orphans"]
+              envFrom: [{configMapRef: {name: app-config}}]
+              env:
+                - {name: DATABASE_URL, valueFrom: {secretKeyRef: {name: app-db, key: url}}}
+                - {name: S3_ACCESS_KEY, valueFrom: {secretKeyRef: {name: s3-sweep, key: access-key}}}
+                - {name: S3_SECRET_KEY, valueFrom: {secretKeyRef: {name: s3-sweep, key: secret-key}}}
+              resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
+              securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}

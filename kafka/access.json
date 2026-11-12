@@ -326,6 +326,79 @@
     ]
    }
   ],
+  "giodat-replay": [
+   {
+    "type": "topic",
+    "name": "files.dlq",
+    "patternType": "literal",
+    "operations": [
+     "Read",
+     "Describe"
+    ]
+   },
+   {
+    "type": "group",
+    "name": "giodat-replay",
+    "patternType": "literal",
+    "operations": [
+     "Read"
+    ]
+   },
+   {
+    "type": "topic",
+    "name": "s3-events",
+    "patternType": "literal",
+    "operations": [
+     "Write",
+     "Describe"
+    ]
+   },
+   {
+    "type": "topic",
+    "name": "files.uploaded",
+    "patternType": "literal",
+    "operations": [
+     "Write",
+     "Describe"
+    ]
+   },
+   {
+    "type": "topic",
+    "name": "files.scanned",
+    "patternType": "literal",
+    "operations": [
+     "Write",
+     "Describe"
+    ]
+   },
+   {
+    "type": "topic",
+    "name": "files.extracted",
+    "patternType": "literal",
+    "operations": [
+     "Write",
+     "Describe"
+    ]
+   },
+   {
+    "type": "topic",
+    "name": "files.deleted",
+    "patternType": "literal",
+    "operations": [
+     "Write",
+     "Describe"
+    ]
+   },
+   {
+    "type": "topic",
+    "name": "files.acl",
+    "patternType": "literal",
+    "operations": [
+     "Write",
+     "Describe"
+    ]
+   }
+  ],
   "giodat-retrier": [
    {
     "type": "topic",

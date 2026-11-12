@@ -209,7 +209,6 @@ version); there is no "unlimited" value.
   billing provider (one adapter behind `BillingProvider`).
 - **Disk on the dev VM** (2026-11-12, 21 GB left): `kind load` leaves every replaced image in each node; the cleanup
   is now part of `deploy/terraform/README.md` step 2. 28 GB freed (old node images, minikube's leftovers, build cache).
-- **Runbook gaps** (`docs/RUNBOOK.md` "Gaps"): no orphaned-object sweep, no retry-a-failed-file or DLQ-replay command.
 - **Search quality:** `make search-eval` (12 docs EN/DE, 22 queries). Baseline 2026-11-03, hit@1 keyword 55% / vector
   86% / hybrid 82%; cross-lingual 0 / 50 / 50%. Open: hybrid trails vector alone (RRF gives a wrong keyword match
   equal weight), and "Wie viele Urlaubstage habe ich?" misses the English leave policy in every mode. Grow the

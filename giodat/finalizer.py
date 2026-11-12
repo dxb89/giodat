@@ -15,10 +15,12 @@ from .config import Settings
 from .domain import STAGE_OF, FileRecord, FileStatus, ReasonCode, ValidationError, parse_object_key
 from .ending import end_version
 from .messages import stage_message, uploaded_message
+from .obs import log_fields
 from .outage import Ping, answers, stale_after_s
 from .ports import FileRepo, ObjectInfo, ObjectStore, OutboxMessage, Publisher, Repo
 
 if TYPE_CHECKING:  # for annotations only
+    from .audit import AuditService
     from .billing import BillingService
     from .usage import UsageService
 
@@ -331,3 +333,72 @@ class Housekeeper:
                            reason="pruned by retention policy", reason_code=ReasonCode.PRUNED, now=now):
                 pruned += 1
         return pruned
+
+
+class OrphanSweep:
+    """Storage objects no live version backs (docs/RUNBOOK.md): left by a Postgres restore, or a deletion message
+    lost. An operator's command, a dry run unless asked to delete (after a bad restore the "orphans" may be the data
+    you need). Only keys the app makes are judged (a version's object, its artifact); anything else is reported,
+    never touched. Objects younger than `min_age_s` are left alone: an upload in flight can look orphaned for a moment.
+    The quarantine isn't swept: it expires by itself."""
+
+    BATCH = 500
+
+    def __init__(self, settings: Settings, repo: FileRepo, store: ObjectStore, min_age_s: float = 86400,
+                 audit: Optional[AuditService] = None):
+        self.s = settings
+        self.repo = repo
+        self.store = store
+        self.min_age_s = min_age_s
+        self.audit = audit
+
+    def run(self, delete: bool, clock: Callable[[], float] = time.time) -> dict:
+        cutoff = clock() - self.min_age_s
+        # shortcut: the report holds every orphan's key in memory; fine for thousands, stream it past a million
+        report: dict = {"orphans": [], "deleted": 0, "unrecognised": 0, "recent": 0, "scanned": 0}
+        deleted_in: dict[str, int] = {}
+        for bucket in (self.s.untrusted_bucket, self.s.clean_bucket):
+            batch: list[tuple[str, tuple[str, str, int]]] = []
+            for obj in self.store.list_objects(bucket):
+                report["scanned"] += 1
+                if obj["modified"] > cutoff:
+                    report["recent"] += 1
+                    continue
+                version = _version_of(obj["key"])
+                if version is None:
+                    report["unrecognised"] += 1
+                    continue
+                batch.append((obj["key"], version))
+                if len(batch) >= self.BATCH:
+                    self._judge(bucket, batch, delete, report, deleted_in)
+                    batch = []
+            self._judge(bucket, batch, delete, report, deleted_in)
+        for tenant_id, count in sorted(deleted_in.items()):   # a tenant's bytes deleted by an operator: on its record
+            if self.audit is not None:
+                self.audit.record_system(tenant_id, "storage.orphans_deleted", count=count)
+        log.warning("orphan sweep: %d orphaned objects, %d deleted", len(report["orphans"]), report["deleted"],
+                    extra=log_fields(unrecognised=report["unrecognised"], scanned=report["scanned"]))
+        return report
+
+    def _judge(self, bucket: str, batch: list[tuple[str, tuple[str, str, int]]], delete: bool, report: dict,
+               deleted_in: dict[str, int]) -> None:
+        live = self.repo.live_versions([v for _, v in batch])
+        for key, version in batch:
+            if version in live:
+                continue
+            report["orphans"].append(f"{bucket}/{key}")
+            if delete:
+                self.store.delete(bucket, key)
+                report["deleted"] += 1
+                deleted_in[version[0]] = deleted_in.get(version[0], 0) + 1
+                log.info("orphan sweep: deleted %s/%s", bucket, key)
+
+
+def _version_of(key: str) -> Optional[tuple[str, str, int]]:
+    """The version an object belongs to (its own key, or its artifact's), or None for a key the app doesn't make."""
+    if key.startswith("artifacts/") and key.endswith("/chunks.json"):
+        key = key[len("artifacts/"):-len("/chunks.json")]
+    try:
+        return parse_object_key(key)
+    except ValidationError:
+        return None

@@ -52,6 +52,16 @@ class MemoryObjectStore:
         self.uploads: dict[str, dict] = {}
         self.stream_reads = 0
         self.lock = threading.Lock()
+        self.modified: dict[tuple[str, str], float] = {}   # when each object was last written (list_objects)
+
+    def _put(self, bucket: str, key: str, value: tuple[bytes, str]) -> None:
+        self.objects[(bucket, key)] = value
+        self.modified[(bucket, key)] = time.time()
+
+    def list_objects(self, bucket: str) -> Iterator[dict]:
+        for (b, k), (data, _) in sorted(list(self.objects.items())):
+            if b == bucket:
+                yield {"key": k, "size": len(data), "modified": self.modified.get((b, k), 0.0)}
 
     def ping(self, timeout: float, bucket: str) -> None:
         if getattr(self, "down", False):
@@ -88,7 +98,7 @@ class MemoryObjectStore:
             if base64.b64encode(hashlib.sha256(data).digest()).decode() != f["x-amz-checksum-sha256"]:
                 raise ValueError("BadDigest")
             self.checksums[(bucket, f["key"])] = hashlib.sha256(data).hexdigest()
-        self.objects[(bucket, f["key"])] = (data, f["Content-Type"])
+        self._put(bucket, f["key"], (data, f["Content-Type"]))
 
     def presign_get(self, bucket: str, key: str, expires_s: int, filename: Optional[str] = None,
                     content_type: Optional[str] = None) -> str:
@@ -126,7 +136,7 @@ class MemoryObjectStore:
     def complete_multipart(self, bucket: str, key: str, upload_id: str, parts: list[dict]) -> None:
         up = self.uploads.pop(upload_id)
         data = b"".join(up["parts"][p["n"]] for p in sorted(parts, key=lambda p: p["n"]))
-        self.objects[(bucket, key)] = (data, up["ct"])
+        self._put(bucket, key, (data, up["ct"]))
 
     def abort_multipart(self, bucket: str, key: str, upload_id: str) -> None:
         self.uploads.pop(upload_id, None)
@@ -151,10 +161,10 @@ class MemoryObjectStore:
             raise FileNotFoundError(f"{bucket}/{key}") from None
 
     def put_bytes(self, bucket: str, key: str, data: bytes, content_type: str) -> None:
-        self.objects[(bucket, key)] = (bytes(data), content_type)
+        self._put(bucket, key, (bytes(data), content_type))
 
     def copy(self, src_bucket: str, src_key: str, dst_bucket: str, dst_key: str) -> None:
-        self.objects[(dst_bucket, dst_key)] = self.objects[(src_bucket, src_key)]
+        self._put(dst_bucket, dst_key, self.objects[(src_bucket, src_key)])
         if (src_bucket, src_key) in self.checksums:
             self.checksums[(dst_bucket, dst_key)] = self.checksums[(src_bucket, src_key)]
 
@@ -172,7 +182,7 @@ class MemoryObjectStore:
                 if hashlib.sha256(data).hexdigest() != q["sha256"]:
                     raise ValueError("BadDigest: checksum does not match")
                 self.checksums[(bucket, key)] = q["sha256"]
-            self.objects[(bucket, key)] = (data, q.get("ct", ""))
+            self._put(bucket, key, (data, q.get("ct", "")))
         elif q["op"] == "part":
             self.uploads[q["upload_id"]]["parts"][int(q["n"])] = data
         else:
@@ -529,6 +539,15 @@ class MemoryRepo:
             self.versions[(rec.file_id, v.version)] = v
             return self._view(v)
 
+    def live_versions(self, keys: Sequence[tuple[str, str, int]]) -> set[tuple[str, str, int]]:
+        with self.lock:
+            out = set()
+            for tenant, file_id, version in keys:
+                v = self.versions.get((file_id, version))
+                if v is not None and v.tenant_id == tenant and v.status not in DEAD:
+                    out.add((tenant, file_id, version))
+            return out
+
     def get(self, file_id: str, version: Optional[int] = None) -> Optional[FileRecord]:
         with self.lock:
             v = self._latest(file_id) if version is None else self.versions.get((file_id, version))
@@ -863,6 +882,7 @@ class MemoryBus:
     def __init__(self) -> None:
         self.log: dict[str, list[tuple[str, dict]]] = {}
         self.flushes = 0
+        self.group_offsets: dict[tuple[str, str], int] = {}   # (group, topic) -> committed: Kafka keeps them per group
 
     def ping(self, timeout: float) -> None:
         if getattr(self, "down", False):  # tests flip this to simulate an outage
@@ -882,11 +902,13 @@ class MemoryConsumer:
     """One partition per topic. `hold` pauses a topic until a time (like the
     Kafka consumer pausing a partition), using `clock` (epoch seconds)."""
 
-    def __init__(self, bus: MemoryBus, topics: Sequence[str], clock: Callable[[], float] = time.time):
+    def __init__(self, bus: MemoryBus, topics: Sequence[str], clock: Callable[[], float] = time.time,
+                 group: Optional[str] = None):
         self.bus = bus
         self.topics = list(topics)
-        self.offsets = {t: 0 for t in self.topics}
-        self.committed = {t: 0 for t in self.topics}
+        self.group = group   # given: start where the group committed, like Kafka (else from the start)
+        self.committed = {t: bus.group_offsets.get((group, t), 0) if group else 0 for t in self.topics}
+        self.offsets = dict(self.committed)
         self.held: dict[str, float] = {}
         self.clock = clock
 
@@ -906,6 +928,8 @@ class MemoryConsumer:
 
     def commit(self, msg: Message) -> None:
         self.committed[msg.topic] = msg.raw + 1
+        if self.group:
+            self.bus.group_offsets[(self.group, msg.topic)] = msg.raw + 1
 
     def hold(self, msg: Message, until: float) -> None:
         self.offsets[msg.topic] = msg.raw  # redeliver this message

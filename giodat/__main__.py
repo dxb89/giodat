@@ -27,6 +27,14 @@ from .worker import PeriodicRunner
 
 def run_admin(container: Container, args: argparse.Namespace) -> dict:
     from .domain import AccountStatus, TenantStatus
+    # the runbook's tools (docs/RUNBOOK.md): no target
+    if args.action == "dlq-replay":
+        return container.dlq_replay().run(apply=not args.dry_run)
+    if args.action == "sweep-orphans":
+        report = container.orphan_sweep.run(delete=args.delete)
+        return {**report, "orphans": report["orphans"][:1000], "orphans_total": len(report["orphans"])}
+    if not args.target:
+        raise SystemExit(f"admin {args.action} needs a target")
     a, t = container.admin, args.target
     if args.action == "tenant-suspend":
         return a.set_tenant_status(t, TenantStatus.SUSPENDED)
@@ -103,8 +111,12 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     tk.add_argument("--name")
     ad = sub.add_parser("admin", help="operator actions")
     ad.add_argument("action", choices=["tenant-suspend", "tenant-activate", "tenant-update",
-                                       "user-deactivate", "user-activate", "user-purge"])
-    ad.add_argument("target")
+                                       "user-deactivate", "user-activate", "user-purge",
+                                       "dlq-replay", "sweep-orphans"])
+    ad.add_argument("target", nargs="?", help="the tenant or user (not for dlq-replay, sweep-orphans)")
+    ad.add_argument("--dry-run", action="store_true", help="dlq-replay: count what would go back, send nothing")
+    ad.add_argument("--delete", action="store_true",
+                    help="sweep-orphans: delete the orphans (without it: only list them)")
     ad.add_argument("--quota-gb", type=float)
     ad.add_argument("--plan")
     ad.add_argument("--rate-multiplier", type=float)

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, Callable, Optional, Sequence
 
 from .config import Settings
 from .domain import STAGE_INPUT
-from .finalizer import Finalizer, Housekeeper, OutboxRelay, Reconciler
+from .finalizer import Finalizer, Housekeeper, OrphanSweep, OutboxRelay, Reconciler
 from .identity import IdentityService
 from .messages import is_purge
 from .outage import OutageWatch, Ping, stale_after_s
@@ -136,7 +136,7 @@ class Container:
     def consumer(self, group_id: str, topics: Sequence[str], clock: Optional[Callable[[], float]] = None):
         if self.memory:
             from .adapters.memory import MemoryConsumer
-            return MemoryConsumer(self.bus, topics, **({"clock": clock} if clock else {}))
+            return MemoryConsumer(self.bus, topics, clock=clock) if clock else MemoryConsumer(self.bus, topics)
         from .adapters.kafka import KafkaConsumer
         return KafkaConsumer(self.settings.kafka_bootstrap, group_id, topics,
                              security=self.settings.kafka_client_config())
@@ -207,6 +207,17 @@ class Container:
         consumer = consumer or self.consumer(group_id=f"{GROUP_PREFIX}retrier", topics=[t.topic for t in s.retry_tiers])
         return RetryRelay(consumer, self.bus, s.stage_topics, s.topics.dlq, **overrides)
 
+    def dlq_replay(self):
+        """The runbook's DLQ replay: reads files.dlq as its own group (and Kafka user), writes the stage topics."""
+        from .worker import DlqReplay
+        s = self.settings
+        if self.memory:
+            from .adapters.memory import MemoryConsumer
+            consumer = MemoryConsumer(self.bus, [s.topics.dlq], group=f"{GROUP_PREFIX}replay")
+        else:
+            consumer = self.consumer(group_id=f"{GROUP_PREFIX}replay", topics=[s.topics.dlq])
+        return DlqReplay(consumer, self.bus, s.stage_topics)
+
     # ------------------------------------------------------------ services
     @cached_property
     def finalizer(self) -> Finalizer:
@@ -223,6 +234,10 @@ class Container:
     @cached_property
     def housekeeper(self) -> Housekeeper:
         return Housekeeper(self.settings, self.repo, usage=self.usage, store=self.store, billing=self.billing)
+
+    @cached_property
+    def orphan_sweep(self) -> OrphanSweep:
+        return OrphanSweep(self.settings, self.repo, self.store, audit=self.audit)
 
     @cached_property
     def relay(self) -> OutboxRelay:

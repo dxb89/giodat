@@ -170,6 +170,7 @@ services:
       KAFKA_PW_RECONCILER: &kafka-reconciler-pw dev-kafka-reconciler-password
       KAFKA_PW_RELAY: &kafka-relay-pw dev-kafka-relay-password
       KAFKA_PW_RETRIER: &kafka-retrier-pw dev-kafka-retrier-password
+      KAFKA_PW_REPLAY: &kafka-replay-pw dev-kafka-replay-password
       KAFKA_PW_FINALIZER: &kafka-finalizer-pw dev-kafka-finalizer-password
       KAFKA_PW_SCAN: &kafka-scan-pw dev-kafka-scan-password
       KAFKA_PW_EXTRACT: &kafka-extract-pw dev-kafka-extract-password
@@ -667,6 +668,34 @@ services:
       S3_SECRET_KEY: deleter-dev-secret
       ES_USERNAME: giodat-deleter
       ES_PASSWORD: *es-deleter-pw
+
+
+  # The runbook's tools (docs/RUNBOOK.md), run by hand, never by `up`:
+  #   docker compose --profile tools run --rm dlq-replay [--dry-run]
+  #   docker compose --profile tools run --rm orphan-sweep [--delete]
+  dlq-replay:
+    <<: *app
+    profiles: [tools]
+    restart: "no"
+    entrypoint: ["python", "-m", "giodat", "admin", "dlq-replay"]
+    command: []
+    environment:
+      <<: [*kafka-login, *app-env]   # first wins: the login's bootstrap
+      KAFKA_USERNAME: giodat-replay   # reads files.dlq, writes only the stage topics (kafka/access.json)
+      KAFKA_PASSWORD: *kafka-replay-pw
+      S3_ACCESS_KEY: ""
+      S3_SECRET_KEY: ""
+
+  orphan-sweep:
+    <<: *app
+    profiles: [tools]
+    restart: "no"
+    entrypoint: ["python", "-m", "giodat", "admin", "sweep-orphans"]
+    command: []
+    environment:
+      <<: *app-env
+      S3_ACCESS_KEY: sweep-key        # lists and deletes in the untrusted and clean buckets (seaweedfs/s3.json)
+      S3_SECRET_KEY: sweep-dev-secret
 
 volumes:
   embeddings-models:

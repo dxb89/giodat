@@ -181,6 +181,8 @@ python -m giodat admin tenant-update acme --quota-gb 50 --plan pro --rate-multip
 python -m giodat admin tenant-suspend acme        # / tenant-activate
 python -m giodat admin user-deactivate <user_id>  # / user-activate
 python -m giodat admin user-purge <user_id>       # deactivate now; the deleter worker deletes owned files + revokes received shares
+python -m giodat admin dlq-replay [--dry-run]     # send dead letters back to their stages (docs/RUNBOOK.md)
+python -m giodat admin sweep-orphans [--delete]   # storage objects no live version backs: report, or delete
 ```
 
 ### Versions

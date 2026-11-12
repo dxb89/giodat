@@ -87,6 +87,11 @@ patches:
       $patch: delete
       apiVersion: v1
       kind: Secret
+      metadata: {name: s3-sweep, namespace: giodat}
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Secret
       metadata: {name: s3-setup, namespace: giodat}
   - patch: |-
       $patch: delete
@@ -146,6 +151,40 @@ patches:
                   - {name: ES_CA_CERT, value: /etc/es-ca/ca.crt}
                 volumeMounts: [{name: es-ca, mountPath: /etc/es-ca, readOnly: true}]
             volumes: [{name: es-ca, secret: {secretName: giodat-es-http-certs-public, items: [{key: ca.crt, path: ca.crt}]}}]
+  # the runbook's tools (base/tools.yaml): the replay's own Kafka user; Redis's URL with its password, like everyone
+  - patch: |-
+      apiVersion: batch/v1
+      kind: CronJob
+      metadata: {name: dlq-replay, namespace: giodat}
+      spec:
+        jobTemplate:
+          spec:
+            template:
+              spec:
+                containers:
+                  - name: dlq-replay
+                    env:
+                      - {name: REDIS_URL, valueFrom: {secretKeyRef: {name: redis-url, key: REDIS_URL}}}
+                      - {name: KAFKA_BOOTSTRAP, value: "kafka:9093"}
+                      - {name: KAFKA_SECURITY_PROTOCOL, value: SASL_SSL}
+                      - {name: KAFKA_USERNAME, value: giodat-replay}
+                      - {name: KAFKA_PASSWORD, valueFrom: {secretKeyRef: {name: giodat-replay, key: password}}}
+                      - {name: KAFKA_CA_CERT, value: /etc/kafka-ca/ca.crt}
+                    volumeMounts: [{name: kafka-ca, mountPath: /etc/kafka-ca, readOnly: true}]
+                volumes: [{name: kafka-ca, secret: {secretName: giodat-cluster-ca-cert, items: [{key: ca.crt, path: ca.crt}]}}]
+  - patch: |-
+      apiVersion: batch/v1
+      kind: CronJob
+      metadata: {name: orphan-sweep, namespace: giodat}
+      spec:
+        jobTemplate:
+          spec:
+            template:
+              spec:
+                containers:
+                  - name: orphan-sweep
+                    env:
+                      - {name: REDIS_URL, valueFrom: {secretKeyRef: {name: redis-url, key: REDIS_URL}}}
   - patch: |-
       apiVersion: apps/v1
       kind: Deployment

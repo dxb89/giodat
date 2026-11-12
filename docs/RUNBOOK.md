@@ -121,7 +121,7 @@ bucket and its identity were being set up). Take a new backup (a `Backup` resour
 ContinuousArchiving True, and restore from that.
 
 What is lost: everything after T (uploads, new versions, shares, audit events). Files uploaded after T
-stay in storage with no record (orphans: nothing deletes them yet, see "Gaps"). Files deleted after T
+stay in storage with no record (orphans: "Orphaned storage objects" finds them; read before deleting). Files deleted after T
 come back as records whose bytes are gone: downloads fail, and `reindex` lists them under
 `missing_artifacts`.
 
@@ -162,9 +162,10 @@ dependency, a config error), then:
 - **Files still in a stage** (`uploaded`, `scanned`, `extracted`) are re-published by the reconciler
   after `STUCK_AFTER_S`. Each dead letter counts as an attempt; after `MAX_STAGE_ATTEMPTS` the file is
   marked `failed`. Fix the cause before that and they finish by themselves.
-- **Files marked `failed`** (`reason_code` `stuck` or a stage's verdict) stay failed: there is no
-  "retry this file" command. The user uploads again (a failed upload doesn't block it as a duplicate).
-- **Dead-lettered `acl` / `deleted` messages:** rebuild the index; for deletes, see "Gaps".
+- **Files marked `failed`** (`reason_code` `stuck` or a stage's verdict) stay failed, by design (their bytes are
+  gone: "Gaps"). The user uploads again (a failed upload doesn't block it as a duplicate).
+- **Dead-lettered `acl` / `deleted` messages:** replay them ("Replaying the dead letter queue"); a lost deletion's
+  bytes are found by the sweep ("Orphaned storage objects").
 
 ## A stage is stuck or slow
 
@@ -314,11 +315,46 @@ The state is in the versioned bucket of `deploy/tfstate` (DESIGN_LOG 43). First 
 - **The volume lost** (`docker volume rm giodat-tfstate_data`): the state is gone, the cluster isn't. Rebuild the state
   by `terraform import` of each resource (`terraform plan` lists them as to be created), or recreate the lab.
 
+## Replaying the dead letter queue
+
+Once the cause of the dead letters is fixed (read them: "Dead letters and failed files"), send them back to their
+stages; every consumer is idempotent, so a message that already got through is a no-op:
+
+```
+docker compose --profile tools run --rm dlq-replay --dry-run    # count them per stage, send nothing
+docker compose --profile tools run --rm dlq-replay              # send them back
+kubectl -n giodat create job --from=cronjob/dlq-replay dlq-replay-$(date +%s)   # the kind lab (sends)
+```
+
+It logs in as `giodat-replay` (reads `files.dlq` as its own group, writes only the stage topics:
+`kafka/access.json`), replays every entry (no stage filter: Kafka commits one offset per partition, so skipping
+entries would lose them) and stops when the queue is drained. An entry naming a topic that isn't a stage (a forged
+one, or the retrier's "invalid envelope") is refused and counted. An entry dead-lettered after the run started (a
+permanent error coming straight back) waits for the next run. A file the reconciler already marked `failed` stays
+failed: replaying its message is a no-op.
+
+## Orphaned storage objects
+
+After a Postgres restore, or a lost deletion message, objects no live version backs stay in storage. The sweep lists
+the untrusted and clean buckets (the quarantine expires by itself) and reports every object whose version isn't live
+(missing, or ended), and its artifact:
+
+```
+docker compose --profile tools run --rm orphan-sweep             # report only
+docker compose --profile tools run --rm orphan-sweep --delete    # delete what it reported
+kubectl -n giodat create job --from=cronjob/orphan-sweep orphan-sweep-$(date +%s)   # the kind lab: report
+kubectl -n giodat create job --from=cronjob/orphan-sweep orphan-sweep-delete-$(date +%s) --dry-run=client -o json \
+  | jq '.spec.template.spec.containers[0].command += ["--delete"]' | kubectl apply -f -   # the kind lab: delete
+```
+
+Read the report before deleting: right after a bad restore the "orphans" may be the uploads you want back (restore
+Postgres properly first). Objects younger than a day are never judged (an upload in flight can look orphaned for a
+moment), nor keys the app doesn't make (`unrecognised`). It uses its own storage identity, `sweep` (list and delete in
+those two buckets: `seaweedfs/s3.json`). The report is the Job's log (`kubectl -n giodat logs job/<name>`). Each
+tenant whose objects it deleted gets an audit entry (`storage.orphans_deleted`, by `system`, with the count).
+
 ## Gaps (no tool yet)
 
-- **Orphaned storage objects:** after a Postgres restore, or lost `files.deleted` messages, objects
-  without a live record stay in storage. A sweep (list the buckets, delete keys with no live version)
-  doesn't exist.
-- **Retry a failed file:** users upload again; there's no admin command.
-- **Replay the DLQ:** read it as above; republishing a message's `value` to its `source_topic` is safe
-  (idempotent) but there's no command for it.
+- **Retry a failed file: not a gap, by design.** A version that ends `failed` has its bytes deleted in the same
+  transaction (invariant 6: a failed upload never holds storage outside the quota), so there is nothing left to
+  retry. The user uploads again; a failed upload doesn't block it as a duplicate.

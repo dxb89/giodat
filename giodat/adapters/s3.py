@@ -149,6 +149,16 @@ class S3ObjectStore:
                 return
             kw.update(KeyMarker=resp["NextKeyMarker"], UploadIdMarker=resp["NextUploadIdMarker"])
 
+    def list_objects(self, bucket: str) -> Iterator[dict]:
+        kw: dict = {"Bucket": bucket}
+        while True:
+            resp = self.client.list_objects_v2(**kw)
+            for o in resp.get("Contents", []):
+                yield {"key": o["Key"], "size": o["Size"], "modified": o["LastModified"].timestamp()}
+            if not resp.get("IsTruncated"):
+                return
+            kw["ContinuationToken"] = resp["NextContinuationToken"]
+
     def abort_multipart(self, bucket: str, key: str, upload_id: str) -> None:
         try:
             self.client.abort_multipart_upload(Bucket=bucket, Key=key, UploadId=upload_id)

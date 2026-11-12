@@ -15,6 +15,7 @@ resources:
   - api.yaml
   - extractor.yaml
   - workers.yaml
+  - tools.yaml
   - web.yaml
   - ingress.yaml
 # the repo's config files, the same ones compose mounts (one source of truth); kustomize adds a hash to each name,

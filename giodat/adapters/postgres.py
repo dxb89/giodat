@@ -228,6 +228,18 @@ class PostgresRepo:
             return {}
         return {r.file_id: r for r in self._fetch(f"v.file_id = ANY(%s) AND {_LATEST}", (list(file_ids),), many=True)}
 
+    def live_versions(self, keys: Sequence[tuple[str, str, int]]) -> set[tuple[str, str, int]]:
+        if not keys:
+            return set()
+        with self.read_pool.connection() as conn:
+            rows = conn.execute(
+                "SELECT f.tenant_id, v.file_id, v.version FROM file_versions v JOIN files f ON f.file_id = v.file_id "
+                "JOIN unnest(%s::text[], %s::text[], %s::int[]) AS k(tenant_id, file_id, version) "
+                "ON k.file_id = v.file_id AND k.version = v.version AND k.tenant_id = f.tenant_id "
+                "WHERE v.status <> ALL(%s)",
+                ([k[0] for k in keys], [k[1] for k in keys], [k[2] for k in keys], _DEAD)).fetchall()
+        return {(r[0], r[1], int(r[2])) for r in rows}
+
     def list_versions(self, file_id: str) -> list[FileRecord]:
         return self._fetch("v.file_id = %s ORDER BY v.version DESC", (file_id,), many=True)
 

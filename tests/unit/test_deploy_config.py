@@ -40,7 +40,10 @@ def test_storage_keys_are_scoped_per_service():
         assert key == "" or "Admin" not in IDENTITIES[key], name
     # the worker that opens hostile files can only touch the clean bucket
     assert IDENTITIES[keys["worker-extract"]] == {"Read:uploads-clean", "Write:uploads-clean"}
-    assert keys["worker-relay"] == keys["worker-retrier"] == keys["worker-acl"] == ""
+    assert keys["worker-relay"] == keys["worker-retrier"] == keys["worker-acl"] == keys["dlq-replay"] == ""
+    # the orphan sweep lists and deletes in the two buckets it sweeps, and nothing else (the quarantine expires itself)
+    assert IDENTITIES[keys["orphan-sweep"]] == {"List:uploads-untrusted", "List:uploads-clean",
+                                                 "Write:uploads-untrusted", "Write:uploads-clean"}
 
 
 def test_the_extractor_that_opens_hostile_files_is_isolated():
@@ -308,7 +311,9 @@ def test_on_kind_every_kafka_client_logs_in_as_a_user_with_only_its_own_reads():
     for p in overlay["patches"]:
         doc = yaml.safe_load(p["patch"]) if "KAFKA_USERNAME" in p["patch"] else None
         if doc:
-            env = {e["name"]: e for e in doc["spec"]["template"]["spec"]["containers"][0]["env"]}
+            # a CronJob: the runbook's tools
+            spec = doc["spec"]["jobTemplate"]["spec"] if doc["kind"] == "CronJob" else doc["spec"]
+            env = {e["name"]: e for e in spec["template"]["spec"]["containers"][0]["env"]}
             assert env["KAFKA_SECURITY_PROTOCOL"]["value"] == "SASL_SSL"
             assert env["KAFKA_BOOTSTRAP"]["value"] == "kafka:9093"
             assert env["KAFKA_PASSWORD"]["valueFrom"]["secretKeyRef"]["name"] == env["KAFKA_USERNAME"]["value"]

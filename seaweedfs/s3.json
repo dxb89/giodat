@@ -36,6 +36,11 @@
       "name": "deleter",
       "credentials": [{ "accessKey": "deleter-key", "secretKey": "deleter-dev-secret" }],
       "actions": ["Write:uploads-untrusted", "Write:uploads-clean", "Write:uploads-quarantine"]
+    },
+    {
+      "name": "sweep",
+      "credentials": [{ "accessKey": "sweep-key", "secretKey": "sweep-dev-secret" }],
+      "actions": ["List:uploads-untrusted", "List:uploads-clean", "Write:uploads-untrusted", "Write:uploads-clean"]
     }
   ]
 }
