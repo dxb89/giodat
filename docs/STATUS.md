@@ -193,12 +193,13 @@ version); there is no "unlimited" value.
   Firecracker; secrets from a secret store (not env files); the README "Production swaps" (JWKS/RS256 auth, S3 with
   bucket notifications instead of SeaweedFS + `adapter/`, CDN download domain, managed Kafka/Postgres/ES/Redis);
   `migrate` as a pre-deploy job; `api-internal` + `operator-web` on an internal network only (invariant 11).
-- **Security classes 13-17 and the design pass** (added to CLAUDE.md 2026-11-11 against the OWASP Top 10:2025:
-  hardening, supply chain, cryptography, integrity, security logging and alerting; class 12 now also "failing safe"):
-  not yet audited. Known already (class 14): compose and the base manifests use floating image tags
-  (`chrislusf/seaweedfs:latest`, `amazon/aws-cli:latest`, `curlimages/curl:latest`, `clamav/clamav:stable`,
-  `redis:7-alpine`), and the workflows pin actions by tag, not SHA (`actions/checkout@v4`, `astral-sh/setup-uv@v5`,
-  `actions/setup-node@v4`). The next full audit (`/security-audit`) covers all 17.
+- **After the 2026-11-11 audit, still open:** Renovate is configured (digests pinned, `deploy/k8s` covered) but no bot
+  runs it on the local Gitea, so nothing proposes updates yet. The admin consoles' CSP (`form-action 'self'`) hasn't
+  been run against SSO (`docker-compose.oidc.yml`): with JavaScript on, the sign-in redirect is a client navigation
+  (fine); a no-JS form POST redirecting to the IdP would be blocked. Exact-version images without a digest (TEI,
+  Jaeger, Elasticsearch, the exporter) are pinned by version only. On this machine, container starts sometimes fail
+  once with "unable to create session key: disk quota exceeded" (the kernel's per-user key quota under rootless
+  Docker; the retry succeeds; raising `kernel.keys.maxkeys` is a host change, not made).
 - **Runbook gaps** (`docs/RUNBOOK.md` "Gaps"): no orphaned-object sweep, no retry-a-failed-file or DLQ-replay command.
 - **Search quality:** `make search-eval` (12 docs EN/DE, 22 queries). Baseline 2026-11-03, hit@1 keyword 55% / vector
   86% / hybrid 82%; cross-lingual 0 / 50 / 50%. Open: hybrid trails vector alone (RRF gives a wrong keyword match
@@ -238,6 +239,21 @@ partitions, DESIGN_LOG 46; 6: PgBouncer and replica reads, 47; 7: DESIGN_LOG 36-
   a Next relay and a fallback. Revisit only if real polling load shows up.
 
 ## Security audits
+
+- 2026-11-11, full audit (all 17 classes after the OWASP Top 10:2025 additions, the design pass, the whole repo at
+  `3165a79`, the stacks probed); fixed 2026-11-12. Seven findings, all fixed:
+  1 (medium, a compromised stage worker: other tenants' data destroyed): the deleter acted on a message's content;
+  every worker may write the retry topics, which the retrier republishes anywhere. Reproduced in memory and on
+  compose; now it checks Postgres (dead version, deleted file, a recorded purge: migration 015) and takes keys from
+  the record (`02c0f5f`, `87ea577`; DESIGN_LOG 49). 2 (medium, anyone who can reach the dev machine): compose published
+  every port on all interfaces, SeaweedFS's unauthenticated filer and master included (`aa9ebd9`). 3 (low): root
+  containers: files-proxy, the adapter, embeddings, the Jobs; ClamAV's init now keeps 5 capabilities (`9fb9aeb`).
+  4 (low): floating image tags and CI actions by tag (`1ed0e41`, `533108f`). 5 (low): the admin consoles sent no CSP
+  (`bc16092`). 6 (low): no security alerts; malware wasn't counted (`a620797`). 7 (low): the OIDC store didn't pin
+  the GCM tag length, not exploitable; kind's plain links stated (`fc964b0`, DESIGN_LOG 50). Clean: classes 1, 3-8,
+  10-12 (checked, nothing found). Found on the way: `make web-test` had failed since `fcbf944` (eslint globals) and
+  PgBouncer kept a recreated Postgres's old address (`9691822`). Verified on compose and kind: make e2e 31, web 13,
+  admin 5. Dependencies: Python and the adapter none; npm the same two `postcss` advisories via Next 15.
 
 - Dependency scan (2026-11-06, `uv.lock` added pytest-cov 7.1.0 and coverage 7.17.2, dev only): pip-audit, runtime
   and dev: none.
