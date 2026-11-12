@@ -18,6 +18,8 @@ x-app: &app
     # service. Changing the model needs a rebuild of the index: README "Rebuilding the search index"
     EMBEDDER: http
     EMBEDDING_URL: http://embeddings:80
+    # billing (DESIGN_LOG 53): the dev stack closes from November 2026 (a deployment: its first full month)
+    BILLING_FIRST_PERIOD: "2026-11"
     # traces (DESIGN_LOG 48): every service to Jaeger, the UI on http://localhost:16686; empty: off
     OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
     EMBEDDING_MODEL: intfloat/multilingual-e5-small

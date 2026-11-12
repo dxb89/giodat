@@ -19,6 +19,7 @@ from .outage import Ping, answers, stale_after_s
 from .ports import FileRepo, ObjectInfo, ObjectStore, OutboxMessage, Publisher, Repo
 
 if TYPE_CHECKING:  # for annotations only
+    from .billing import BillingService
     from .usage import UsageService
 
 log = logging.getLogger(__name__)
@@ -270,12 +271,14 @@ class Housekeeper:
     daily usage rollups."""
 
     def __init__(self, settings: Settings, repo: Repo, clock: Callable[[], float] = time.time,
-                 usage: Optional[UsageService] = None, store: Optional[ObjectStore] = None):
+                 usage: Optional[UsageService] = None, store: Optional[ObjectStore] = None,
+                 billing: Optional[BillingService] = None):
         self.s = settings
         self.repo = repo
         self.clock = clock
         self.usage = usage
         self.store = store
+        self.billing = billing
 
     def run_once(self) -> dict[str, int]:
         """Each job on its own: one failing (a timeout, storage down) must not skip the rest,
@@ -288,6 +291,8 @@ class Housekeeper:
             "audit_partitions_made": self.repo.ensure_audit_partitions,
             "audit_purged": lambda: self.repo.purge_audit(now - self.s.audit_retention_s),
             "usage_rows": lambda: self.usage.rollup() if self.usage is not None else 0,
+            # after the rollup: closes last month once it's 3 days old (idempotent: once per tenant and period)
+            "billing_closed": lambda: self.billing.close_due() if self.billing is not None else 0,
             "multipart_aborted": lambda: self.abort_stale_multipart(now),
         }
         done = {}

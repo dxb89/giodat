@@ -341,6 +341,14 @@ The API surfaces:
 - Series are zero-filled, and snapshot values carry forward over days without a rollup.
 - **For billing** (DESIGN_LOG 53): the AI tokens per day and model, input and output apart (`tenant_usage_tokens`, migration `016`: an ask records both and its model, a degraded answer none), and each billing period's **seats**, the tenant's own users who acted at least once (`tenant_seats`; never `system` or an operator acting in the tenant).
 
+**Billing** (DESIGN_LOG 53; the words: GLOSSARY "Billing"). Giodat meters, a billing provider prices and invoices.
+A billing period is a calendar month (UTC). Three days after it ends (late rollups are in by then), housekeeping
+**closes** it: each tenant's seats (with the list of who), storage (the daily snapshots averaged over every day of the
+month, decimal GB-months, 3 decimals) and AI tokens per model, input and output apart, are frozen in `billing_periods`
+(migration `017`). A closed period is never recomputed, and the services' database role can't change its numbers.
+Until then a period shows its meters so far. Nothing closes until `BILLING_FIRST_PERIOD` is set, and never a month
+before it.
+
 ### Rate limits
 
 Token buckets in Redis (one atomic Lua script per check, using Redis server time), applied **per user and per tenant** for each route group:
@@ -431,6 +439,7 @@ its own values in `docker-compose.yml`.
 | Setting | Default | What |
 |---|---|---|
 | `DATABASE_URL` | `postgresql://postgres:dev@localhost:5432/search` | Postgres (services connect as the `giodat_app` role; `migrate` as the owner) |
+| `BILLING_FIRST_PERIOD` | (empty: billing off) | The first billing period closed and billed, `YYYY-MM` (the first full month after the release that started metering): earlier months never close |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | (empty: tracing off) | OpenTelemetry collector or Jaeger, OTLP over HTTP (`/v1/traces` is appended): see Observability |
 | `DATABASE_READ_URL` | (empty: `DATABASE_URL`) | A replica for the reads that tolerate its lag: the audit log reader, usage, tenant stats (never a read of something the request just wrote) |
 | `KAFKA_BOOTSTRAP` | `localhost:19092` | Kafka brokers (`localhost:19092`: compose's broker from the host, which needs a user too: `KAFKA_SECURITY_PROTOCOL=SASL_PLAINTEXT` and one of `kafka-setup`'s) |

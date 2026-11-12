@@ -18,6 +18,7 @@ from ..domain import (
     Account,
     AccountStatus,
     AuditEvent,
+    ClosedPeriod,
     Conflict,
     FileRecord,
     FileStatus,
@@ -682,6 +683,45 @@ class PostgresRepo:
                 "WHERE a.created_at >= %s AND a.created_at < %s ON CONFLICT DO NOTHING",
                 (day.strftime("%Y-%m"), start, end))
         return n
+
+    # ================================================================ billing
+    def tenant_ids_created_before(self, before: float) -> list[str]:
+        with self.pool.connection() as conn:
+            rows = conn.execute("SELECT tenant_id FROM tenants WHERE created_at < %s ORDER BY tenant_id",
+                                (before,)).fetchall()
+        return [r[0] for r in rows]
+
+    def close_billing_period(self, closed: ClosedPeriod) -> bool:
+        with self.pool.connection() as conn, conn.transaction():
+            n = conn.execute(
+                "INSERT INTO billing_periods (tenant_id, period, closed_at, seats, storage_gb_months) "
+                "VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+                (closed.tenant_id, closed.period, closed.closed_at, closed.seats, closed.storage_gb_months)).rowcount
+            if not n:
+                return False      # closed already (a concurrent close): leave what's frozen alone
+            for model, (i, o) in closed.ai_tokens.items():
+                conn.execute("INSERT INTO billing_period_tokens (tenant_id, period, model, input_tokens, "
+                             "output_tokens) VALUES (%s, %s, %s, %s, %s)",
+                             (closed.tenant_id, closed.period, model, i, o))
+            for user_id, erased_on in zip(closed.seat_list, closed.seat_erased_on, strict=True):
+                conn.execute("INSERT INTO billing_period_seats (tenant_id, period, user_id, erased_on) "
+                             "VALUES (%s, %s, %s, %s)", (closed.tenant_id, closed.period, user_id, erased_on))
+        return True
+
+    def get_billing_period(self, tenant_id: str, period: str) -> Optional[ClosedPeriod]:
+        with self.pool.connection() as conn:
+            row = conn.execute("SELECT closed_at, seats, storage_gb_months, pushed_at FROM billing_periods "
+                               "WHERE tenant_id = %s AND period = %s", (tenant_id, period)).fetchone()
+            if row is None:
+                return None
+            tokens = conn.execute("SELECT model, input_tokens, output_tokens FROM billing_period_tokens "
+                                  "WHERE tenant_id = %s AND period = %s", (tenant_id, period)).fetchall()
+            seats = conn.execute("SELECT user_id, erased_on FROM billing_period_seats WHERE tenant_id = %s "
+                                 "AND period = %s ORDER BY id", (tenant_id, period)).fetchall()
+        return ClosedPeriod(tenant_id=tenant_id, period=period, closed_at=row[0], seats=row[1],
+                            storage_gb_months=row[2], ai_tokens={m: (int(i), int(o)) for m, i, o in tokens},
+                            seat_list=[s[0] for s in seats],
+                            seat_erased_on=[s[1].isoformat() if s[1] else None for s in seats], pushed_at=row[3])
 
     def list_ai_tokens(self, tenant_id: str, since: str, until: str) -> dict[str, tuple[int, int]]:
         with self.read_pool.connection() as conn:

@@ -11,6 +11,7 @@ import uuid
 import zipfile
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timezone
+from decimal import Decimal
 from enum import Enum
 from typing import Callable, Optional, TypeVar
 
@@ -495,3 +496,29 @@ def day_bounds(d: date) -> tuple[float, float]:
     """[start, end) of a UTC day, as epoch seconds."""
     start = datetime(d.year, d.month, d.day, tzinfo=timezone.utc).timestamp()
     return start, start + 86400
+
+
+# ---------------------------------------------------------------- billing (DESIGN_LOG 53, GLOSSARY "Billing")
+_PERIOD = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+
+
+def parse_period(value: object) -> str:
+    """A billing period: a calendar month in UTC, written 'YYYY-MM'."""
+    if not isinstance(value, str) or not _PERIOD.fullmatch(value):
+        raise ValidationError("period must be a month written YYYY-MM")
+    return value
+
+
+@dataclass
+class ClosedPeriod:
+    """A tenant's meters for a billing period, frozen by the close: billed as they are, never recomputed."""
+    tenant_id: str
+    period: str
+    closed_at: float
+    seats: int
+    storage_gb_months: Decimal
+    ai_tokens: dict[str, tuple[int, int]]     # model -> (input, output)
+    seat_list: list[Optional[str]]            # user ids; None for a purged user (seat_erased_on says when)
+    seat_erased_on: list[Optional[str]] = field(default_factory=list)
+    pushed_at: Optional[float] = None
+

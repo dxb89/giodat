@@ -446,3 +446,21 @@ def test_a_cluster_lock_not_granted_in_time_fails_the_run_and_never_migrates_alo
         finally:
             holder.execute("SELECT pg_advisory_unlock(%s)", (CLUSTER_LOCK_KEY,))
     assert q(fresh_db, "SELECT to_regclass('schema_migrations')") == [(None,)]   # nothing ran
+
+
+def test_the_services_role_may_never_change_a_closed_periods_numbers(pg_repo, pg_admin):
+    # frozen means frozen (migration 017): the app role inserts a closed period, may mark it pushed and rewrite a
+    # purged user's seat entry, and nothing else
+    import psycopg
+    pg_admin.execute("INSERT INTO billing_periods (tenant_id, period, closed_at, seats, storage_gb_months) "
+                     "VALUES ('acme', '2026-10', 1, 3, 1.5)")
+    pg_admin.execute("INSERT INTO billing_period_seats (tenant_id, period, user_id) VALUES ('acme', '2026-10', 'u1')")
+    with pg_repo.pool.connection() as conn:
+        conn.execute("UPDATE billing_periods SET pushed_at = 2 WHERE tenant_id = 'acme'")
+        conn.execute("UPDATE billing_period_seats SET user_id = NULL, erased_on = '2026-11-01' WHERE user_id = 'u1'")
+    for sql in ("UPDATE billing_periods SET seats = 1", "UPDATE billing_periods SET storage_gb_months = 0",
+                "UPDATE billing_period_tokens SET input_tokens = 0", "UPDATE billing_adjustments SET amount = 0",
+                "UPDATE billing_period_seats SET period = '2026-09'"):
+        with pg_repo.pool.connection() as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(sql)
+    pg_admin.execute("DELETE FROM billing_period_seats; DELETE FROM billing_periods")

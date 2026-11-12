@@ -24,6 +24,7 @@ from ..domain import (
     SNAPSHOTS,
     Account,
     AuditEvent,
+    ClosedPeriod,
     Conflict,
     FileRecord,
     FileStatus,
@@ -203,6 +204,7 @@ class MemoryRepo:
         self.usage: dict = {}
         self.ai_tokens: dict[tuple[str, str, str], tuple[int, int]] = {}   # (tenant, day, model) -> (in, out)
         self.seats: dict[tuple[str, str], set[str]] = {}                   # (tenant, period) -> users who acted
+        self.billing: dict[tuple[str, str], ClosedPeriod] = {}             # (tenant, period) -> frozen
         self.stage_outages: dict[str, tuple[float, float]] = {}  # stage -> (down_since, seen_at)
         # (file_id, version) -> when its status last *changed* (Postgres: file_versions.status_changed_at)
         self.status_changed: dict[tuple[str, int], float] = {}
@@ -304,6 +306,23 @@ class MemoryRepo:
                 if acct is not None and acct.tenant_id == e.tenant_id:
                     self.seats.setdefault((e.tenant_id, day.strftime("%Y-%m")), set()).add(e.actor_id)
             return len(self.tenants)
+
+    # ---------------------------------------------------------------- billing
+    def tenant_ids_created_before(self, before: float) -> list[str]:
+        with self.lock:
+            return sorted(t.tenant_id for t in self.tenants.values() if t.created_at < before)
+
+    def close_billing_period(self, closed: ClosedPeriod) -> bool:
+        with self.lock:
+            if (closed.tenant_id, closed.period) in self.billing:
+                return False
+            self.billing[(closed.tenant_id, closed.period)] = copy.deepcopy(closed)
+            return True
+
+    def get_billing_period(self, tenant_id: str, period: str) -> Optional[ClosedPeriod]:
+        with self.lock:
+            p = self.billing.get((tenant_id, period))
+            return copy.deepcopy(p) if p else None
 
     def list_ai_tokens(self, tenant_id: str, since: str, until: str) -> dict[str, tuple[int, int]]:
         with self.lock:

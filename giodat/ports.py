@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, Optional, Protocol, Sequence
 
-from .domain import Account, AuditEvent, FileRecord, FileStatus, Share, Tenant
+from .domain import Account, AuditEvent, ClosedPeriod, FileRecord, FileStatus, Share, Tenant
 
 if TYPE_CHECKING:  # config value type, annotations only
     from .config import RateLimit
@@ -250,6 +250,15 @@ class AuditRepo(Protocol):
         ...
 
 
+class BillingRepo(Protocol):
+    """Closed billing periods (DESIGN_LOG 53): written once by the close, never changed."""
+    def tenant_ids_created_before(self, before: float) -> list[str]: ...
+    def close_billing_period(self, closed: ClosedPeriod) -> bool:
+        """Insert the frozen period, its tokens and seat list in one transaction; False if it was closed already."""
+        ...
+    def get_billing_period(self, tenant_id: str, period: str) -> Optional[ClosedPeriod]: ...
+
+
 class StageHealthRepo(Protocol):
     """Outage flags, one per pipeline stage: "a dependency of this stage is down since T"."""
 
@@ -265,7 +274,7 @@ class StageHealthRepo(Protocol):
         ...
 
 
-class Repo(FileRepo, DirectoryRepo, AdminRepo, AuditRepo, StageHealthRepo, Protocol):
+class Repo(FileRepo, DirectoryRepo, AdminRepo, AuditRepo, StageHealthRepo, BillingRepo, Protocol):
     """Everything MemoryRepo and PostgresRepo implement, for services that use several parts."""
 
 

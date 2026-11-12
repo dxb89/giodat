@@ -222,7 +222,7 @@ class Container:
 
     @cached_property
     def housekeeper(self) -> Housekeeper:
-        return Housekeeper(self.settings, self.repo, usage=self.usage, store=self.store)
+        return Housekeeper(self.settings, self.repo, usage=self.usage, store=self.store, billing=self.billing)
 
     @cached_property
     def relay(self) -> OutboxRelay:
@@ -298,6 +298,11 @@ class Container:
     def usage(self):
         from .usage import UsageService
         return UsageService(self.repo)
+
+    @cached_property
+    def billing(self):
+        from .billing import BillingService
+        return BillingService(self.repo, self.repo, self.usage, first_period=self.settings.billing_first_period)
 
     @cached_property
     def tenant_admin(self):

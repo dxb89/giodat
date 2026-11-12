@@ -1,0 +1,109 @@
+"""Billing (DESIGN_LOG 53, GLOSSARY "Billing"): the close freezes each tenant's meters for a billing period, a few
+days after it ends; what's frozen is what's billed, forever, and is never recomputed (the audit log, which the
+rollups count from, is pruned). Giodat meters; the billing provider prices and invoices.
+
+Meters: seats (the tenant's users who acted), storage (the daily snapshots averaged over every day of the month, in
+decimal GB-months) and AI tokens per model, input and output apart. All read from the usage rollups (usage.py).
+"""
+from __future__ import annotations
+
+import time
+from datetime import date, datetime, timedelta, timezone
+from decimal import ROUND_HALF_UP, Decimal
+from typing import TYPE_CHECKING, Callable, Mapping, Optional
+
+from .domain import ClosedPeriod, parse_period
+
+if TYPE_CHECKING:  # for annotations only
+    from .ports import AdminRepo, BillingRepo
+    from .usage import UsageService
+
+CLOSE_AFTER_DAYS = 3   # late rollups (yesterday is re-rolled) are in by then
+
+
+def _days(period: str) -> list[date]:
+    first = datetime.strptime(period + "-01", "%Y-%m-%d").date()
+    nxt = (first.replace(day=28) + timedelta(days=4)).replace(day=1)
+    return [first + timedelta(days=i) for i in range((nxt - first).days)]
+
+
+def storage_gb_months(snapshots: Mapping[str, int], period: str, before: int,
+                      through: Optional[date] = None) -> Decimal:
+    """The period's storage: each day's end-of-day bytes averaged over every day of the month, in decimal GB
+    (10^9), 3 decimals. A day without a snapshot carries the last one (as the usage chart does); `before` is the
+    last value before the month (0 for a tenant created during it: its first days count as zero)."""
+    last, total = before, 0
+    days = [d for d in _days(period) if through is None or d <= through]   # an open period: the days so far
+    for d in days:
+        last = snapshots.get(d.isoformat(), last)
+        total += last
+    return (Decimal(total) / len(days) / Decimal(10**9)).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+
+
+def previous_period(today: date) -> str:
+    return (today.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+
+
+class BillingService:
+    def __init__(self, repo: BillingRepo, admin_repo: AdminRepo, usage: UsageService,
+                 clock: Callable[[], float] = time.time, first_period: str = ""):
+        self.repo = repo
+        self.admin_repo = admin_repo
+        self.usage = usage
+        self.clock = clock
+        # BILLING_FIRST_PERIOD: the first month billed (the first full month after release); empty: billing off
+        self.first_period = parse_period(first_period) if first_period else ""
+
+    def close_due(self) -> int:
+        """Close last month once CLOSE_AFTER_DAYS have passed (housekeeping, every run; idempotent)."""
+        today = datetime.fromtimestamp(self.clock(), tz=timezone.utc).date()
+        if today < today.replace(day=1) + timedelta(days=CLOSE_AFTER_DAYS):
+            return 0
+        period = previous_period(today)
+        if not self.first_period or period < self.first_period:   # 'YYYY-MM' sorts as time does
+            return 0
+        return self.close(period)
+
+    def close(self, period: str) -> int:
+        """Freeze the period's meters for every tenant that existed in it; a tenant already closed is left alone.
+        Returns how many tenants were closed now."""
+        period = parse_period(period)
+        days = _days(period)
+        end = datetime.combine(days[-1] + timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc).timestamp()
+        closed = 0
+        for tenant_id in self.repo.tenant_ids_created_before(end):
+            if self.repo.get_billing_period(tenant_id, period) is not None:
+                continue
+            seats = self.usage.seats(tenant_id, period)
+            closed += self.repo.close_billing_period(ClosedPeriod(
+                tenant_id=tenant_id, period=period, closed_at=self.clock(), seats=len(seats),
+                storage_gb_months=self._storage(tenant_id, period, days),
+                ai_tokens=self.usage.ai_tokens(tenant_id, period), seat_list=list(seats),
+                seat_erased_on=[None] * len(seats)))
+        return closed
+
+    def _storage(self, tenant_id: str, period: str, days: list[date], through: Optional[date] = None) -> Decimal:
+        # the month's rows, plus the weeks before it for the value carried in
+        rows = self.admin_repo.list_usage(tenant_id, (days[0] - timedelta(days=40)).isoformat(),
+                                          days[-1].isoformat())
+        first = days[0].isoformat()
+        before = [r for r in rows if r.day < first]
+        carried = before[-1].storage_bytes if before else 0
+        return storage_gb_months({r.day: r.storage_bytes for r in rows if r.day >= first}, period, carried, through)
+
+    def period(self, tenant_id: str, period: str) -> dict:
+        """A tenant's meters for a period: frozen once closed, so far until then."""
+        period = parse_period(period)
+        frozen = self.repo.get_billing_period(tenant_id, period)
+        if frozen is not None:
+            return {"period": period, "closed": True, "closed_at": frozen.closed_at, "seats": frozen.seats,
+                    "seat_list": frozen.seat_list, "storage_gb_months": str(frozen.storage_gb_months),
+                    "ai_tokens": {m: {"input": i, "output": o} for m, (i, o) in sorted(frozen.ai_tokens.items())},
+                    "pushed": frozen.pushed_at is not None}
+        days = _days(period)
+        seats = self.usage.seats(tenant_id, period)
+        return {"period": period, "closed": False, "seats": len(seats), "seat_list": seats,
+                "storage_gb_months": str(self._storage(tenant_id, period, days, through=self.usage.today())),
+                "ai_tokens": {m: {"input": i, "output": o}
+                              for m, (i, o) in sorted(self.usage.ai_tokens(tenant_id, period).items())},
+                "pushed": False}
