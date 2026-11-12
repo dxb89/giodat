@@ -207,16 +207,51 @@ version); there is no "unlimited" value.
   close runs on 4 December (check kind's frozen November and the `file` provider's report then); until then
   adjustments, the push and the download have no stack test (closing a month on a stack freezes it for good); a real
   billing provider (one adapter behind `BillingProvider`).
-- **Kind against compose** (checked 2026-11-12): kind runs every app service. Missing were Prometheus with the alert
-  rules and the Kafka exporter: now `deploy/terraform/monitoring.tf` (DESIGN_LOG 54), verified 2026-11-12: every
-  target up (2 APIs, 10 workers, Strimzi's Kafka Exporter, the cluster's own), compose's 21 rules loaded, WorkerDown
-  fired for a worker scaled to zero (through kube-state-metrics) and reached Alertmanager, MalwareUploaded fired on the
-  e2e suite's EICAR upload, `kubectl top` works; the stack suites pass (31, 13, 6). Its first catch: a Postgres
-  replica crash-looping for a day (RUNBOOK "The backups store's certificate"), fixed. Alertmanager has no receiver
-  yet; NodeFilesystemSpaceFillingUp is pending (the shared host disk, 87%). Still open, the user's next: SSO through a mock OIDC provider (compose: `docker-compose.oidc.yml`), a Claude key for ask
-  (an OpenBao path, api and api-internal only; kind answers extractively today), `make load-probe` and
-  `make search-eval` against kind. Compose-only by design: `make load-ingest` (its scaled-down settings), a local
-  model (`docker-compose.ollama.yml`).
+- **RESUME HERE (2026-11-12, the work in flight; read with DESIGN_LOG 54-57).** Kind is the dev stack (DESIGN_LOG
+  56): `make kind-up` (`AUTO_APPROVE=1`: the user's standing OK for kind applies), `make kind-e2e`. Before any kind
+  work: `deploy/openbao/setup.sh` (unseal after a reboot), the outside stores up (`deploy/tfstate`, `deploy/pgbackups`,
+  `deploy/llm/setup.sh`, `docker compose -f deploy/oidc/docker-compose.yml up -d`), then `. ~/.config/giodat/openbao/env
+  && . ~/.config/giodat/tfstate/env && . ~/.config/giodat/llm/env` for terraform. Compose stays stopped while kind runs
+  (its Postgres alone for `TEST_DATABASE_URL`). The host's kernel key limits were raised by the user (2,000 keys:
+  `/etc/sysctl.d/90-rootless-docker-keys.conf`). Nothing is pushed: pushing to Gitea waits for the user.
+  1. **SSO on kind** (DESIGN_LOG 57, uncommitted when written): `deploy/oidc` (the mock IdP outside the cluster, on
+     kind's network as `oidc.localhost`, 127.0.0.1:8090), `deploy/terraform/auth.tf` (`var.sso`: an `auth-<app>`
+     ConfigMap per app, client secrets from OpenBao `oidc`), the overlay's per-app patches, `make
+     kind-oidc-refresh-check` (two web pods behind a throwaway balancer), deploy tests (invariant 11's issuer split).
+     Left: commit; apply with `TF_VAR_sso=true`; run the refresh check (expects 2 refresh requests at the IdP, 0
+     failures); apply back with sso=false (the stack tests use the dev login); `make kind-e2e`; README/RUNBOOK/
+     DESIGN_LOG 57; a code-review of it.
+  2. **`make kind-load-ingest`** (compose's load settings in app-config for the run, restored after): its first run
+     stalled on the kernel key quota (since raised); rerun in progress when written; record the result here.
+  3. **Code reviews still owed** (CLAUDE.md: `mattpocock-skills:code-review` per code commit, follow-ups until
+     nothing is left): 0714e0b (monitoring follow-up), 586a634 (the model service), 69a85d6 and the kind make
+     targets, the SSO commit. Compose not yet run on 586a634 onwards (`make up` + the suites: the second stack).
+  4. **Kind closer to production** (the user's request, 2026-11-12; reviewed against the live cluster). Chosen to
+     build first: **a, b, c, e**. Each its own commit, test-first, applied to kind and verified with `make kind-e2e`:
+     - **a. Pod Security Admission `restricted`** on `giodat` (labels `pod-security.kubernetes.io/enforce`): what
+       managed clusters enforce; fix any pod it refuses (check `warn` first, then `enforce`).
+     - **b. One service account per app, its token not mounted** (35 of 41 pods mount the `default` account's token
+       today; only operators' pods need one): security class 13.
+     - **c. Default-deny NetworkPolicies** (ingress and egress) in `giodat`, with explicit allows per app (DNS, Postgres
+       through the pooler, Kafka, Elasticsearch, storage, Valkey, OpenBao for ESO, the model service, the IdP,
+       Jaeger, Prometheus's scrapes): finds undeclared dependencies.
+     - **e. Two replicas for api, api-internal, web, admin-web, operator-web**, PodDisruptionBudgets, spread over
+       nodes; fix what needs sticky sessions (base/web.yaml: "several need sticky sessions": a production blocker).
+     Later, recorded for the user to pick:
+     - **d. HTTPS at the edge** (cert-manager is installed: a lab CA ClusterIssuer; the web apps on https).
+     - **f. A local image registry** (kind's local-registry pattern; images pulled by digest; ends `kind load`).
+     - **g. An upgrade drill:** the previous release, then this one rolled in under traffic (invariant 16).
+     - **h. A restore drill:** Postgres from the backups store into a fresh cluster, the data checked.
+     - **i. Log aggregation** (Loki/Alloy; logs by trace id), ~0.5 GB RAM.
+     - **j. GitOps with Argo CD.**
+     - **k. Kafka and Elasticsearch on three nodes each** (failover drills only; heavy RAM).
+- **Kind against compose** (checked 2026-11-12): kind runs every app service and, since 2026-11-12, what compose has:
+  Prometheus with compose's 21 rules (DESIGN_LOG 54: targets up, WorkerDown fired on purpose and reached Alertmanager,
+  mail through Mailpit, resolved mail too, MalwareUploaded on the EICAR upload), ask through a model service outside
+  the cluster (DESIGN_LOG 55: `llm_backend` = ollama, answered in 8 s; Claude's key goes to OpenBao `llm`), `make
+  search-eval` (the same numbers as compose: hit@1 55/86/82%, cross-lingual 0/50/50%) and `make load-probe` (held:
+  429s, never a timeout or 500) through `make kind-e2e ARGS=...`. In flight: SSO, load-ingest (above). Compose-only:
+  CI's `e2e.yml`.
 - **Disk on the dev VM** (2026-11-12, 21 GB left): `kind load` leaves every replaced image in each node; the cleanup
   is now part of `deploy/terraform/README.md` step 2. 28 GB freed (old node images, minikube's leftovers, build cache).
 - **Search quality:** `make search-eval` (12 docs EN/DE, 22 queries). Baseline 2026-11-03, hit@1 keyword 55% / vector
