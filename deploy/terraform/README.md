@@ -211,8 +211,7 @@ kubectl -n giodat get kafka,kafkanodepool          # ready, version; the node po
 
 Every credential's value lives in **OpenBao** (`deploy/openbao`: its own container outside kind and compose, TLS from
 the lab's CA, raft storage, an audit log of every request in `docker logs giodat-openbao-openbao-1`), in a versioned
-key-value store `giodat/`: `postgres` (owner, app), `api-auth`, `web-auth`, `storage` (one key per identity plus
-`pgbackup`), `elasticsearch`. The **External Secrets Operator** logs in with its own Kubernetes service account (OpenBao
+key-value store `giodat/`: `postgres` (owner, app), `api-auth`, `web-auth`, `storage` (one key per identity), `pgbackups` (CNPG's key at the backups store), `elasticsearch`. The **External Secrets Operator** logs in with its own Kubernetes service account (OpenBao
 checks it with the cluster's API; its policy: read `giodat/*`) and makes each Secret from them (`charts/secrets`,
 refreshed every minute, composite values like the database URLs and SeaweedFS's identities built by its templates).
 **Reloader** restarts the workloads whose Secret changed. Terraform sets up that plumbing and holds no value: its state

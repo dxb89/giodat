@@ -86,8 +86,9 @@ The schema lives in `migrations/NNN_name.sql`, and `python -m giodat migrate` ap
 - **One transaction per file:** a migration applies completely or not at all. Each is recorded in `schema_migrations` with a checksum.
 - **Safe to start many at once:** an advisory lock makes concurrent runs queue rather than collide, and a second one,
   taken in the server's `postgres` database, queues the migrations of different databases on one server (they share
-  roles). Where the migrate login can't connect to `postgres` (some managed services), it logs a warning and runs on
-  its own database's lock.
+  roles). Each lock waits up to `lock_timeout` (60 s), so a run can wait twice that before it gives up with an error.
+  Where the migrate login can't connect to `postgres` (some managed services), it logs a warning and runs on its own
+  database's lock.
 - **Applied migrations can't be edited:** the checksum check refuses it. Add a new file instead.
 - **No transaction when you need it:** `-- migrate: no-transaction` as the first line, for `CREATE INDEX CONCURRENTLY`.
 - **`--status` / `--check`:** list the state, or exit 1 if anything is pending (use it as a deploy gate).
