@@ -381,3 +381,47 @@ def test_audit_months_are_utc_calendar_months_whatever_the_sessions_time_zone(pg
         days = calendar.monthrange(start.tm_year, start.tm_mon)[1]
         assert hi - lo == days * 86400
     assert all(a[1] == b[0] for a, b in zip(bounds, bounds[1:], strict=False))     # no gaps between months
+
+
+def test_migrations_of_different_databases_in_one_cluster_wait_for_each_other(fresh_db):
+    # DESIGN_LOG 29: two databases migrating at once could race on 008/011's cluster-wide roles. Advisory locks are
+    # scoped to a database, so the cluster-wide lock is taken in one database every runner can reach: `postgres`
+    from urllib.parse import urlparse, urlunparse
+
+    import psycopg
+
+    from giodat.migrate import CLUSTER_LOCK_KEY, lock_connect_factory
+    admin = urlunparse(urlparse(fresh_db)._replace(path="/postgres"))
+    with psycopg.connect(admin, autocommit=True) as holder:          # another database's migration, mid-run
+        holder.execute("SELECT pg_advisory_lock(%s)", (CLUSTER_LOCK_KEY,))
+        runner = Migrator(connect_factory(fresh_db), REAL, lock_connect=lock_connect_factory(fresh_db))
+        done: list = []
+        t = threading.Thread(target=lambda: done.append(runner.migrate()))
+        t.start()
+        try:
+            def waiting() -> bool:
+                row = holder.execute("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted "
+                                     "AND objid = %s", (CLUSTER_LOCK_KEY,)).fetchone()
+                return row is not None and row[0] == 1
+            for _ in range(500):                                       # a condition, not a timing
+                if waiting():
+                    break
+                threading.Event().wait(0.01)
+            assert waiting() and not done                              # it waits; nothing applied yet
+            assert q(fresh_db, "SELECT to_regclass('schema_migrations')") == [(None,)]
+        finally:
+            holder.execute("SELECT pg_advisory_unlock(%s)", (CLUSTER_LOCK_KEY,))
+        t.join(timeout=60)
+    assert done and len(done[0]) == len(REAL)                         # then it ran, every migration
+
+
+def test_without_the_lock_database_migrations_still_run_on_their_own_lock(fresh_db, caplog):
+    # a managed Postgres may refuse connections to `postgres`: degrade to the per-database lock, say so, never fail
+    import logging
+
+    def unreachable():
+        raise OSError("no connection to the lock database")
+    with caplog.at_level(logging.WARNING, logger="giodat.migrate"):
+        applied = Migrator(connect_factory(fresh_db), REAL, lock_connect=unreachable).migrate()
+    assert len(applied) == len(REAL)
+    assert "cluster-wide lock" in caplog.text

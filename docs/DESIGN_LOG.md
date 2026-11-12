@@ -493,7 +493,7 @@ database and drops the role only when no other database still grants it anything
 another database still granting it rights, or a migrate user without the privilege, leaves a notice (README tells
 the DBA what to run). A failed `migrate` blocks a deploy; a leftover role without rights here costs nothing.
 
-Known limit, pending the user's decision (accept it, or serialise migrations across the cluster): the migrate
+Known limit, decided 2026-11-12 (serialised across the cluster: 52): the migrate
 lock is per database, so two databases of one cluster migrating at the same
 moment could see one drop the role between the other's 008 check and its grants; that run fails and a rerun
 passes. Only parallel test runs could do it today (none run in parallel).
@@ -820,5 +820,17 @@ store joins kind's Docker network (the cluster reaches it by name, as it reaches
 127.0.0.1. Not done, said plainly: versioning or object lock (SeaweedFS's Write right covers removing versions, and
 barman's retention deletes weekly); a real deployment keeps backups in another account or region with object lock,
 where the cluster's key can write but not delete.
+
+## 52. Migrations serialised across the cluster (2026-11-12)
+
+The user's decision on 29's open question. Advisory locks are scoped to a database (the lock includes the database),
+so two databases of one Postgres server never saw each other's migrate lock, and 008/011/012, which create and drop
+roles (per server), could race. `migrate` now first takes a second advisory lock in the server's maintenance database
+`postgres` (every runner can reach it, whatever its own database), under a key of its own (`CLUSTER_LOCK_KEY`: a
+database itself named `postgres` takes both locks, which with one key would wait on itself), then the old
+per-database lock as before (an older runner still excludes a newer one). Where the migrate login may not connect to
+`postgres` (some managed services), the run logs a warning and goes on with the per-database lock: the old behaviour,
+never a failed deploy. Tested deterministically: a holder takes the cluster lock, the migration is seen waiting in
+`pg_locks`, nothing is applied until the holder lets go.
 
 ## Known gaps (see docs/STATUS.md)

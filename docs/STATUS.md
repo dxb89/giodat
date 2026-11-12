@@ -172,9 +172,7 @@ Per-service credentials (2026-11-03): unit + integration pass as the `searchsvc_
 
 ### Decisions pending
 
-1. The cross-database migrate race (DESIGN_LOG 29): two databases of one cluster migrating at the same moment can
-   race on 008's role check (a rerun passes). Accept it as a known limit, or serialise migrations across the
-   cluster (a cluster-wide advisory lock)?
+None. (The cross-database migrate race was decided 2026-11-12: serialised across the cluster, DESIGN_LOG 52.)
 
 The platform decisions were settled on 2026-11-05 (DESIGN_LOG 26). Before going public the user checks the name's
 trademarks and registers a domain; whether "asset" replaces "file" is decided with the first DAM spec.

@@ -157,11 +157,12 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         import os
         from pathlib import Path
 
-        from .migrate import DEFAULT_DIR, MigrationError, Migrator, connect_factory, discover
+        from .migrate import DEFAULT_DIR, MigrationError, Migrator, connect_factory, discover, lock_connect_factory
         logging.basicConfig(level=logging.INFO, format="%(message)s")
         settings = Settings.from_env()
         directory = Path(args.dir or os.environ.get("MIGRATIONS_DIR") or DEFAULT_DIR)
-        migrator = Migrator(connect_factory(settings.database_url), discover(directory))
+        migrator = Migrator(connect_factory(settings.database_url), discover(directory),
+                            lock_connect=lock_connect_factory(settings.database_url))
         try:
             if args.status or args.check:
                 rows = migrator.status()

@@ -3,7 +3,9 @@
 `migrations/NNN_name.sql` files are applied in order, each in its own
 transaction, and recorded in `schema_migrations` with a checksum:
 
-- an advisory lock serialises concurrent runs (several containers starting at once);
+- an advisory lock serialises concurrent runs (several containers starting at once), and a second one, taken in
+  the cluster's `postgres` database, serialises the migrations of different databases of one cluster (they share
+  roles: DESIGN_LOG 29, 52);
 - a migration that was edited after being applied is an error (write a new one);
 - `-- migrate: no-transaction` on the first line runs a file outside a
   transaction (e.g. `CREATE INDEX CONCURRENTLY`); such a file holds exactly one statement;
@@ -32,6 +34,10 @@ log = logging.getLogger(__name__)
 
 DEFAULT_DIR = Path(__file__).resolve().parent.parent / "migrations"
 LOCK_KEY = 0x5EA2C5  # advisory lock key: never change it (old and new runners must take the same lock)
+# Advisory locks are scoped to a database, so the cluster-wide one is taken in a database every runner reaches (the
+# maintenance database, `postgres`), under its own key: never LOCK_KEY (a database named `postgres` takes both)
+CLUSTER_LOCK_KEY = 0x5EA2C6
+LOCK_DATABASE = "postgres"
 _NAME = re.compile(r"^(\d{3,})_([a-z0-9_]+)\.sql$")
 NO_TRANSACTION = "-- migrate: no-transaction"
 
@@ -95,11 +101,28 @@ class Migrator:
     """`connect()` returns a psycopg connection with autocommit on."""
 
     def __init__(self, connect: Callable[[], Connection], migrations: list[Migration],
-                 lock_timeout: str = "60s", clock: Callable[[], float] = time.monotonic):
+                 lock_timeout: str = "60s", clock: Callable[[], float] = time.monotonic,
+                 lock_connect: Optional[Callable[[], Connection]] = None):
         self.connect = connect
         self.migrations = migrations
         self.lock_timeout = lock_timeout
         self.clock = clock
+        self.lock_connect = lock_connect  # the cluster-wide lock's connection (lock_connect_factory); None: none
+
+    def _cluster_lock(self) -> Optional[Connection]:
+        """Wait for the cluster-wide lock (another database's migration holds it); None if it can't be taken: a
+        managed Postgres may refuse connections to its maintenance database. Then the per-database lock alone
+        serialises runs, as before: degraded, said in the log, never a failed deploy."""
+        if self.lock_connect is None:
+            return None
+        try:
+            conn = self.lock_connect()
+            conn.execute("SELECT pg_advisory_lock(%s)", (CLUSTER_LOCK_KEY,))
+            return conn
+        except Exception as exc:  # noqa: BLE001 - any failure to lock: degrade to the per-database lock
+            log.warning("migrate: no cluster-wide lock (%s: %s); databases of this cluster could migrate at once",
+                        type(exc).__name__, exc)
+            return None
 
     # ------------------------------------------------------------ inspection
     @staticmethod
@@ -141,6 +164,15 @@ class Migrator:
     # ------------------------------------------------------------ migrate
     def migrate(self, baseline: Optional[int] = None) -> list[str]:
         """Apply pending migrations; returns the names applied."""
+        cluster = self._cluster_lock()
+        try:
+            return self._migrate(baseline)
+        finally:
+            if cluster is not None:
+                cluster.execute("SELECT pg_advisory_unlock(%s)", (CLUSTER_LOCK_KEY,))
+                cluster.close()
+
+    def _migrate(self, baseline: Optional[int]) -> list[str]:
         conn = self.connect()
         done: list[str] = []
         try:
@@ -220,3 +252,9 @@ def connect_factory(dsn: str) -> Callable[[], Connection]:
         import psycopg
         return psycopg.connect(dsn, autocommit=True)
     return connect
+
+
+def lock_connect_factory(dsn: str, database: str = LOCK_DATABASE) -> Callable[[], Connection]:
+    """The same server and login as `dsn`, in the database the cluster-wide lock lives in."""
+    from urllib.parse import urlparse, urlunparse
+    return connect_factory(urlunparse(urlparse(dsn)._replace(path="/" + database)))
