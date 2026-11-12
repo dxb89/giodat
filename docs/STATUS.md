@@ -47,10 +47,13 @@ work: `deploy/openbao/setup.sh` (unseal after a reboot), the outside stores up (
      pooler, its instances, CNPG's operator, the APIs' replica reads, migrate and db-login). The metrics policy no
      longer opens port 8000 to everyone. Checked: /readyz ok, Postgres healthy and archiving, Elasticsearch green,
      Prometheus's 13 app targets up, a throwaway pod blocked from ClamAV and api-internal, `make kind-e2e` 31, 13, 6.
-   - **c2. Default-deny egress for the app's own pods** (next): DNS, then per app what it calls (Postgres through the
-     pooler and the replicas, Kafka 9093, Elasticsearch, the S3 gateway, Valkey, the embedder, ClamAV, the extractor,
-     Jaeger 4318; the APIs also the model service `llm:8443` and the IdP `oidc.localhost:8090` outside the cluster,
-     the web apps the APIs, Valkey and the IdP). Operator-made pods keep open egress (they talk to the API server).
+   - **c2. Default-deny egress for the app's own pods: DONE 2026-11-12.** Every app pod, tool and setup Job may
+     reach only DNS, Jaeger and what its role calls (the APIs: Postgres, Kafka, Elasticsearch, the S3 gateway, Valkey,
+     the embedder, and outside the cluster the model service, the IdP and HTTPS for Claude's API; the workers the
+     same stores plus ClamAV and the extractor; the web apps: the APIs, Valkey, the IdP). Operator-made pods, ClamAV
+     (signature updates) and the embedder keep open egress. Checked: /readyz with every dependency, an answer from the
+     model service (not degraded), the API blocked from the internet on :80, a worker blocked from the internet,
+     `make kind-e2e` 31, 13, 6.
    - **e. Two copies of the APIs and web apps: DONE 2026-11-12.** replicas 2, one per node where possible
      (topology spread, ScheduleAnyway), rollouts that never drop below them (maxUnavailable 0, maxSurge 1), a
      PodDisruptionBudget each (minAvailable 1), a 5 s preStop pause (the Service and ingress drop the pod first).

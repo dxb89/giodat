@@ -148,3 +148,128 @@ spec:
       ports: [{port: 9200}]
     - from: [{podSelector: {matchLabels: {elasticsearch.k8s.elastic.co/cluster-name: giodat}}}]
       ports: [{port: 9300}]
+---
+# Egress (c2): the app's own pods reach only what they call; a dependency nobody declared fails here first, not in
+# production. Operator-made pods (CNPG, Strimzi, ECK), ClamAV (its signature updates) and the embedder keep theirs open;
+# the extractor has its own (base/extractor.yaml).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: app-egress-default-deny, namespace: giodat}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app, operator: In, values: [api, api-internal, web, admin-web, operator-web, files-proxy, s3-event-adapter,
+                                         dlq-replay, orphan-sweep, worker-acl, worker-deleter, worker-extract,
+                                         worker-finalizer, worker-housekeeping, worker-index, worker-reconciler,
+                                         worker-relay, worker-retrier, worker-scan]}
+  policyTypes: [Egress]
+  egress:
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}, podSelector: {matchLabels: {k8s-app: kube-dns}}}]
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+    - to: [{podSelector: {matchLabels: {app: jaeger}}}]
+      ports: [{port: 4318}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: jobs-egress-default-deny, namespace: giodat}
+spec:
+  podSelector: {matchExpressions: [{key: job-name, operator: In, values: [migrate, db-login, init-buckets, init-es]}]}
+  policyTypes: [Egress]
+  egress:
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}, podSelector: {matchLabels: {k8s-app: kube-dns}}}]
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+    - to: [{podSelector: {matchLabels: {cnpg.io/cluster: giodat-pg, cnpg.io/podRole: instance}}}]   # migrate, db-login
+      ports: [{port: 5432}]
+    - to: [{podSelector: {matchLabels: {app.kubernetes.io/name: seaweedfs, app.kubernetes.io/component: s3}}}]   # init-buckets
+      ports: [{port: 8333}]
+    - to: [{podSelector: {matchLabels: {elasticsearch.k8s.elastic.co/cluster-name: giodat}}}]   # init-es
+      ports: [{port: 9200}]
+---
+# the APIs: the data stores, the embedder, and outside the cluster the model service (llm:8443), the IdP (its keys,
+# :8090) and Claude's API (HTTPS on the internet)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: api-egress, namespace: giodat}
+spec:
+  podSelector: {matchExpressions: [{key: app, operator: In, values: [api, api-internal]}]}
+  policyTypes: [Egress]
+  egress:
+    - to: [{podSelector: {matchLabels: {cnpg.io/cluster: giodat-pg}}}]
+      ports: [{port: 5432}]
+    - to: [{podSelector: {matchLabels: {strimzi.io/name: giodat-kafka}}}]
+      ports: [{port: 9093}]
+    - to: [{podSelector: {matchLabels: {elasticsearch.k8s.elastic.co/cluster-name: giodat}}}]
+      ports: [{port: 9200}]
+    - to: [{podSelector: {matchLabels: {app.kubernetes.io/name: seaweedfs, app.kubernetes.io/component: s3}}}]
+      ports: [{port: 8333}]
+    - to: [{podSelector: {matchLabels: {app.kubernetes.io/name: valkey}}}]
+      ports: [{port: 6379}]
+    - to: [{podSelector: {matchLabels: {app: embeddings}}}]
+      ports: [{port: 80}]
+    - to: [{ipBlock: {cidr: 172.21.0.0/16}}]        # kind's Docker network: the model service, the IdP
+      ports: [{port: 8443}, {port: 8090}]
+    - to: [{ipBlock: {cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]}}]   # Claude's API
+      ports: [{port: 443}]
+---
+# the workers: the data stores, the embedder (index), ClamAV (scan), the extractor (extract)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: workers-egress, namespace: giodat}
+spec:
+  podSelector: {matchLabels: {giodat.io/metrics: worker}}
+  policyTypes: [Egress]
+  egress:
+    - to: [{podSelector: {matchLabels: {cnpg.io/cluster: giodat-pg}}}]
+      ports: [{port: 5432}]
+    - to: [{podSelector: {matchLabels: {strimzi.io/name: giodat-kafka}}}]
+      ports: [{port: 9093}]
+    - to: [{podSelector: {matchLabels: {elasticsearch.k8s.elastic.co/cluster-name: giodat}}}]
+      ports: [{port: 9200}]
+    - to: [{podSelector: {matchLabels: {app.kubernetes.io/name: seaweedfs, app.kubernetes.io/component: s3}}}]
+      ports: [{port: 8333}]
+    - to: [{podSelector: {matchLabels: {app.kubernetes.io/name: valkey}}}]
+      ports: [{port: 6379}]
+    - to: [{podSelector: {matchLabels: {app: embeddings}}}]
+      ports: [{port: 80}]
+    - to: [{podSelector: {matchLabels: {app: clamav}}}]
+      ports: [{port: 3310}]
+    - to: [{podSelector: {matchLabels: {app: extractor}}}]
+      ports: [{port: 9000}]
+---
+# the web apps: the APIs (their server actions), Valkey (shared token refreshes), the IdP outside the cluster
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: web-apps-egress, namespace: giodat}
+spec:
+  podSelector: {matchExpressions: [{key: app, operator: In, values: [web, admin-web, operator-web]}]}
+  policyTypes: [Egress]
+  egress:
+    - to: [{podSelector: {matchExpressions: [{key: app, operator: In, values: [api, api-internal]}]}}]
+      ports: [{port: 8000}]
+    - to: [{podSelector: {matchLabels: {app.kubernetes.io/name: valkey}}}]
+      ports: [{port: 6379}]
+    - to: [{ipBlock: {cidr: 172.21.0.0/16}}]
+      ports: [{port: 8090}]
+---
+# the download origin, the storage-event adapter and the runbook's tools: each its one or two stores
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: small-apps-egress, namespace: giodat}
+spec:
+  podSelector: {matchExpressions: [{key: app, operator: In, values: [files-proxy, orphan-sweep]}]}
+  policyTypes: [Egress]
+  egress:
+    - to: [{podSelector: {matchLabels: {app.kubernetes.io/name: seaweedfs, app.kubernetes.io/component: s3}}}]
+      ports: [{port: 8333}]
+    - to: [{podSelector: {matchLabels: {cnpg.io/poolerName: giodat-pg-pooler-rw}}}]   # orphan-sweep
+      ports: [{port: 5432}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: kafka-clients-egress, namespace: giodat}
+spec:
+  podSelector: {matchExpressions: [{key: app, operator: In, values: [s3-event-adapter, dlq-replay]}]}
+  policyTypes: [Egress]
+  egress:
+    - to: [{podSelector: {matchLabels: {strimzi.io/name: giodat-kafka}}}]
+      ports: [{port: 9093}]

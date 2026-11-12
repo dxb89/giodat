@@ -709,8 +709,16 @@ def test_on_kind_nothing_in_the_app_namespace_is_reached_unless_a_policy_allows_
     deny = policies.pop("default-deny-ingress")
     assert deny == {"podSelector": {}, "policyTypes": ["Ingress"]}
     for name, spec in policies.items():
+        if spec["policyTypes"] == ["Egress"]:   # c2: every egress rule names where (no rule open to everywhere)
+            assert all(rule.get("to") for rule in spec["egress"]), f"{name}: an egress rule open to everywhere"
+            continue
         assert spec["policyTypes"] == ["Ingress"] and spec["ingress"], name
         assert all(rule.get("from") for rule in spec["ingress"]), f"{name}: a rule open to every pod"
+    # c2: every app pod is under an egress default-deny (each worker included)
+    workers = {d["metadata"]["name"] for d in yaml.safe_load_all((ROOT / "deploy/k8s/base/workers.yaml").read_text())
+               if d and d["kind"] == "Deployment" and d["metadata"]["name"].startswith("worker-")}
+    denied = set(policies["app-egress-default-deny"]["podSelector"]["matchExpressions"][0]["values"])
+    assert workers | {"api", "api-internal", "web", "admin-web", "operator-web", "files-proxy"} <= denied
     # invariant 11: the internal API from the operator console only; ClamAV from the scan stage only
     assert policies["api-internal-from-the-operator-console"]["ingress"] == [
         {"from": [{"podSelector": {"matchLabels": {"app": "operator-web"}}}], "ports": [{"port": 8000}]}]
@@ -733,7 +741,8 @@ def test_the_apis_and_web_apps_run_two_copies_that_roll_and_drain_without_droppi
         name, spec = d["metadata"]["name"], d["spec"]
         pod = spec["template"]["spec"]
         assert spec["replicas"] == 2, name
-        assert spec["strategy"] == {"type": "RollingUpdate", "rollingUpdate": {"maxUnavailable": 0, "maxSurge": 1}}, name
+        rolling = {"type": "RollingUpdate", "rollingUpdate": {"maxUnavailable": 0, "maxSurge": 1}}
+        assert spec["strategy"] == rolling, name
         (spread,) = pod["topologySpreadConstraints"]
         assert spread["topologyKey"] == "kubernetes.io/hostname" and spread["whenUnsatisfiable"] == "ScheduleAnyway"
         assert spread["labelSelector"] == {"matchLabels": {"app": name}}, name
