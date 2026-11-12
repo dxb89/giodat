@@ -28,6 +28,7 @@ def layout(identities: list[str], es_users: list[str]) -> dict[str, list[str]]:
         "redis": ["password"],
         "pgbackups": ["cnpg"],  # CNPG's key at the backups store (deploy/pgbackups/setup.sh puts it there first)
         "grafana": ["admin_password"],  # monitoring.tf: Grafana's admin
+        "llm": ["ollama_api_key"],  # deploy/llm's gateway (its setup.sh makes it too); anthropic_api_key is yours
     }
 
 

@@ -58,12 +58,14 @@ class AnthropicLLM:
 
 
 class OllamaLLM:
-    """A local model through Ollama's chat API (no key; the model runs on this machine or a sibling container).
+    """A local model through Ollama's chat API: a sibling container (compose, no key), or behind an API gateway with a
+    bearer key and its own CA (kind: deploy/llm, reached like Claude's API).
     The same system prompt and fenced sources as Claude, so the citation checks hold whichever model answers."""
 
     name = "ollama"
 
-    def __init__(self, url: str, model: str, max_tokens: int = 800, timeout_s: float = 30, session: Any = None):
+    def __init__(self, url: str, model: str, max_tokens: int = 800, timeout_s: float = 30, session: Any = None,
+                 api_key: str = "", ca_cert: str = ""):
         if not url.startswith(("http://", "https://")):
             raise ValueError("OLLAMA_URL must be the Ollama server's http(s) URL for LLM_BACKEND=ollama")
         if not model:
@@ -71,12 +73,17 @@ class OllamaLLM:
         if session is None:
             import requests
             session = requests.Session()
+        if ca_cert:   # behind a gateway with its own CA (deploy/llm): verify against it, never skip verification
+            session.verify = ca_cert
         self.url, self.model, self.max_tokens, self.timeout_s, self.http = \
             url.rstrip("/") + "/api/chat", model, max_tokens, timeout_s, session
+        self.headers = {"content-type": "application/json"}
+        if api_key:
+            self.headers["authorization"] = f"Bearer {api_key}"
 
     def answer(self, question: str, sources: Sequence[dict]) -> LLMResult:
         try:
-            resp = self.http.post(self.url, timeout=self.timeout_s, headers={"content-type": "application/json"}, json={
+            resp = self.http.post(self.url, timeout=self.timeout_s, headers=self.headers, json={
                 "model": self.model, "stream": False, "options": {"num_predict": self.max_tokens},
                 "messages": [{"role": "system", "content": SYSTEM_PROMPT},
                              {"role": "user", "content": build_prompt(question, sources)}],

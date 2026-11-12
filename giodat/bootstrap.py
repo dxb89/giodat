@@ -274,7 +274,8 @@ class Container:
             return ExtractiveLLM()
         if s.llm_backend == "anthropic":
             return AnthropicLLM(s.anthropic_api_key, s.anthropic_model, s.llm_max_tokens, s.llm_timeout_s)
-        return OllamaLLM(s.ollama_url, s.ollama_model, s.llm_max_tokens, s.llm_timeout_s)   # Settings allows only these
+        return OllamaLLM(s.ollama_url, s.ollama_model, s.llm_max_tokens, s.llm_timeout_s,   # Settings allows only these
+                         api_key=s.ollama_api_key, ca_cert=s.ollama_ca_cert)
 
     @cached_property
     def ask(self):

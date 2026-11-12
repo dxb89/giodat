@@ -612,3 +612,15 @@ def test_kind_monitoring_scrapes_what_compose_does_with_the_same_rules_and_job_n
     assert all("namespaceSelector" not in p for r in mon["ingress"] for p in r["from"])
     # Grafana reads Secrets in its own namespace only (its chart's default: every namespace)
     assert re.search(r"rbac\s*=\s*\{ namespaced = true \}", tf)
+
+
+def test_on_kind_only_the_apis_get_the_llm_settings_and_key_and_keep_their_other_volumes():
+    # 7b: the model's key reaches api and api-internal only (deploy/terraform/llm.tf); the patch appends (`/-`), so
+    # their Kafka and Elasticsearch CAs stay mounted (a replace dropped them, found while building it)
+    overlay = yaml.safe_load((ROOT / "deploy/k8s/overlays/kind/kustomization.yaml").read_text())
+    llm = [p for p in overlay["patches"] if "llm-keys" in p["patch"] or "name: llm}" in p["patch"]]
+    assert len(llm) == 1 and llm[0]["target"] == {"kind": "Deployment", "name": "^(api|api-internal)$"}
+    ops = yaml.safe_load(llm[0]["patch"])
+    assert all(op["op"] == "add" and op["path"].endswith("/-") for op in ops)
+    tf = (ROOT / "deploy/terraform/llm.tf").read_text()
+    assert 'target          = { name = "llm-keys" }' in tf and 'name      = "llm"' in tf

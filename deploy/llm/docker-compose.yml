@@ -1,0 +1,50 @@
+# The kind lab's model service (DESIGN_LOG 55): an outside API like Claude's, which the cluster calls over HTTPS with a
+# key. Ollama sits on an internal network (no internet, nothing else reaches it); the gateway in front checks the
+# bearer key, serves HTTPS with its own CA, and offers one call: POST /api/chat. On kind's Docker network as `llm`
+# (the cluster reaches https://llm:8443) and on 127.0.0.1:8436 for checks. `setup.sh` makes the key and certificate.
+name: giodat-llm
+
+services:
+  ollama:
+    image: ollama/ollama:0.40.11@sha256:dea72d1e22270fe095b68fdf756d2b489d615643c5a2eaebbc5f569181e322d8
+    restart: unless-stopped
+    # compose's model, without a second copy on disk: its blobs (gigabytes) linked read-only, its manifests (bytes)
+    # copied into a writable store, which Ollama rewrites as it starts (manifests-v2)
+    entrypoint: ["/bin/sh", "-c", "mkdir -p /models && cp -r /seed/models/manifests /models/ && ln -sfn /seed/models/blobs /models/blobs && exec /bin/ollama serve"]
+    environment:
+      OLLAMA_MODELS: /models
+      OLLAMA_NUM_PARALLEL: "1"         # one answer at a time: the CPU can't do two faster than one after the other
+      OLLAMA_KEEP_ALIVE: "30m"         # keep the model loaded between questions (loading takes ~15 s)
+      OLLAMA_NOPRUNE: "1"              # never prune blobs: they're compose's, read-only
+    volumes:
+      - models:/seed:ro
+    tmpfs: [/root/.ollama, /models]    # its own key file and the manifests: nothing kept
+    networks: [inner]
+
+  gateway:
+    image: nginxinc/nginx-unprivileged:1.29.3-alpine@sha256:5aea7cc516b419e3526f47dd1531be31a56a046cfe44754d94f9383e13e2ee99
+    restart: unless-stopped
+    # the container's root (rootless Docker: your own user) reads the key and certificate (mode 600, yours); the
+    # workers run as nginx's own user
+    user: "0:0"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ${LLM_CONFIG:?run setup.sh}:/etc/llm:ro
+    ports:
+      - "127.0.0.1:8436:8443"          # HTTPS only, this machine only
+    networks:
+      kind:
+        aliases: [llm]                 # the name the cluster calls (and the certificate's): https://llm:8443
+      inner: {}
+    depends_on: [ollama]
+
+volumes:
+  models:
+    external: true
+    name: giodat-dev_ollama-models     # `make ollama-seed` fills it (compose's local model)
+
+networks:
+  inner:
+    internal: true                     # no way out: Ollama never reaches the internet
+  kind:
+    external: true                     # the kind cluster's network

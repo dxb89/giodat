@@ -478,6 +478,14 @@ patches:
   - target: {kind: Deployment, name: "^(api|api-internal|worker-.*)$"}
     patch: |-
       - {op: add, path: /spec/template/spec/containers/0/envFrom/-, value: {secretRef: {name: redis-url}}}
+  # what answers "ask" (deploy/terraform/llm.tf): the APIs only (7b). The backend and its settings (llm), its key
+  # (llm-keys: none for extractive), the model service's CA (llm-ca: only for ollama)
+  - target: {kind: Deployment, name: "^(api|api-internal)$"}
+    patch: |-
+      - {op: add, path: /spec/template/spec/containers/0/envFrom/-, value: {configMapRef: {name: llm}}}
+      - {op: add, path: /spec/template/spec/containers/0/envFrom/-, value: {secretRef: {name: llm-keys, optional: true}}}
+      - {op: add, path: /spec/template/spec/volumes/-, value: {name: llm-ca, configMap: {name: llm-ca, optional: true}}}
+      - {op: add, path: /spec/template/spec/containers/0/volumeMounts/-, value: {name: llm-ca, mountPath: /etc/llm-ca, readOnly: true}}
   - patch: |-
       apiVersion: apps/v1
       kind: Deployment

@@ -502,6 +502,8 @@ its own values in `docker-compose.yml`.
 | `AUDIT_RECORD_SEARCHES` | `true` | record searches and asks in the audit log (usage counts searches from it) |
 | `LLM_BACKEND` | `extractive`, or `anthropic` when `ANTHROPIC_API_KEY` is set | what answers `ask`: Claude, a local model through Ollama (`ollama`), or quoting the sources without an LLM |
 | `OLLAMA_URL` / `OLLAMA_MODEL` | `http://ollama:11434` / `ministral-3:3b` | the Ollama server and model for `LLM_BACKEND=ollama` (`docker-compose.ollama.yml`) |
+| `OLLAMA_API_KEY` | (empty) | the bearer key of an Ollama behind an API gateway (the kind lab: `deploy/llm`, reached like Claude's API); never logged |
+| `OLLAMA_CA_CERT` | (empty: the system's) | the CA that gateway's HTTPS certificate is signed by; must exist when set |
 | `LLM_MAX_TOKENS` | 800 | maximum answer length from the LLM |
 
 ## Production swaps

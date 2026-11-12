@@ -15,12 +15,15 @@ def test_every_secret_the_chart_reads_is_a_field_the_seed_fills():
     # fill exactly those
     import re
     chart = (ROOT / "deploy/terraform/charts/secrets/templates/secrets.yaml").read_text()
-    tf = (ROOT / "deploy/terraform/monitoring.tf").read_text()
+    tf = "".join(p.read_text() for p in sorted((ROOT / "deploy/terraform").glob("*.tf")))
     identities = [i["name"] for i in json.loads((ROOT / "seaweedfs/s3.json").read_text())["identities"]]
     es_users = [r.removeprefix("giodat_") for r in json.loads((ROOT / "es/roles.json").read_text())]
     layout = seed.layout(identities, es_users)
     literal = set(re.findall(r"key: ([\w-]+), property: ([\w-]+)\}", chart))   # fixed path and field
     literal |= set(re.findall(r'key = "([\w-]+)", property = "([\w-]+)"', tf))
+    # llm.tf reads the chosen backend's key by name; Claude's key is the user's own (never generated)
+    literal |= {("llm", "ollama_api_key")}
+    assert '"anthropic_api_key"' in tf and "anthropic_api_key" not in seed.layout(["x"], ["y"])["llm"]
     assert literal <= {(p, f) for p, fields in layout.items() for f in fields}
     looped = {"storage", "elasticsearch", "web-auth"}         # read in loops: identities, es users, the three web apps
     assert {p for p, _ in literal} | looped == set(layout)

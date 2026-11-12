@@ -268,6 +268,10 @@ class Settings:
     anthropic_model: str = "claude-sonnet-5-5"
     ollama_url: str = "http://ollama:11434"  # docker-compose.ollama.yml's service
     ollama_model: str = "ministral-3:3b"
+    # an Ollama behind an API gateway (kind: deploy/llm, an outside service like Claude's API): its bearer key, and the
+    # CA its HTTPS certificate is signed by (empty: the system's)
+    ollama_api_key: str = field(default="", repr=False)
+    ollama_ca_cert: str = ""
     llm_max_tokens: int = 800
     llm_timeout_s: float = 30.0
     # LLM calls in flight per API process; beyond it /v1/ask answers 503 at once. Each call holds
@@ -327,6 +331,8 @@ class Settings:
             raise ValueError("ES_USERNAME and ES_PASSWORD go together: set both or neither")
         if self.es_ca_cert and not os.path.isfile(self.es_ca_cert):
             raise ValueError(f"ES_CA_CERT {self.es_ca_cert!r}: no such file")
+        if self.ollama_ca_cert and not os.path.isfile(self.ollama_ca_cert):
+            raise ValueError(f"OLLAMA_CA_CERT {self.ollama_ca_cert!r}: no such file")
         if self.kafka_security_protocol not in ("PLAINTEXT", "SASL_PLAINTEXT", "SASL_SSL"):
             raise ValueError(f"KAFKA_SECURITY_PROTOCOL {self.kafka_security_protocol!r}: "
                              "PLAINTEXT, SASL_PLAINTEXT or SASL_SSL")
@@ -493,6 +499,8 @@ class Settings:
             anthropic_model=_env("ANTHROPIC_MODEL", d.anthropic_model),
             ollama_url=_env("OLLAMA_URL", d.ollama_url),
             ollama_model=_env("OLLAMA_MODEL", d.ollama_model),
+            ollama_api_key=_env("OLLAMA_API_KEY", d.ollama_api_key),
+            ollama_ca_cert=_env("OLLAMA_CA_CERT", d.ollama_ca_cert),
             llm_max_tokens=_env_int("LLM_MAX_TOKENS", d.llm_max_tokens),
             llm_timeout_s=float(_env("LLM_TIMEOUT_S", str(d.llm_timeout_s))),
             ask_max_concurrent=_env_int("ASK_MAX_CONCURRENT", d.ask_max_concurrent),

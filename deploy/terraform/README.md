@@ -312,6 +312,25 @@ Its images, loaded like the others in step 2 on a slow network (`docker pull --p
 metrics-server:v0.9.0` and `axllent/mailpit:v1.29.6` don't export for one platform from this Docker (a 15 KB archive, "content digest not found"):
 `docker exec <node> crictl pull <image>` on each node instead.
 
+## What answers "ask": an outside model service (2026-11-12)
+
+Like a production API (Claude's): the cluster calls an outside service over HTTPS with a key (DESIGN_LOG 55).
+`var.llm_backend` picks it (`llm.tf`): `extractive` (the default: quotes the passages, no model), `anthropic`
+(Claude's API: put your key in OpenBao first, then apply) or `ollama` (`deploy/llm`, below). The key comes from
+OpenBao (`llm`: `anthropic_api_key` / `ollama_api_key`) and reaches `api` and `api-internal` only.
+
+```bash
+# Claude:
+printf '{"anthropic_api_key": "%s"}' "$KEY" | docker exec -i -e BAO_TOKEN giodat-openbao-openbao-1 bao kv patch -mount=giodat llm -
+TF_VAR_llm_backend=anthropic terraform apply
+# the local model, outside the cluster: Ollama on an internal network (no internet) behind a gateway (HTTPS with its
+# own CA, a bearer key, POST /api/chat only), compose's model read in place (make ollama-seed fills it)
+deploy/llm/setup.sh && . ~/.config/giodat/llm/env && terraform apply     # env: TF_VAR_llm_backend=ollama
+```
+
+The service runs one answer at a time on this CPU (`ASK_MAX_CONCURRENT=1`, 90 s budget, as compose's local model);
+when it's down or busy, ask quotes the passages instead (degraded, never a 500).
+
 ## The tools
 
 In `~/.local/bin`, each downloaded as its release file and checked against the publisher's SHA-256 list before

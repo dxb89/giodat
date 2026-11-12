@@ -522,3 +522,24 @@ def test_a_model_answer_comes_without_markdown_and_a_quoted_passage_stays_as_wri
     # the fallback quotes the documents themselves: their text is never rewritten
     quoted = AskService(c.settings, c.search, DownLLM("unused"), fallback=FakeLLM("**as written** [1]"))
     assert quoted.ask(ALICE, "kraken budget")["answer"] == "**as written** [1]"
+
+
+def test_ollama_behind_an_api_gateway_sends_its_key_and_trusts_its_ca(tmp_path):
+    # kind's local model is an outside service, like Claude's API: HTTPS with its own CA, a bearer key (deploy/llm)
+    reply = {"model": "m", "message": {"content": "ok [1]"}}
+    s = FakeSession(FakeResp(200, reply))
+    ca = tmp_path / "ca.crt"
+    ca.write_text("-----BEGIN CERTIFICATE-----\n")
+    OllamaLLM("https://llm:8443", "m", session=s, api_key="k-123", ca_cert=str(ca)).answer("q", [])
+    assert s.calls[0]["headers"]["authorization"] == "Bearer k-123" and getattr(s, "verify", None) == str(ca)
+    plain = FakeSession(FakeResp(200, reply))
+    OllamaLLM("http://ollama:11434", "m", session=plain).answer("q", [])
+    assert "authorization" not in plain.calls[0]["headers"] and not hasattr(plain, "verify")
+
+
+def test_the_ollama_key_never_shows_and_its_ca_must_exist(tmp_path):
+    from giodat.config import Settings
+    s = Settings(llm_backend="ollama", ollama_api_key="k-secret-123")
+    assert "k-secret-123" not in repr(s)
+    with pytest.raises(ValueError, match="OLLAMA_CA_CERT"):
+        Settings(llm_backend="ollama", ollama_ca_cert=str(tmp_path / "missing.crt"))
