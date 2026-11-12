@@ -25,6 +25,22 @@ resource "kubernetes_service_account_v1" "grafana_secrets" {
   }
 }
 
+# OpenBao reviews a login's token with that token itself (secrets.tf: disable_local_ca_jwt), so the account that logs
+# in may ask for token reviews, as ESO's own does (eso_token_review)
+resource "kubernetes_cluster_role_binding_v1" "grafana_secrets_token_review" {
+  metadata { name = "grafana-secrets-token-review" }
+  role_ref {
+    api_group = "rbac.authorization.k8s.io"
+    kind      = "ClusterRole"
+    name      = "system:auth-delegator"
+  }
+  subject {
+    kind      = "ServiceAccount"
+    name      = kubernetes_service_account_v1.grafana_secrets.metadata[0].name
+    namespace = kubernetes_namespace_v1.monitoring.metadata[0].name
+  }
+}
+
 resource "vault_kubernetes_auth_backend_role" "grafana" {
   backend                          = vault_auth_backend.kubernetes.path
   role_name                        = "giodat-grafana"
