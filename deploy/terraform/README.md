@@ -59,6 +59,16 @@ docker build -t giodat:dev . && docker tag giodat-dev-web:latest giodat-web:dev 
 # one platform per archive: `kind load docker-image` fails on multi-platform images ("content digest ... not found")
 for i in $(grep -h "image:" deploy/k8s/base/*.yaml | awk '{print $NF}' | sort -u); do
   docker save --platform linux/amd64 -o /tmp/img.tar "$i" && kind load image-archive --name lab /tmp/img.tar; done
+# after every load (a rebuild too): each node keeps the image it replaced as an `import-<date>` record, ~1.5-2 GB per
+# node per apply, never removed (60 GB on 2026-11-12). Drop the records no current image shares; containerd then
+# frees what nothing points at. Never prune the untagged `kindest/node` Docker image: the nodes run on it.
+for n in $(kind get nodes --name lab); do docker exec -i "$n" sh -s <<'SH'
+ctr -n k8s.io images ls | awk 'NR>1 {print $1, $3}' > /root/imgs
+awk '$1 !~ /^(docker\.io\/library\/)?import-/ {print $2}' /root/imgs | sort -u > /root/kept
+awk '$1 ~ /^(docker\.io\/library\/)?import-/ {print $2, $1}' /root/imgs | sort | join -v1 - /root/kept \
+  | awk '{print $2}' | xargs -r ctr -n k8s.io images rm --sync > /dev/null
+SH
+done
 
 # 3. OpenBao's plumbing (and the namespace) first, then its credentials: new random ones on a new machine
 . ~/.config/giodat/openbao/env && . ~/.config/giodat/tfstate/env

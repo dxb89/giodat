@@ -202,11 +202,13 @@ version); there is no "unlimited" value.
 - **Usage metering for billing** (DESIGN_LOG 53; GLOSSARY "Billing"): built 2026-11-12 (steps 1-5 and the review
   follow-up): AI tokens per model and seats rolled up daily, the close (catching up missed months), adjustments, the
   purged-user placeholder, retention, the push (closed rows as the queue; the `file` provider stands in), the API,
-  the console pages and the CSV download, the `BillingPushBehind` alert. Verified on compose and, for steps 1-5, on
-  kind (2026-11-12: migrations 016-018 applied, `make e2e` 31, `make web-e2e` 13, `make admin-e2e` 6). Open: the
-  follow-up (migration 019) on kind; the first real close runs on 4 December, and until then adjustments, the push
-  and the download have no stack test (closing a month on a stack freezes it for good); a real billing provider
-  (one adapter behind `BillingProvider`).
+  the console pages and the CSV download, the `BillingPushBehind` alert. Verified on compose and on kind (2026-11-12,
+  4f6e28e: migrations 016-019 applied, `make e2e` 31, `make web-e2e` 13, `make admin-e2e` 6). Open: the first real
+  close runs on 4 December (check kind's frozen November and the `file` provider's report then); until then
+  adjustments, the push and the download have no stack test (closing a month on a stack freezes it for good); a real
+  billing provider (one adapter behind `BillingProvider`).
+- **Disk on the dev VM** (2026-11-12, 21 GB left): `kind load` leaves every replaced image in each node; the cleanup
+  is now part of `deploy/terraform/README.md` step 2. 28 GB freed (old node images, minikube's leftovers, build cache).
 - **Runbook gaps** (`docs/RUNBOOK.md` "Gaps"): no orphaned-object sweep, no retry-a-failed-file or DLQ-replay command.
 - **Search quality:** `make search-eval` (12 docs EN/DE, 22 queries). Baseline 2026-11-03, hit@1 keyword 55% / vector
   86% / hybrid 82%; cross-lingual 0 / 50 / 50%. Open: hybrid trails vector alone (RRF gives a wrong keyword match
