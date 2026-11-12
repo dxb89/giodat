@@ -267,3 +267,42 @@ def test_audit_retention_removes_whole_months_and_keeps_rows_written_while_a_mon
     c.repo.add_audit(AuditEvent(tenant_id="acme", actor_id="bob", action="search", created_at=now))
     c.repo.ensure_audit_partitions()
     assert sorted((e.actor_id, e.created_at) for e in c.repo.list_audit("acme")) == [("alice", later + 1), ("bob", now)]
+
+
+def test_ai_tokens_are_metered_per_model_with_input_and_output_apart(c):
+    # billing (DESIGN_LOG 53): output costs more than input, and models differ; a degraded answer uses no model
+    from giodat.ask import AskService
+    from giodat.ports import LLMResult
+    idents(c)
+    upload(c, ALICE, "a.txt", b"tokens are metered per model")
+    drain(c)
+
+    class Paid:
+        name = "paid"
+
+        def __init__(self, model, i, o):
+            self.model, self.i, self.o = model, i, o
+
+        def answer(self, question, sources):
+            return LLMResult(text="yes [1]", model=self.model, input_tokens=self.i, output_tokens=self.o)
+    for llm in (Paid("claude-big", 100, 20), Paid("claude-big", 50, 5), Paid("local-small", 300, 40)):
+        AskService(c.settings, c.search, llm, audit=c.audit).ask(ALICE, "are tokens metered?")
+    c.usage.rollup()
+    c.usage.rollup()                                   # idempotent: never doubled
+    period = c.usage.today().strftime("%Y-%m")
+    assert c.usage.ai_tokens("acme", period) == {"claude-big": (150, 25), "local-small": (300, 40)}
+    assert c.usage.ai_tokens("other", period) == {}
+
+
+def test_a_seat_is_a_tenant_user_who_acted_never_a_job_or_an_operator(c):
+    from giodat.domain import AuditEvent
+    idents(c)
+    now = c.usage.clock()
+    c.search.search(ALICE, "anything")
+    c.search.search(ALICE, "again")                    # once per period, however much
+    for actor in ("system", "platform:op1", "nobody-in-acme"):
+        c.repo.add_audit(AuditEvent(tenant_id="acme", actor_id=actor, action="admin.user_purge", created_at=now))
+    c.usage.rollup()
+    c.usage.rollup()
+    period = c.usage.today().strftime("%Y-%m")
+    assert c.usage.seats("acme", period) == ["alice"]

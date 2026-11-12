@@ -223,6 +223,12 @@ class AdminRepo(Protocol):
         """Upsert tenant_usage_daily for `day` (a date) for every tenant: counters
         from the audit log; snapshot columns only when snapshot=True."""
         ...
+    def list_ai_tokens(self, tenant_id: str, since: str, until: str) -> dict[str, tuple[int, int]]:
+        """Model -> (input, output) tokens over the days since..until (inclusive, 'YYYY-MM-DD'), as rolled up."""
+        ...
+    def list_seats(self, tenant_id: str, period: str) -> list[str]:
+        """The users who acted in the billing period ('YYYY-MM'), as rolled up, sorted."""
+        ...
     def list_usage(self, tenant_id: Optional[str], since: str, until: str) -> list:
         """UsageDay rows for since..until (inclusive ISO dates). tenant_id=None:
         one summed row per day across all tenants."""

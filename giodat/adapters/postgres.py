@@ -664,9 +664,37 @@ class PostgresRepo:
             ON CONFLICT (tenant_id, day) DO UPDATE SET
               {', '.join(f"{k} = EXCLUDED.{k}" for k in COUNTERS)}{snap_set}"""
         params = [*actions.values(), LLM_TOKENS_ACTION, start, end, day.isoformat()] + ([_DEAD] if snapshot else [])
-        with self.pool.connection() as conn:
+        with self.pool.connection() as conn, conn.transaction():
             cur = conn.execute(_q(sql), params)
-        return cur.rowcount
+            n = cur.rowcount
+            # billing's AI meters: tokens per model, input and output apart, recounted for the day (idempotent)
+            conn.execute("DELETE FROM tenant_usage_tokens WHERE day = %s", (day,))
+            conn.execute(
+                "INSERT INTO tenant_usage_tokens (tenant_id, day, model, input_tokens, output_tokens) "
+                "SELECT tenant_id, %s, details->>'model', sum((details->>'input_tokens')::bigint), "
+                "sum((details->>'output_tokens')::bigint) FROM audit_events "
+                "WHERE action = %s AND details ? 'model' AND created_at >= %s AND created_at < %s "
+                "GROUP BY tenant_id, details->>'model'", (day, LLM_TOKENS_ACTION, start, end))
+            # seats: the tenant's own users who acted (never `system` or an operator acting in it)
+            conn.execute(
+                "INSERT INTO tenant_seats (tenant_id, period, user_id) SELECT DISTINCT a.tenant_id, %s, a.actor_id "
+                "FROM audit_events a JOIN users u ON u.user_id = a.actor_id AND u.tenant_id = a.tenant_id "
+                "WHERE a.created_at >= %s AND a.created_at < %s ON CONFLICT DO NOTHING",
+                (day.strftime("%Y-%m"), start, end))
+        return n
+
+    def list_ai_tokens(self, tenant_id: str, since: str, until: str) -> dict[str, tuple[int, int]]:
+        with self.read_pool.connection() as conn:
+            rows = conn.execute("SELECT model, sum(input_tokens), sum(output_tokens) FROM tenant_usage_tokens "
+                                "WHERE tenant_id = %s AND day BETWEEN %s AND %s GROUP BY model",
+                                (tenant_id, since, until)).fetchall()
+        return {r[0]: (int(r[1]), int(r[2])) for r in rows}
+
+    def list_seats(self, tenant_id: str, period: str) -> list[str]:
+        with self.read_pool.connection() as conn:
+            rows = conn.execute("SELECT user_id FROM tenant_seats WHERE tenant_id = %s AND period = %s "
+                                "ORDER BY user_id", (tenant_id, period)).fetchall()
+        return [r[0] for r in rows]
 
     def list_usage(self, tenant_id: Optional[str], since: str, until: str) -> list:
         cols = COUNTERS + SNAPSHOTS

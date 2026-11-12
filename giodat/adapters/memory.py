@@ -201,6 +201,8 @@ class MemoryRepo:
         self.audit: list = []
         self._audit_ids = itertools.count(1)
         self.usage: dict = {}
+        self.ai_tokens: dict[tuple[str, str, str], tuple[int, int]] = {}   # (tenant, day, model) -> (in, out)
+        self.seats: dict[tuple[str, str], set[str]] = {}                   # (tenant, period) -> users who acted
         self.stage_outages: dict[str, tuple[float, float]] = {}  # stage -> (down_since, seen_at)
         # (file_id, version) -> when its status last *changed* (Postgres: file_versions.status_changed_at)
         self.status_changed: dict[tuple[str, int], float] = {}
@@ -288,7 +290,33 @@ class MemoryRepo:
                         stats["storage_bytes"], stats["files"], stats["versions"]
                     row.users = stats["users_active"]
                 self.usage[(tid, key_day)] = row
+            # billing's AI meters (per model, input and output apart) and seats, as the Postgres rollup
+            for key in [k for k in self.ai_tokens if k[1] == key_day]:
+                del self.ai_tokens[key]
+            for e in self.audit:
+                if not (start <= e.created_at < end):
+                    continue
+                if e.action == LLM_TOKENS_ACTION and "model" in e.details:
+                    i, o = self.ai_tokens.get((e.tenant_id, key_day, e.details["model"]), (0, 0))
+                    self.ai_tokens[(e.tenant_id, key_day, e.details["model"])] = (
+                        i + int(e.details.get("input_tokens", 0)), o + int(e.details.get("output_tokens", 0)))
+                acct = self.accounts.get(e.actor_id)
+                if acct is not None and acct.tenant_id == e.tenant_id:
+                    self.seats.setdefault((e.tenant_id, day.strftime("%Y-%m")), set()).add(e.actor_id)
             return len(self.tenants)
+
+    def list_ai_tokens(self, tenant_id: str, since: str, until: str) -> dict[str, tuple[int, int]]:
+        with self.lock:
+            out: dict[str, tuple[int, int]] = {}
+            for (tid, d, model), (i, o) in self.ai_tokens.items():
+                if tid == tenant_id and since <= d <= until:
+                    a, b = out.get(model, (0, 0))
+                    out[model] = (a + i, b + o)
+            return out
+
+    def list_seats(self, tenant_id: str, period: str) -> list[str]:
+        with self.lock:
+            return sorted(self.seats.get((tenant_id, period), set()))
 
     def list_usage(self, tenant_id: Optional[str], since: str, until: str) -> list:
         with self.lock:

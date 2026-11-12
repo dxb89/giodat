@@ -30,6 +30,21 @@ class UsageService:
         self.repo = repo
         self.clock = clock
 
+    @staticmethod
+    def period_days(period: str) -> tuple[str, str]:
+        """A billing period ('YYYY-MM', a calendar month in UTC) as its first and last day."""
+        first = datetime.strptime(period + "-01", "%Y-%m-%d").date()
+        nxt = (first.replace(day=28) + timedelta(days=4)).replace(day=1)
+        return first.isoformat(), (nxt - timedelta(days=1)).isoformat()
+
+    def ai_tokens(self, tenant_id: str, period: str) -> dict[str, tuple[int, int]]:
+        """The AI meters so far: model -> (input, output) tokens in the billing period."""
+        return self.repo.list_ai_tokens(tenant_id, *self.period_days(period))
+
+    def seats(self, tenant_id: str, period: str) -> list[str]:
+        """The seats so far: the tenant's users who acted in the billing period."""
+        return self.repo.list_seats(tenant_id, period)
+
     def today(self) -> date:
         return datetime.fromtimestamp(self.clock(), tz=timezone.utc).date()
 

@@ -111,7 +111,7 @@ class AskService:
         grounded = bool(citations)
         if degraded is None:   # one outcome per request: a degraded answer counted as fallback_* already
             ASK_REQUESTS.inc(outcome="answered" if grounded else "ungrounded")
-        self._audit(user, question, len(sources), grounded, result.input_tokens + result.output_tokens)
+        self._audit(user, question, len(sources), grounded, result)
         # `answer` is plain text: clients must render it as text, never HTML
         return {"question": question, "answer": answer, "citations": citations,
                 "grounded": grounded, "model": result.model, "degraded": degraded}
@@ -144,8 +144,16 @@ class AskService:
         cleaned = CITE.sub(keep, text)
         return re.sub(r"[ \t]{2,}", " ", cleaned).strip(), cited
 
-    def _audit(self, user: User, question: str, sources: int, grounded: bool, tokens: int = 0) -> None:
-        if self.audit is not None:
-            # tokens feed per-tenant usage (tenant_usage_daily.llm_tokens)
-            self.audit.record(user, "ask", question=question[:200], sources=sources, grounded=grounded,
-                              tokens=tokens)
+    def _audit(self, user: User, question: str, sources: int, grounded: bool,
+               result: Optional[LLMResult] = None) -> None:
+        if self.audit is None:
+            return
+        # tokens feed per-tenant usage (tenant_usage_daily.llm_tokens) and, by model with input and output apart,
+        # the AI meters billing reads (tenant_usage_tokens). A degraded answer used no model: no tokens, no model
+        q = question[:200]
+        if result is not None and (result.input_tokens or result.output_tokens):
+            self.audit.record(user, "ask", question=q, sources=sources, grounded=grounded,
+                              tokens=result.input_tokens + result.output_tokens, input_tokens=result.input_tokens,
+                              output_tokens=result.output_tokens, model=result.model)
+        else:
+            self.audit.record(user, "ask", question=q, sources=sources, grounded=grounded, tokens=0)
