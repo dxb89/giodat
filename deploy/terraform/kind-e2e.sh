@@ -1,6 +1,7 @@
 #!/bin/sh
 # The stack tests against the kind lab (`make kind-e2e`): compose's ports forwarded to the cluster's services (the web
 # apps' origins are baked in as localhost), the dev JWT key from OpenBao; the forwards stop however the run ends.
+# Arguments: other make targets to run the same way instead (search-eval, load-probe).
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
@@ -18,8 +19,9 @@ i=0; until curl -s -m 3 localhost:8000/readyz | grep -q '"status":"ok"'; do
 . ~/.config/giodat/openbao/env
 E2E_JWT_SECRET=$(docker exec -e BAO_TOKEN giodat-openbao-openbao-1 bao kv get -mount=giodat -field=jwt-secret api-auth)
 export E2E_JWT_SECRET
+# load-probe needs the APIs' own LLM budget (compose's comes from `docker compose exec`)
+LLM_TIMEOUT_S=$(kubectl --context kind-lab -n giodat exec deploy/api -- printenv LLM_TIMEOUT_S 2>/dev/null || echo 30)
+export LLM_TIMEOUT_S
 status=0
-make e2e || status=1
-make web-e2e || status=1
-make admin-e2e || status=1
+for t in ${*:-e2e web-e2e admin-e2e}; do make "$t" || status=1; done
 exit $status

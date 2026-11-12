@@ -28,3 +28,12 @@ variable "llm_ca_cert" {
   type        = string
   default     = "~/.config/giodat/llm/tls/ca.crt"
 }
+
+variable "sso" {
+  description = <<-EOT
+    Sign-in through the identity provider outside the cluster (deploy/oidc, DESIGN_LOG 57) instead of the dev login.
+    The stack tests sign in with the dev login: they need false. `deploy/terraform/kind-oidc-refresh-check.sh` needs true.
+  EOT
+  type        = bool
+  default     = false
+}

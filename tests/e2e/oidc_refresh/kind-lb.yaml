@@ -1,0 +1,54 @@
+# make kind-oidc-refresh-check: two web pods behind a round-robin balancer (as compose's nginx.conf here), for the run
+# only. The headless Service gives nginx both pods' addresses (it resolves them at start: the pods first).
+apiVersion: v1
+kind: Service
+metadata: {name: web-instances, namespace: giodat}
+spec:
+  clusterIP: None
+  selector: {app: web}
+  ports: [{port: 3001, targetPort: 3001}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: web-lb, namespace: giodat}
+data:
+  default.conf: |
+    upstream web_instances {
+        zone web_instances 64k;
+        server web-instances.giodat.svc.cluster.local:3001;   # both pods' addresses
+    }
+    server {
+        listen 3001;
+        location / {
+            proxy_pass http://web_instances;
+            proxy_set_header Host $host:3001;
+            proxy_set_header X-Forwarded-For $remote_addr;
+            proxy_set_header X-Forwarded-Proto http;
+            add_header X-Upstream $upstream_addr always;   # which pod answered: the check wants both
+        }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: web-lb, namespace: giodat}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: web-lb}}
+  template:
+    metadata: {labels: {app: web-lb}}
+    spec:
+      securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true}
+      containers:
+        - name: nginx
+          image: nginxinc/nginx-unprivileged:1.29.3-alpine@sha256:5aea7cc516b419e3526f47dd1531be31a56a046cfe44754d94f9383e13e2ee99
+          ports: [{containerPort: 3001}]
+          volumeMounts: [{name: conf, mountPath: /etc/nginx/conf.d}]
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+      volumes: [{name: conf, configMap: {name: web-lb}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: web-lb, namespace: giodat}
+spec:
+  selector: {app: web-lb}
+  ports: [{port: 3001, targetPort: 3001}]

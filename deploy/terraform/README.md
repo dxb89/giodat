@@ -331,6 +331,17 @@ deploy/llm/setup.sh && . ~/.config/giodat/llm/env && terraform apply     # env: 
 The service runs one answer at a time on this CPU (`ASK_MAX_CONCURRENT=1`, 90 s budget, as compose's local model);
 when it's down or busy, ask quotes the passages instead (degraded, never a 500).
 
+## Sign-in: the dev login, or the IdP outside the cluster (2026-11-12)
+
+`var.sso` (`auth.tf`, DESIGN_LOG 57), off by default (the stack tests use the dev login). With it, every app signs in
+through the mock IdP outside the cluster, as production signs in through a real one:
+
+```bash
+docker compose -f deploy/oidc/docker-compose.yml up -d      # http://oidc.localhost:8090 (browser and pods alike)
+TF_VAR_sso=true terraform apply                              # then: make kind-oidc-refresh-check
+terraform apply                                              # back to the dev login (make kind-e2e)
+```
+
 ## The tools
 
 In `~/.local/bin`, each downloaded as its release file and checked against the publisher's SHA-256 list before

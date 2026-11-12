@@ -1,8 +1,12 @@
-.PHONY: kind-up kind-e2e up down test test-fast lint typecheck check e2e search-eval load-ingest load-probe oidc-refresh-check ollama-seed logs web-test web-e2e admin-e2e alerts-test lock migrate
+.PHONY: kind-up kind-e2e kind-load-ingest kind-oidc-refresh-check up down test test-fast lint typecheck check e2e search-eval load-ingest load-probe oidc-refresh-check ollama-seed logs web-test web-e2e admin-e2e alerts-test lock migrate
 kind-up:       # the dev stack (kind, DESIGN_LOG 56): build, load, clean, apply (asks; AUTO_APPROVE=1 doesn't), roll
 	deploy/terraform/kind-up.sh
-kind-e2e:      # the stack tests against kind, through port-forwards (stopped however it ends)
-	deploy/terraform/kind-e2e.sh
+kind-e2e:      # the stack tests against kind, through port-forwards (stopped however it ends); other targets the same
+	deploy/terraform/kind-e2e.sh $(ARGS)   # way: make kind-e2e ARGS="search-eval load-probe"
+kind-load-ingest:  # load-ingest on kind: compose's load settings in app-config for the run, then back; ~20 min
+	deploy/terraform/kind-load-ingest.sh
+kind-oidc-refresh-check:  # oidc-refresh-check on kind (needs TF_VAR_sso=true applied): two web pods, a balancer; ~4 min
+	deploy/terraform/kind-oidc-refresh-check.sh
 up: lock       # compose: the second stack (its own features, CI, before a release)
 	docker compose up -d --build
 	docker compose restart pgbouncer   # it would keep a recreated Postgres's old address (pgbouncer.ini)
@@ -26,7 +30,7 @@ load-ingest:    # behaviour under load (STATUS): a backlog past STUCK_AFTER_S x 
 	E2E_API_URL=http://localhost:8000 PYTHONPATH=tests/e2e:tests:. uv run python tests/e2e/load_ingest.py
 
 load-probe:     # behaviour under load (STATUS): overloaded search/ask answer 429/503 fast, never 500 or time out; ~2 min
-	LLM_TIMEOUT_S=$$(docker compose exec -T api printenv LLM_TIMEOUT_S 2>/dev/null || echo 30) \
+	LLM_TIMEOUT_S=$${LLM_TIMEOUT_S:-$$(docker compose exec -T api printenv LLM_TIMEOUT_S 2>/dev/null || echo 30)} \
 	  E2E_API_URL=http://localhost:8000 PYTHONPATH=tests/e2e:tests:. uv run python tests/e2e/load_probe.py
 
 oidc-refresh-check:  # two web app instances behind a balancer keep an SSO user signed in (OIDC refresh via Redis); ~4 min

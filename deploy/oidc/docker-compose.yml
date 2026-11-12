@@ -1,0 +1,26 @@
+# The kind lab's identity provider (DESIGN_LOG 57), outside the cluster as a real one is: the same mock as compose's
+# docker-compose.oidc.yml (oidc/config.json: `default` stands in for the customers' IdP, `staff` for the company's).
+# The browser and the pods must call it by the same URL (the issuer in a token is the URL it was asked through):
+# http://oidc.localhost:8090. Browsers send *.localhost to 127.0.0.1 (the published port); on kind's network the
+# alias answers the pods. Plain HTTP as compose's mock: a real IdP is HTTPS with a public certificate.
+#   docker compose -f deploy/oidc/docker-compose.yml up -d      (then TF_VAR_sso=true terraform apply)
+name: giodat-oidc
+
+services:
+  oidc:
+    image: ghcr.io/navikt/mock-oauth2-server:6.1.4@sha256:647dd8c78a54f0e6fcd58d79c884e612f8f998a0662276f3e1db22e464a50192
+    restart: unless-stopped
+    environment:
+      SERVER_PORT: "8090"
+      JSON_CONFIG_PATH: /config/config.json
+    volumes:
+      - ../../oidc/config.json:/config/config.json:ro
+    ports:
+      - "127.0.0.1:8090:8090"
+    networks:
+      kind:
+        aliases: [oidc.localhost]
+
+networks:
+  kind:
+    external: true

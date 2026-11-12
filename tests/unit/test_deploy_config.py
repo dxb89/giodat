@@ -624,3 +624,22 @@ def test_on_kind_only_the_apis_get_the_llm_settings_and_key_and_keep_their_other
     assert all(op["op"] == "add" and op["path"].endswith("/-") for op in ops)
     tf = (ROOT / "deploy/terraform/llm.tf").read_text()
     assert 'target          = { name = "llm-keys" }' in tf and 'name      = "llm"' in tf
+
+
+def test_on_kind_with_sso_each_app_trusts_its_own_issuer_and_the_dev_login_is_off():
+    # invariant 11 on kind (deploy/terraform/auth.tf): the customers' issuer for api, web and admin-web, the staff one
+    # for api-internal and operator-web, whose user ids get their own prefix; with sso no dev login anywhere
+    import re
+    tf = (ROOT / "deploy/terraform/auth.tf").read_text()
+    m = re.search(r"issuer_of = \{([^}]*)\}", tf)
+    assert m
+    issuer = dict(re.findall(r"([\w-]+) = \"(\w+)\"", m.group(1)))
+    assert issuer == {"api": "default", "web": "default", "admin-web": "default",
+                      "api-internal": "staff", "operator-web": "staff"}
+    assert 'local.issuer_of[app] == "staff" ? { JWT_SUBJECT_PREFIX = "staff-" }' in tf
+    assert 'ALLOW_DEV_LOGIN = "false"' in tf and "auth = var.sso ? local.sso : local.dev" in tf
+    lines = issuer
+    # each Deployment reads its own auth ConfigMap, and the base's own values for those settings are removed
+    overlay = (ROOT / "deploy/k8s/overlays/kind/kustomization.yaml").read_text()
+    for app in lines:
+        assert f"configMapRef: {{name: auth-{app}}}" in overlay, app

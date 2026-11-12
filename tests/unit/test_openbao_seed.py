@@ -23,6 +23,9 @@ def test_every_secret_the_chart_reads_is_a_field_the_seed_fills():
     literal |= set(re.findall(r'key = "([\w-]+)", property = "([\w-]+)"', tf))
     # llm.tf reads the chosen backend's key by name; Claude's key is the user's own (never generated)
     literal |= {("llm", "ollama_api_key")}
+    # auth.tf reads each web app's client secret in a loop
+    assert 'for app in ["web", "admin_web", "operator_web"]' in tf and 'key = "oidc", property = app' in tf
+    literal |= {("oidc", app) for app in ("web", "admin_web", "operator_web")}
     assert '"anthropic_api_key"' in tf and "anthropic_api_key" not in seed.layout(["x"], ["y"])["llm"]
     assert literal <= {(p, f) for p, fields in layout.items() for f in fields}
     looped = {"storage", "elasticsearch", "web-auth"}         # read in loops: identities, es users, the three web apps

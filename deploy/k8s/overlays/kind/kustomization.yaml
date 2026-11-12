@@ -152,6 +152,86 @@ patches:
                   - {name: ES_CA_CERT, value: /etc/es-ca/ca.crt}
                 volumeMounts: [{name: es-ca, mountPath: /etc/es-ca, readOnly: true}]
             volumes: [{name: es-ca, secret: {secretName: giodat-es-http-certs-public, items: [{key: ca.crt, path: ca.crt}]}}]
+  # how each app signs people in (deploy/terraform/auth.tf: the dev login, or with var.sso the IdP outside the
+  # cluster): its auth-<app> ConfigMap instead of the base's own values (an `env` entry would win over envFrom)
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: api, namespace: giodat}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: api
+                env:
+                  - {name: JWT_ALGORITHMS, $patch: delete}
+                  - {name: JWT_ISSUER, $patch: delete}
+  - target: {kind: Deployment, name: "^api$"}
+    patch: |-
+      - {op: add, path: /spec/template/spec/containers/0/envFrom/-, value: {configMapRef: {name: auth-api}}}
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: api-internal, namespace: giodat}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: api-internal
+                env:
+                  - {name: JWT_ALGORITHMS, $patch: delete}
+                  - {name: JWT_ISSUER, $patch: delete}
+  - target: {kind: Deployment, name: "^api-internal$"}
+    patch: |-
+      - {op: add, path: /spec/template/spec/containers/0/envFrom/-, value: {configMapRef: {name: auth-api-internal}}}
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: web, namespace: giodat}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: web
+                env:
+                  - {name: ALLOW_DEV_LOGIN, $patch: delete}
+                  - {name: DEV_LOGIN_IN_PRODUCTION_BUILD, $patch: delete}
+  - target: {kind: Deployment, name: "^web$"}
+    patch: |-
+      - {op: add, path: /spec/template/spec/containers/0/envFrom, value: [{configMapRef: {name: auth-web}}]}
+      - {op: add, path: /spec/template/spec/containers/0/env/-, value: {name: OIDC_CLIENT_SECRET, valueFrom: {secretKeyRef: {name: oidc-clients, key: web, optional: true}}}}
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: admin-web, namespace: giodat}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: admin-web
+                env:
+                  - {name: ALLOW_DEV_LOGIN, $patch: delete}
+                  - {name: DEV_LOGIN_IN_PRODUCTION_BUILD, $patch: delete}
+  - target: {kind: Deployment, name: "^admin-web$"}
+    patch: |-
+      - {op: add, path: /spec/template/spec/containers/0/envFrom, value: [{configMapRef: {name: auth-admin-web}}]}
+      - {op: add, path: /spec/template/spec/containers/0/env/-, value: {name: OIDC_CLIENT_SECRET, valueFrom: {secretKeyRef: {name: oidc-clients, key: admin_web, optional: true}}}}
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: operator-web, namespace: giodat}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: operator-web
+                env:
+                  - {name: ALLOW_DEV_LOGIN, $patch: delete}
+                  - {name: DEV_LOGIN_IN_PRODUCTION_BUILD, $patch: delete}
+  - target: {kind: Deployment, name: "^operator-web$"}
+    patch: |-
+      - {op: add, path: /spec/template/spec/containers/0/envFrom, value: [{configMapRef: {name: auth-operator-web}}]}
+      - {op: add, path: /spec/template/spec/containers/0/env/-, value: {name: OIDC_CLIENT_SECRET, valueFrom: {secretKeyRef: {name: oidc-clients, key: operator_web, optional: true}}}}
   # the runbook's tools (base/tools.yaml): the replay's own Kafka user; Redis's URL with its password, like everyone
   - patch: |-
       apiVersion: batch/v1
