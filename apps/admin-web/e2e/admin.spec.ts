@@ -152,4 +152,12 @@ test("billing: a tenant admin sees their period so far; an operator links the te
   await ops.getByRole("link", { name: "Billing", exact: true }).first().click();
   await expect(ops.getByRole("heading", { level: 1 })).toHaveText(`Billing · ${admin.tenant}`);
   await expect(ops.getByText(customer)).toBeVisible();
+
+  await test.step("the overview lists the tenant (not closed yet) and downloads the period as CSV", async () => {
+    const month = new Date().toISOString().slice(0, 7);
+    await ops.goto(`/platform/billing?period=${month}`);
+    await expect(ops.getByRole("row", { name: new RegExp(admin.tenant) })).toContainText("not closed");
+    const [file] = await Promise.all([ops.waitForEvent("download"), ops.getByRole("link", { name: "Download CSV" }).click()]);
+    expect(file.suggestedFilename()).toBe(`billing-${month}.csv`);
+  });
 });

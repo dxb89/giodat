@@ -505,3 +505,6 @@ def test_billing_over_http_for_tenant_admins_and_operators(c, settings):
     assert view["billing_customer_id"] == "cus_1" and len(view["period"]["adjustments"]) == 1
     rows = ops.get("/v1/platform/billing", params={"period": period}).json()["tenants"]
     assert any(t["tenant_id"] == "acme" and t["linked"] for t in rows)
+    export = ops.get("/v1/platform/billing/export", params={"period": period}).json()
+    assert export["csv"].startswith("tenant_id,billing_customer_id,") and "duplicate account" in export["csv"]
+    assert tenant_admin.get("/v1/platform/billing/export", params={"period": period}).status_code == 403

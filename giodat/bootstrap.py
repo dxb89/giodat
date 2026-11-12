@@ -310,11 +310,9 @@ class Container:
     def billing_provider(self):
         """Where closed periods are pushed (BILLING_PROVIDER): none, or the file stand-in."""
         s = self.settings
-        if s.billing_provider == "file":
+        if s.billing_provider == "file":   # Settings refuses any other name
             from .adapters.billing_file import FileBillingProvider
             return FileBillingProvider(s.billing_export_path)
-        if s.billing_provider:
-            raise ValueError(f"BILLING_PROVIDER: unknown provider {s.billing_provider!r} (\"\" or \"file\")")
         return None
 
     @cached_property

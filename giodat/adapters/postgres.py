@@ -678,11 +678,13 @@ class PostgresRepo:
                 "sum((details->>'output_tokens')::bigint) FROM audit_events "
                 "WHERE action = %s AND details ? 'model' AND created_at >= %s AND created_at < %s "
                 "GROUP BY tenant_id, details->>'model'", (day, LLM_TOKENS_ACTION, start, end))
-            # seats: the tenant's own users who acted (never `system` or an operator acting in it)
+            # seats: the tenant's own users who acted (never `system` or an operator acting in it); a purged user by
+            # their erased seat (migration 019), never their id again: even if reactivated (their old audit rows
+            # would bring the id back), so a purge is for good as far as billing goes
             conn.execute(
-                "INSERT INTO tenant_seats (tenant_id, period, user_id) SELECT DISTINCT a.tenant_id, %s, a.actor_id "
+                "INSERT INTO tenant_seats (tenant_id, period, user_id, erased_on) "
+                "SELECT DISTINCT a.tenant_id, %s, coalesce(u.erased_seat, a.actor_id), u.seats_erased_on "
                 "FROM audit_events a JOIN users u ON u.user_id = a.actor_id AND u.tenant_id = a.tenant_id "
-                "AND u.purge_requested_at IS NULL "      # a purged user's seat is a placeholder: never their id again
                 "WHERE a.created_at >= %s AND a.created_at < %s ON CONFLICT DO NOTHING",
                 (day.strftime("%Y-%m"), start, end))
         return n
@@ -741,10 +743,17 @@ class PostgresRepo:
 
     def erase_seats(self, user_id: str, on: str) -> int:
         with self.pool.connection() as conn, conn.transaction():
-            n = conn.execute("UPDATE tenant_seats SET user_id = 'erased-' || gen_random_uuid(), erased_on = %s "
-                             "WHERE user_id = %s AND erased_on IS NULL", (on, user_id)).rowcount
+            row = conn.execute("UPDATE users SET erased_seat = coalesce(erased_seat, 'erased-' || gen_random_uuid()), "
+                               "seats_erased_on = coalesce(seats_erased_on, %s) WHERE user_id = %s "
+                               "RETURNING erased_seat, seats_erased_on", (on, user_id)).fetchone()
+            if row is None:
+                return 0
+            n = conn.execute("WITH gone AS (DELETE FROM tenant_seats WHERE user_id = %s RETURNING tenant_id, period) "
+                             "INSERT INTO tenant_seats (tenant_id, period, user_id, erased_on) "
+                             "SELECT tenant_id, period, %s, %s FROM gone ON CONFLICT DO NOTHING",
+                             (user_id, row[0], row[1])).rowcount
             n += conn.execute("UPDATE billing_period_seats SET user_id = NULL, erased_on = %s WHERE user_id = %s",
-                              (on, user_id)).rowcount
+                              (row[1], user_id)).rowcount
         return n
 
     def add_adjustment(self, adjustment: Adjustment) -> None:

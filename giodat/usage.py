@@ -17,7 +17,7 @@ import time
 from datetime import date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Callable, Optional
 
-from .domain import COUNTERS, SNAPSHOTS, ValidationError, seat_label
+from .domain import COUNTERS, SNAPSHOTS, ValidationError, period_bounds, seat_label
 
 if TYPE_CHECKING:  # for annotations only
     from .ports import AdminRepo
@@ -33,8 +33,7 @@ class UsageService:
     @staticmethod
     def period_days(period: str) -> tuple[str, str]:
         """A billing period ('YYYY-MM', a calendar month in UTC) as its first and last day."""
-        first = datetime.strptime(period + "-01", "%Y-%m-%d").date()
-        nxt = (first.replace(day=28) + timedelta(days=4)).replace(day=1)
+        first, nxt = period_bounds(period)
         return first.isoformat(), (nxt - timedelta(days=1)).isoformat()
 
     def ai_tokens(self, tenant_id: str, period: str) -> dict[str, tuple[int, int]]:

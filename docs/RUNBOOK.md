@@ -224,7 +224,7 @@ expected from the outbox, so investigate it as an attack.
 
 `BillingPushBehind`: a closed period of a linked tenant has waited over a day (DESIGN_LOG 53). Housekeeping retries
 every run, so once the cause is gone it catches up on its own; nothing is lost meanwhile (the closed rows are the
-queue). Check housekeeping's `billing: push of <tenant> <period> failed` warnings and
+queue). Check housekeeping's `billing: push failed` warnings (with `tenant_id` and `period`) and
 `giodat_billing_push_failed_total`: the provider down, refusing (a wrong `billing_customer_id`: an operator fixes it on
 the tenant), or `BILLING_PROVIDER` empty on housekeeping. A retry can't bill twice: every report carries
 `<tenant>:<period>:<meter>` as its idempotency key. Never re-open or edit a closed period to fix a push; a wrong number

@@ -9,11 +9,12 @@ import type { BillingView } from "@giodat/shared/types";
 export function BillingPanel({ view, base }: { view: BillingView; base: string }) {
   const p = view.period;
   const models = Object.entries(p.ai_tokens);
+  const operator = p.pushed !== undefined; // the API sends the sent status to operators only
   return (
     <>
       <p className="muted">
         Billing period <strong>{p.period}</strong> (UTC month) ·{" "}
-        {p.closed ? (p.pushed ? "closed, sent to billing" : "closed, not sent yet") : "open: so far"}
+        {!p.closed ? "open: so far" : p.pushed === undefined ? "closed" : p.pushed ? "closed, sent to billing" : "closed, not sent yet"}
       </p>
       <section className="stats">
         <StatCard label="Seats" value={formatNumber(p.seats)} hint="users who acted this period" />
@@ -38,7 +39,7 @@ export function BillingPanel({ view, base }: { view: BillingView; base: string }
             <thead><tr><th>Meter</th><th>Amount</th><th>Reason</th><th>By</th></tr></thead>
             <tbody>
               {p.adjustments.map((a, i) => (
-                <tr key={i}><td>{a.meter}</td><td>{a.amount}</td><td>{a.reason}</td><td>{a.actor_id}</td></tr>
+                <tr key={i}><td>{a.meter}</td><td>{a.amount}</td><td>{a.reason}</td><td>{a.actor_id ?? "an operator"}</td></tr>
               ))}
             </tbody>
           </table>
@@ -49,12 +50,13 @@ export function BillingPanel({ view, base }: { view: BillingView; base: string }
         <h2>Closed periods</h2>
         {view.closed_periods.length ? (
           <table>
-            <thead><tr><th>Period</th><th>Seats</th><th>Storage (GB-months)</th><th>Sent</th></tr></thead>
+            <thead><tr><th>Period</th><th>Seats</th><th>Storage (GB-months)</th>{operator ? <th>Sent</th> : null}</tr></thead>
             <tbody>
               {view.closed_periods.map((c) => (
                 <tr key={c.period}>
                   <td><Link href={`${base}?period=${encodeURIComponent(c.period)}`}>{c.period}</Link></td>
-                  <td>{formatNumber(c.seats)}</td><td>{c.storage_gb_months}</td><td>{c.pushed ? "yes" : "not yet"}</td>
+                  <td>{formatNumber(c.seats)}</td><td>{c.storage_gb_months}</td>
+                  {operator ? <td>{c.pushed ? "yes" : "not yet"}</td> : null}
                 </tr>
               ))}
             </tbody>

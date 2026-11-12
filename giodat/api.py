@@ -614,6 +614,12 @@ def create_app(container: Container) -> FastAPI:
                              user: User = Depends(rate_limit("read")), c: Container = Depends(get_container)):
             return c.billing.overview(ident(request), period)
 
+        @app.get("/v1/platform/billing/export", tags=["platform"], responses=ERRORS,
+                 summary="A period's closed meters and adjustments for every tenant, as CSV text")
+        def platform_billing_export(request: Request, period: str = Query(..., max_length=7),
+                                    user: User = Depends(rate_limit("read")), c: Container = Depends(get_container)):
+            return c.billing.export(ident(request), period)
+
         @app.get("/v1/platform/tenants/{tenant_id}/billing", tags=["platform"], responses=ERRORS)
         def platform_tenant_billing(request: Request, tenant_id: str = TenantId,
                                     period: Optional[str] = Query(default=None, max_length=7),

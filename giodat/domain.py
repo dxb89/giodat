@@ -10,7 +10,7 @@ import unicodedata
 import uuid
 import zipfile
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
 from typing import Callable, Optional, TypeVar
@@ -508,6 +508,12 @@ def parse_period(value: object) -> str:
     if not isinstance(value, str) or not _PERIOD.fullmatch(value):
         raise ValidationError("period must be a month written YYYY-MM")
     return value
+
+
+def period_bounds(period: str) -> tuple[date, date]:
+    """A billing period's first day and the first day of the next one."""
+    first = datetime.strptime(period + "-01", "%Y-%m-%d").date()
+    return first, (first.replace(day=28) + timedelta(days=4)).replace(day=1)
 
 
 @dataclass

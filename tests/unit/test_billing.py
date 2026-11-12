@@ -81,6 +81,17 @@ def test_the_previous_period_closes_only_three_days_after_it_ends(c):
     assert c.billing.close_due() == 0                         # once
 
 
+def test_months_whose_close_was_missed_close_later_oldest_first(c):
+    # housekeeping down from 4 December to 9 February: November was never closed on time; neither month is lost
+    c.identity.resolve(ALICE)                                              # acme exists from November
+    c.billing.first_period = "2026-11"
+    c.billing.clock = lambda: ts("2027-02-09", 12)
+    assert c.billing.close_due() == 3                                      # November, December, January
+    assert all(c.billing.period("acme", p)["closed"] for p in ("2026-11", "2026-12", "2027-01"))
+    assert c.billing.period("acme", "2026-10")["closed"] is False         # before the first billed period
+    assert c.billing.close_due() == 0
+
+
 def test_a_period_is_a_calendar_month_written_yyyy_mm(c):
     from giodat.domain import ValidationError
     for bad in ("2026-13", "2026-1", "26-11", "2026-11-01", "", "../x"):
@@ -123,6 +134,24 @@ def test_a_purged_users_seats_become_an_erased_user_and_every_count_stays(c):
     assert [s for s in closed["seat_list"] if s.startswith("an erased user (purged on ")] != []
     # the open view of the same period (another tenant's view of "so far" uses the rollup set): no id either
     assert "bob" not in c.usage.seats("acme", period) and len(c.usage.seats("acme", period)) == 2
+
+
+
+def test_a_user_purged_before_the_rollup_still_has_their_seat_as_an_erased_user_and_only_once(c):
+    # they acted, then their purge finished within the hour, before the rollup counted the day: the seat must still
+    # count (as the placeholder), and every later rollup of that day must neither add a second one nor bring the id back
+    c.identity.resolve(ALICE)
+    c.identity.resolve(BOB)
+    c.search.search(ALICE, "a")
+    c.search.search(BOB, "b")
+    c.admin.clock = lambda: 1_700_000_000.0                  # 2023-11-14 (UTC): the erase date comes from the clock
+    c.admin.purge_user("bob")
+    from helpers import drain
+    drain(c)
+    period = c.usage.today().strftime("%Y-%m")
+    for _ in range(2):
+        c.usage.rollup()
+        assert sorted(c.usage.seats("acme", period)) == ["alice", "an erased user (purged on 2023-11-14)"]
 
 
 # ------------------------------------------------------------------ adjustments
@@ -234,6 +263,22 @@ def test_a_tenant_admin_sees_their_own_tenants_billing_and_nobody_elses(c):
         c.billing.tenant_view(bob, period)                           # not a tenant admin
 
 
+def test_a_tenant_admin_sees_no_billing_link_sent_status_or_operator_ids(c):
+    # DESIGN_LOG 53: tenant admins see quantities, seats and adjustments; the provider's side is the operators'
+    period = closed_with_tokens(c)
+    ops, admin = c.identity.resolve(OPS), c.identity.resolve(ALICE)
+    c.platform_admin.update_tenant(ops, "acme", {"billing_customer_id": "cus_hidden"})
+    c.billing.add_adjustment(ops, "acme", period, "seats", "-1", "duplicate account")
+    assert "billing_customer_id" not in c.tenant_admin.overview(admin)["tenant"]
+    assert c.platform_admin.get_tenant(ops, "acme")["tenant"]["billing_customer_id"] == "cus_hidden"
+    view = c.billing.tenant_view(admin, period)
+    assert "pushed" not in view["period"] and all("pushed" not in p for p in view["closed_periods"])
+    (adj,) = view["period"]["adjustments"]
+    assert adj["reason"] == "duplicate account" and "actor_id" not in adj
+    full = c.billing.operator_view(ops, "acme", period)
+    assert "pushed" in full["period"] and full["period"]["adjustments"][0]["actor_id"] == "platform:ops"
+
+
 def test_operators_see_every_tenant_and_each_periods_close_and_push(c):
     from giodat.domain import Forbidden, NotFound
     period = closed_with_tokens(c)
@@ -248,3 +293,32 @@ def test_operators_see_every_tenant_and_each_periods_close_and_push(c):
         c.billing.operator_view(ops, "no-such-tenant", period)
     with pytest.raises(Forbidden):
         c.billing.overview(c.identity.resolve(ALICE), period)        # a tenant admin is no operator
+
+
+def test_the_operator_overview_lists_tenants_not_closed_yet_too(c):
+    period = closed_with_tokens(c)                                         # acme closed
+    c.identity.resolve(User(user_id="zed", tenant_id="newco"))             # a tenant the close didn't see
+    rows = {r["tenant_id"]: r for r in c.billing.overview(c.identity.resolve(OPS), period)["tenants"]}
+    assert rows["acme"]["closed"] is True and rows["acme"]["seats"] == 1
+    assert rows["newco"] == {"tenant_id": "newco", "period": period, "closed": False, "linked": False}
+
+
+def test_operators_download_a_period_as_csv_meters_and_adjustments_and_text_cant_become_a_formula(c):
+    import csv
+    import io
+
+    from giodat.domain import Forbidden
+    period = closed_with_tokens(c)
+    ops = c.identity.resolve(OPS)
+    c.platform_admin.update_tenant(ops, "acme", {"billing_customer_id": "cus_7"})
+    c.billing.add_adjustment(ops, "acme", period, "seats", "-1", "=HYPERLINK(\"http://evil\")")
+    out = c.billing.export(ops, period)
+    assert out["filename"] == f"billing-{period}.csv"
+    rows = list(csv.DictReader(io.StringIO(out["csv"])))
+    frozen = {(r["meter"], r["quantity"]) for r in rows if r["kind"] == "meter"}
+    assert {("seats", "1"), ("ai_input:m1", "10"), ("ai_output:m1", "2")} <= frozen
+    assert {r["billing_customer_id"] for r in rows} == {"cus_7"}
+    (adj,) = [r for r in rows if r["kind"] == "adjustment"]
+    assert adj["quantity"] == "-1.000" and adj["reason"].startswith("'=")   # shown as text, never run
+    with pytest.raises(Forbidden):
+        c.billing.export(c.identity.resolve(ALICE), period)

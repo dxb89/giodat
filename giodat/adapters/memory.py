@@ -206,7 +206,7 @@ class MemoryRepo:
         self.usage: dict = {}
         self.ai_tokens: dict[tuple[str, str, str], tuple[int, int]] = {}   # (tenant, day, model) -> (in, out)
         self.seats: dict[tuple[str, str], set[str]] = {}                   # (tenant, period) -> users who acted
-        self.erased_seats: dict[tuple[str, str], list[str]] = {}           # (tenant, period) -> erased-on days
+        self.erased_seat: dict[str, tuple[str, str]] = {}  # user -> (their erased seat, erased on): users' 019 columns
         self.adjustments: list[Adjustment] = []
         self.billing: dict[tuple[str, str], ClosedPeriod] = {}             # (tenant, period) -> frozen
         self.stage_outages: dict[str, tuple[float, float]] = {}  # stage -> (down_since, seen_at)
@@ -307,9 +307,9 @@ class MemoryRepo:
                     self.ai_tokens[(e.tenant_id, key_day, e.details["model"])] = (
                         i + int(e.details.get("input_tokens", 0)), o + int(e.details.get("output_tokens", 0)))
                 acct = self.accounts.get(e.actor_id)
-                # a user whose purge was requested is no longer counted by id (their seat became a placeholder)
-                if acct is not None and acct.tenant_id == e.tenant_id and acct.purge_requested_at is None:
-                    self.seats.setdefault((e.tenant_id, day.strftime("%Y-%m")), set()).add(e.actor_id)
+                if acct is not None and acct.tenant_id == e.tenant_id:   # a purged user by their erased seat
+                    seat = self.erased_seat.get(e.actor_id, (e.actor_id, ""))[0]
+                    self.seats.setdefault((e.tenant_id, day.strftime("%Y-%m")), set()).add(seat)
             return len(self.tenants)
 
     # ---------------------------------------------------------------- billing
@@ -340,22 +340,27 @@ class MemoryRepo:
 
     def list_seats(self, tenant_id: str, period: str) -> list[tuple[Optional[str], Optional[str]]]:
         with self.lock:
-            named: list[tuple[Optional[str], Optional[str]]] = [
-                (u, None) for u in sorted(self.seats.get((tenant_id, period), set()))]
-            return named + [(None, d) for d in sorted(self.erased_seats.get((tenant_id, period), []))]
+            erased_on = dict(self.erased_seat.values())
+            seats = self.seats.get((tenant_id, period), set())
+            named: list[tuple[Optional[str], Optional[str]]] = [(u, None) for u in sorted(seats - set(erased_on))]
+            return named + [(None, d) for d in sorted(erased_on[s] for s in seats & set(erased_on))]
 
     def erase_seats(self, user_id: str, on: str) -> int:
         with self.lock:
+            if user_id not in self.accounts:
+                return 0
+            seat, day = self.erased_seat.setdefault(user_id, (f"erased-{uuid.uuid4()}", on))
             n = 0
-            for key, users in self.seats.items():
+            for users in self.seats.values():
                 if user_id in users:
                     users.discard(user_id)
-                    self.erased_seats.setdefault(key, []).append(on)
-                    n += 1
+                    if seat not in users:
+                        users.add(seat)
+                        n += 1
             for p in self.billing.values():
                 for i, u in enumerate(p.seat_list):
                     if u == user_id:
-                        p.seat_list[i], p.seat_erased_on[i] = None, on
+                        p.seat_list[i], p.seat_erased_on[i] = None, day
                         n += 1
             return n
 

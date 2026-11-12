@@ -64,7 +64,12 @@ def tenant_public(t: Tenant, used_bytes: Optional[int] = None) -> dict:
             "quota_bytes": t.quota_bytes, "used_bytes": used,
             "used_pct": round(100.0 * used / t.quota_bytes, 2) if t.quota_bytes else None,
             "rate_multiplier": t.rate_multiplier, "keep_versions": t.keep_versions,
-            "created_at": t.created_at, "billing_customer_id": t.billing_customer_id}
+            "created_at": t.created_at}
+
+
+def operator_tenant(t: Tenant) -> dict:
+    """What operators see of a tenant: tenant_public plus its link to the billing provider (DESIGN_LOG 53)."""
+    return {**tenant_public(t), "billing_customer_id": t.billing_customer_id}
 
 
 def account_public(a: Account) -> dict:
@@ -193,7 +198,7 @@ class AdminService:
                                              files_deleted=deleted, shares_revoked=revoked)])
             return
         # their seats keep only the day they were erased: lists keep their length, counts match (DESIGN_LOG 53)
-        self.repo.erase_seats(user_id, time.strftime("%Y-%m-%d", time.gmtime()))
+        self.repo.erase_seats(user_id, time.strftime("%Y-%m-%d", time.gmtime(self.clock())))
         self._audit(account.tenant_id, "admin.user_purge_done", actor, target_user=user_id,
                     files_deleted=deleted, shares_revoked=revoked)
 
@@ -279,14 +284,14 @@ class PlatformAdmin:
         rows = self.repo.list_tenants(q=(q or "").strip() or None, status=status, after=_uncursor(cursor),
                                       limit=limit + 1)
         page = _page(rows, limit, key=lambda t: t.tenant_id)
-        return {"tenants": [tenant_public(t) for t in page["items"]], "next_cursor": page["next_cursor"]}
+        return {"tenants": [operator_tenant(t) for t in page["items"]], "next_cursor": page["next_cursor"]}
 
     def get_tenant(self, ident: Identity, tenant_id: str) -> dict:
         self._check(ident)
         tenant = self.repo.get_tenant(tenant_id)
         if tenant is None:
             raise NotFound("tenant not found")
-        return {"tenant": tenant_public(tenant), "stats": self.repo.tenant_stats(tenant_id)}
+        return {"tenant": operator_tenant(tenant), "stats": self.repo.tenant_stats(tenant_id)}
 
     def update_tenant(self, ident: Identity, tenant_id: str, changes: dict) -> dict:
         self._check(ident)

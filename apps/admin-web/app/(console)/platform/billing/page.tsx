@@ -28,6 +28,9 @@ export default async function BillingOverviewPage({ searchParams }: Props) {
           <h1>Billing · {view.period}</h1>
           <p className="muted">Closed three days after the month ends; sent to billing for linked tenants.</p>
         </div>
+        <div>
+          <a href={`/platform/billing/export?period=${view.period}`} download>Download CSV</a>
+        </div>
       </header>
       <section className="card">
         {view.tenants.length ? (
@@ -37,13 +40,16 @@ export default async function BillingOverviewPage({ searchParams }: Props) {
               {view.tenants.map((t) => (
                 <tr key={t.tenant_id}>
                   <td><Link href={`/platform/${encodeURIComponent(t.tenant_id)}/billing?period=${view.period}`}>{t.tenant_id}</Link></td>
-                  <td>{formatNumber(t.seats)}</td><td>{t.storage_gb_months}</td>
-                  <td>{t.linked ? "yes" : "no"}</td><td>{t.pushed ? "yes" : t.linked ? "pending" : "—"}</td>
+                  {t.closed ? (
+                    <><td>{formatNumber(t.seats)}</td><td>{t.storage_gb_months}</td></>
+                  ) : <td colSpan={2} className="muted">not closed</td>}
+                  <td>{t.linked ? "yes" : "no"}</td>
+                  <td>{t.closed && t.pushed ? "yes" : t.closed && t.linked ? "pending" : "—"}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-        ) : <p className="muted">Not closed yet (or nothing to bill).</p>}
+        ) : <p className="muted">No tenants in this period.</p>}
       </section>
     </>
   );

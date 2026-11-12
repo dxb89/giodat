@@ -255,11 +255,12 @@ def test_pipeline_survives_an_elasticsearch_outage(c):
 # ------------------------------------------------------------------ settings
 @pytest.mark.parametrize("bad, match", [
     ({"llm_backend": "gpt"}, "LLM_BACKEND"),
+    ({"billing_provider": "stripe"}, "BILLING_PROVIDER"),
     ({"llm_backend": "ollama", "ollama_url": "ollama:11434"}, "OLLAMA_URL"),
     ({"llm_backend": "ollama", "ollama_model": ""}, "OLLAMA_MODEL"),
     ({"llm_backend": "anthropic", "anthropic_api_key": ""}, "ANTHROPIC_API_KEY"),
 ])
-def test_an_unusable_llm_setting_stops_the_process_at_start(bad, match):
+def test_an_unusable_llm_or_billing_setting_stops_the_process_at_start(bad, match):
     # not at the first question: that request would end in a 500
     with pytest.raises(ValueError, match=match):
         Settings(**bad)

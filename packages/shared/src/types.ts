@@ -13,7 +13,7 @@ export type Tenant = {
   rate_multiplier: number;
   keep_versions: number;
   created_at: number;
-  billing_customer_id: string | null;
+  billing_customer_id?: string | null; // operators only
 };
 
 export type TenantStats = {
@@ -176,7 +176,7 @@ export type BillingAdjustment = {
   meter: string;
   amount: string;
   reason: string;
-  actor_id: string;
+  actor_id?: string; // operators only
   created_at: number;
 };
 
@@ -189,17 +189,18 @@ export type BillingPeriod = {
   seat_list: string[];
   storage_gb_months: string;
   ai_tokens: AiTokens;
-  pushed: boolean;
+  pushed?: boolean; // operators only
   adjustments: BillingAdjustment[];
 };
 
 export type BillingSummary = {
   period: string;
+  closed: true;
   closed_at: number;
   seats: number;
   storage_gb_months: string;
   ai_tokens: AiTokens;
-  pushed: boolean;
+  pushed?: boolean; // operators only
 };
 
 export type BillingView = {
@@ -209,8 +210,10 @@ export type BillingView = {
   billing_customer_id?: string | null;
 };
 
+export type BillingExport = { filename: string; csv: string };
+
 export type BillingOverview = {
   period: string;
-  tenants: (BillingSummary & { tenant_id: string; linked: boolean })[];
+  tenants: ((BillingSummary | { period: string; closed: false }) & { tenant_id: string; linked: boolean })[];
 };
 

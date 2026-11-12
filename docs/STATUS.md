@@ -196,10 +196,17 @@ version); there is no "unlimited" value.
   (fine); a no-JS form POST redirecting to the IdP would be blocked. Exact-version images without a digest (TEI,
   Jaeger, Elasticsearch, the exporter) are pinned by version only. On this machine, container starts sometimes fail
   once with "unable to create session key: disk quota exceeded" (the kernel's per-user key quota under rootless
-  Docker; the retry succeeds; raising `kernel.keys.maxkeys` is a host change, not made).
-- **Usage metering for billing** (planned, DESIGN_LOG 53; GLOSSARY "Billing"): the token split on every ask (input,
-  output, model), the close and its frozen records, adjustments, seat lists with the purge placeholder, the push
-  port with a file-writing fake, the console pages for tenant admins and operators, the alert for an unsent push.
+  Docker, 200 keys, one per container; raising `kernel.keys.maxkeys` is a host change, not made). With compose and
+  kind both up the quota is full and retries don't help (2026-11-12, kind's migrate Job): `docker compose stop` frees
+  it.
+- **Usage metering for billing** (DESIGN_LOG 53; GLOSSARY "Billing"): built 2026-11-12 (steps 1-5 and the review
+  follow-up): AI tokens per model and seats rolled up daily, the close (catching up missed months), adjustments, the
+  purged-user placeholder, retention, the push (closed rows as the queue; the `file` provider stands in), the API,
+  the console pages and the CSV download, the `BillingPushBehind` alert. Verified on compose and, for steps 1-5, on
+  kind (2026-11-12: migrations 016-018 applied, `make e2e` 31, `make web-e2e` 13, `make admin-e2e` 6). Open: the
+  follow-up (migration 019) on kind; the first real close runs on 4 December, and until then adjustments, the push
+  and the download have no stack test (closing a month on a stack freezes it for good); a real billing provider
+  (one adapter behind `BillingProvider`).
 - **Runbook gaps** (`docs/RUNBOOK.md` "Gaps"): no orphaned-object sweep, no retry-a-failed-file or DLQ-replay command.
 - **Search quality:** `make search-eval` (12 docs EN/DE, 22 queries). Baseline 2026-11-03, hit@1 keyword 55% / vector
   86% / hybrid 82%; cross-lingual 0 / 50 / 50%. Open: hybrid trails vector alone (RRF gives a wrong keyword match
@@ -233,7 +240,7 @@ partitions, DESIGN_LOG 46; 6: PgBouncer and replica reads, 47; 7: DESIGN_LOG 36-
 ### Ideas, and decided against
 
 - Not built yet: in-browser PDF preview; connectors (Drive/SharePoint/Slack), share links, groups/teams, SCIM,
-  retention/legal hold, PII detection, webhooks/API keys, reranker. (Usage metering: planned, Tasks.)
+  retention/legal hold, PII detection, webhooks/API keys, reranker.
 - Decided against for now: upload notifications over SSE. Polling is per tab, only while uploads process,
   batched (≤100 ids) and backs off 1.5→10 s; SSE would need Postgres NOTIFY, an async streaming API endpoint,
   a Next relay and a fallback. Revisit only if real polling load shows up.

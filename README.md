@@ -347,19 +347,22 @@ A billing period is a calendar month (UTC). Three days after it ends (late rollu
 month, decimal GB-months, 3 decimals) and AI tokens per model, input and output apart, are frozen in `billing_periods`
 (migration `017`). A closed period is never recomputed, and the services' database role can't change its numbers.
 Until then a period shows its meters so far. Nothing closes until `BILLING_FIRST_PERIOD` is set, and never a month
-before it. A correction to a closed period is an **adjustment**: recorded by an operator with a reason (a
+before it; a month whose close housekeeping missed (it was down) closes on its next run, oldest first. A correction to a closed period is an **adjustment**: recorded by an operator with a reason (a
 signed amount on one meter: `seats`, `storage`, `ai_input:<model>`, `ai_output:<model>`), audited in the tenant, never
 an edit of the frozen numbers; operators apply it at the provider by hand for now. A **purged user**'s seats keep only
-when they were erased ("an erased user (purged on <date>)"): lists keep their length and the counts still match.
+when they were erased ("an erased user (purged on <date>)"): lists keep their length and the counts still match, a
+day they acted on still counts them once (migration `019`: the user's erased seat), and their id never comes back.
 Closed periods and their adjustments are kept `BILLING_RETENTION_S` (10 years), then removed by housekeeping.
 Housekeeping then **pushes** each closed period of a tenant linked to a billing customer (`billing_customer_id`, set
 by operators on the tenant) to the provider (`BILLING_PROVIDER`): one report per meter, keyed
 `<tenant>:<period>:<meter>` so a retry is a no-op there, then marks it sent; a failure is retried on the next run
 (`giodat_billing_push_failed_total`, `giodat_billing_unpushed_oldest_seconds`). An unlinked tenant is metered and
 closed, never pushed. Tenant admins see their own tenant (`GET /v1/admin/billing?period=`, the console's Billing page):
-quantities, seats and adjustments, no prices. Operators see every tenant (`GET /v1/platform/billing?period=`,
-`GET /v1/platform/tenants/{id}/billing`) and record adjustments
-(`POST /v1/platform/tenants/{id}/billing/adjustments`), on the operator console's Billing pages.
+quantities, seats and adjustments; no prices, customer link, sent status or operator ids. Operators see every tenant
+of a period, closed or not (`GET /v1/platform/billing?period=`, `GET /v1/platform/tenants/{id}/billing`), download a
+period as CSV (`GET /v1/platform/billing/export?period=`: frozen meters and adjustments per tenant, text cells
+neutralised against spreadsheet formulas) and record adjustments (`POST /v1/platform/tenants/{id}/billing/adjustments`),
+on the operator console's Billing pages.
 
 ### Rate limits
 

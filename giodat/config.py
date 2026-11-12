@@ -321,6 +321,8 @@ class Settings:
             raise ValueError("OLLAMA_URL must be the Ollama server's http(s) URL for LLM_BACKEND=ollama")
         if self.llm_backend == "ollama" and not self.ollama_model:
             raise ValueError("OLLAMA_MODEL is required for LLM_BACKEND=ollama")
+        if self.billing_provider not in ("", "file"):
+            raise ValueError(f"BILLING_PROVIDER {self.billing_provider!r}: empty (none) or file")
         if bool(self.es_username) != bool(self.es_password):
             raise ValueError("ES_USERNAME and ES_PASSWORD go together: set both or neither")
         if self.es_ca_cert and not os.path.isfile(self.es_ca_cert):

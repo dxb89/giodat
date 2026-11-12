@@ -191,10 +191,11 @@ INDEX_CHUNKS_UNEMBEDDED = Counter("giodat_index_chunks_unembedded_total",
 UPLOAD_REJECTED = Counter("giodat_upload_rejected_total", "Uploads rejected at completion", ["reason"])
 SCAN_REJECTED = Counter("giodat_scan_rejected_total", "Versions the scan stage rejected (malware is alerted on)",
                         ["reason"])
-# a deletion or purge message Postgres doesn't back (nothing ended, nothing requested): forged, or a bug. Alerted on
+# billing's push to the provider (DESIGN_LOG 53): the oldest wait is alerted on (BillingPushBehind)
 BILLING_UNPUSHED_OLDEST = Gauge("giodat_billing_unpushed_oldest_seconds",
                                 "Age of the oldest closed billing period of a linked tenant not yet pushed", [])
 BILLING_PUSH_FAILED = Counter("giodat_billing_push_failed_total", "Billing pushes the provider didn't take", [])
+# a deletion or purge message Postgres doesn't back (nothing ended, nothing requested): forged, or a bug. Alerted on
 DELETIONS_REFUSED = Counter("giodat_deleter_refused_total", "Deletion/purge messages the deleter refused", ["kind"])
 
 
