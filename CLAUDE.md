@@ -26,10 +26,14 @@ make lint && make typecheck                  # ruff + ty; make check = both + te
 make web-test                                # TypeScript: npm test + typecheck + lint, all workspaces
 GIODAT_TEST_BACKENDS=memory uv run pytest tests/unit tests/integration   # fast, memory only: not enough for repo changes
 
-# the stack (Docker)
-make up                                      # build + start; the migrate service runs first. Rebuild after any code or
-                                             # compose change: the stack tests below run against the built images
-make e2e                                     # API end-to-end tests (needs the stack)
+# the stacks. Kind is the dev stack (closest to production: TLS, operators, OpenBao, NetworkPolicies, monitoring):
+# verify changes there first. Compose is the second: when a change touches compose or its own features (load-ingest,
+# the OIDC mock, CI's e2e.yml), and before a release. One at a time: the kernel's key quota can't hold both.
+make kind-up                                 # build, load, clean, terraform apply (AUTO_APPROVE=1: no prompt), roll
+make kind-e2e                                # the three suites below against kind, through port-forwards
+make up                                      # compose: build + start; the migrate service runs first. Rebuild after any
+                                             # code or compose change: the stack tests below run against the built images
+make e2e                                     # API end-to-end tests (needs a stack: compose, or kind via kind-e2e)
 make web-e2e / make admin-e2e                # Playwright: user app / admin consoles (needs the stack)
 make search-eval                             # search quality, keyword vs vector vs hybrid (needs the stack; not a test)
 make load-ingest                             # behaviour under load: a long backlog ends with every file ready (~20 min)
@@ -415,7 +419,8 @@ number of security findings.
 - Test names state the behaviour (`test_a_file_that_fails_every_time_ends_failed_even_during_a_backlog`), so a
   failure explains itself.
 - Commit messages say what changed, why, and a "Verified:" line with what actually ran (suites, stack tests, a
-  reproduction). When images changed, commit only after the stack tests passed on the rebuilt stack.
+  reproduction). When images changed, commit only after the stack tests passed on the rebuilt stack: kind
+  (`make kind-up`, `make kind-e2e`), and compose too when the change touches it or its own features.
 - **Reviews for code commits** (docs-only commits skip them): run `ponytail-review` on the uncommitted change and
   fix or answer its findings before committing; after committing, run `mattpocock-skills:code-review` against the
   commit before the change (CLAUDE.md is the standard; the spec is the request or its STATUS.md task) and fix its
@@ -438,7 +443,7 @@ ask before testing at a new kind of seam: a new area or subpackage, an app's fir
   service method returns).
 - **Config and structure** → static tests: `test_deploy_config.py` (compose, `s3.json`), `test_layers.py` (imports),
   `test_ts_sync.py` (Python and TypeScript agree), `test_docs.py` (the README documents every setting). **Stack** → `tests/e2e` (`make e2e`), browser → `make web-e2e` /
-  `make admin-e2e`; alerts → `make alerts-test`. `make search-eval` measures quality; it isn't a test.
+  `make admin-e2e`, on kind first (`make kind-e2e`); alerts → `make alerts-test`. `make search-eval` measures quality; it isn't a test.
 - **TypeScript:** `packages/shared` holds code that is framework-free (no React/Next) and knows nothing app-specific
   (no app routes, components or server actions), whether one app uses it today or more; it's tested there with
   `tsx --test`. Other logic stays in its app and is tested there (add a `tsx --test` script to the app with its

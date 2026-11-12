@@ -1,5 +1,9 @@
-.PHONY: up down test test-fast lint typecheck check e2e search-eval load-ingest load-probe oidc-refresh-check ollama-seed logs web-test web-e2e admin-e2e alerts-test lock migrate
-up: lock
+.PHONY: kind-up kind-e2e up down test test-fast lint typecheck check e2e search-eval load-ingest load-probe oidc-refresh-check ollama-seed logs web-test web-e2e admin-e2e alerts-test lock migrate
+kind-up:       # the dev stack (kind, DESIGN_LOG 56): build, load, clean, apply (asks; AUTO_APPROVE=1 doesn't), roll
+	deploy/terraform/kind-up.sh
+kind-e2e:      # the stack tests against kind, through port-forwards (stopped however it ends)
+	deploy/terraform/kind-e2e.sh
+up: lock       # compose: the second stack (its own features, CI, before a release)
 	docker compose up -d --build
 	docker compose restart pgbouncer   # it would keep a recreated Postgres's old address (pgbouncer.ini)
 down:

@@ -1,0 +1,37 @@
+#!/bin/sh
+# The kind lab as the dev stack (`make kind-up`): build the images, load them, clean the nodes, apply, roll the app.
+# Needs OpenBao unsealed and the outside stores up (README "On another computer"); compose stopped (the kernel's key
+# quota can't hold both). Terraform asks before applying; AUTO_APPROVE=1 doesn't.
+set -eu
+root=$(cd "$(dirname "$0")/../.." && pwd)
+cd "$root"
+. ~/.config/giodat/openbao/env
+. ~/.config/giodat/tfstate/env
+[ -f ~/.config/giodat/llm/env ] && . ~/.config/giodat/llm/env   # llm_backend=ollama, if deploy/llm is set up
+# the images: the app's, and compose's builds of the web apps (their NEXT_PUBLIC_* are build args) and the adapter
+docker build -q -t giodat:dev . >/dev/null
+docker compose build -q web admin-web s3-event-adapter
+docker tag giodat-dev-web:latest giodat-web:dev
+docker tag giodat-dev-admin-web:latest giodat-admin-web:dev
+docker tag giodat-dev-s3-event-adapter:latest giodat-adapter:dev
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+for i in giodat:dev giodat-web:dev giodat-admin-web:dev giodat-adapter:dev; do
+  docker save --platform linux/amd64 -o "$tmp/img.tar" "$i" && kind load image-archive --name lab "$tmp/img.tar" >/dev/null
+done
+# each node keeps every image it replaced (README step 2): drop those no current image shares, and the build cache
+for n in $(kind get nodes --name lab); do docker exec -i "$n" sh -s <<'SH'
+ctr -n k8s.io images ls | awk 'NR>1 {print $1, $3}' > /root/imgs
+awk '$1 !~ /^(docker\.io\/library\/)?import-/ {print $2}' /root/imgs | sort -u > /root/kept
+awk '$1 ~ /^(docker\.io\/library\/)?import-/ {print $2, $1}' /root/imgs | sort | join -v1 - /root/kept \
+  | awk '{print $2}' | xargs -r ctr -n k8s.io images rm --sync > /dev/null
+SH
+done
+docker builder prune -f --keep-storage 10GB >/dev/null
+cd deploy/terraform
+if [ "${AUTO_APPROVE:-}" = 1 ]; then terraform apply -auto-approve; else terraform apply; fi
+# the images keep their tags: restart the app so every pod runs the new ones
+k() { kubectl --context kind-lab -n giodat "$@"; }
+apps=$(k get deploy -o name | grep -vE "seaweedfs|valkey|jaeger|pooler|entity-operator|kafka-exporter")
+k rollout restart $apps >/dev/null
+for d in $apps; do k rollout status "$d" --timeout=600s >/dev/null || { echo "$d didn't roll out" >&2; exit 1; }; done
+echo "kind is up with this tree's code"
