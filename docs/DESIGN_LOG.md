@@ -808,4 +808,17 @@ with CNPG's CA, Valkey's TLS port, HTTPS on the S3 gateway). Compose's links are
 audit: the OIDC refresh store's AES-GCM now requires the full 16-byte tag (`authTagLength`); it wasn't exploitable
 (the blob's layout fixes the tag's position), but Node accepts a 4-byte tag without it.
 
+## 51. Postgres backups outside the cluster (2026-11-12)
+
+The user's request, to imitate a real deployment: the kind lab's base backups and WAL went to the cluster's own
+SeaweedFS, so losing the cluster lost its backups too. They now go to `deploy/pgbackups`, a store in the same shape
+as Terraform's state bucket (43): its own SeaweedFS container outside the cluster, its own volume, HTTPS with its own CA
+(with proper CA extensions: Python 3.13+, barman's, refuses a CA without keyUsage), an admin key only its setup
+uses and a CNPG key for the one bucket. CNPG's key is born in OpenBao (`giodat/pgbackups`), so ESO hands it to the
+cluster like every other credential; the CA reaches the chart's `endpointCA` as a Secret (a public certificate). The
+store joins kind's Docker network (the cluster reaches it by name, as it reaches OpenBao) and publishes only on
+127.0.0.1. Not done, said plainly: versioning or object lock (SeaweedFS's Write right covers removing versions, and
+barman's retention deletes weekly); a real deployment keeps backups in another account or region with object lock,
+where the cluster's key can write but not delete.
+
 ## Known gaps (see docs/STATUS.md)

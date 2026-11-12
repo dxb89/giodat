@@ -34,6 +34,21 @@ resource "helm_release" "barman_cloud" {
   depends_on = [helm_release.cert_manager, helm_release.cnpg_operator]
 }
 
+variable "pgbackups_ca_cert" {
+  description = "The backups store's CA (deploy/pgbackups/setup.sh writes it)"
+  type        = string
+  default     = "~/.config/giodat/pgbackups/tls/ca.crt"
+}
+
+# the backups store's CA certificate: public, not a secret (the chart's endpointCA reads a Secret)
+resource "kubernetes_secret_v1" "pgbackups_ca" {
+  metadata {
+    name      = "pgbackups-ca"
+    namespace = kubernetes_namespace_v1.giodat.metadata[0].name
+  }
+  data = { "ca.crt" = file(pathexpand(var.pgbackups_ca_cert)) }
+}
+
 resource "helm_release" "postgres" {
   name       = "giodat-pg"
   repository = "https://cloudnative-pg.github.io/charts"
@@ -66,11 +81,14 @@ resource "helm_release" "postgres" {
       pluginConfiguration = { name = "barman-cloud.cloudnative-pg.io" }
       target              = "prefer-standby" # base backups from the replica: the primary keeps serving
       provider            = "s3"
-      endpointURL         = "http://seaweedfs:8333"
-      destinationPath     = "s3://pg-backups/giodat-pg"
-      secret              = { create = false, name = "postgres-backup" }
-      wal                 = { compression = "gzip", encryption = "" } # SeaweedFS has no server-side encryption
-      data                = { compression = "gzip", encryption = "" }
+      # outside the cluster (deploy/pgbackups, DESIGN_LOG 51): losing the cluster doesn't lose its backups. HTTPS with
+      # the store's own CA (pgbackups-ca)
+      endpointURL     = "https://pgbackups:8433"
+      endpointCA      = { create = false, name = kubernetes_secret_v1.pgbackups_ca.metadata[0].name, key = "ca.crt" }
+      destinationPath = "s3://pg-backups/giodat-pg"
+      secret          = { create = false, name = "postgres-backup" }
+      wal             = { compression = "gzip", encryption = "" } # SeaweedFS has no server-side encryption
+      data            = { compression = "gzip", encryption = "" }
       scheduledBackups = [{
         name                 = "daily"
         schedule             = "0 0 2 * * *" # 02:00 (seconds first)

@@ -184,9 +184,10 @@ def test_on_kind_eso_makes_every_credential_and_the_overlay_deletes_the_bases():
     storage = {"s3-" + i["name"] for i in json.loads((ROOT / "seaweedfs/s3.json").read_text())["identities"]}
     assert "s3-%s" in chart and storage <= base                 # the s3-<identity> Secrets, one per identity
     assert (base | generated) - storage <= made
-    # and Terraform holds no credential: its only Secret left is the Elasticsearch roles file (no secret in it)
-    tf = " ".join(p.read_text() for p in (ROOT / "deploy/terraform").glob("*.tf"))
-    assert re.findall(r'resource "kubernetes_secret_v1" "(\w+)"', tf) == ["es_roles"]
+    # and Terraform holds no credential: its only Secrets are the Elasticsearch roles file and the backups store's CA
+    # certificate (public; the chart's endpointCA reads a Secret)
+    tf = " ".join(p.read_text() for p in sorted((ROOT / "deploy/terraform").glob("*.tf")))
+    assert sorted(re.findall(r'resource "kubernetes_secret_v1" "(\w+)"', tf)) == ["es_roles", "pgbackups_ca"]
     assert not re.search(r'variable "[\w]*(password|secret|_key)[\w]*"', tf)
 
 
@@ -505,6 +506,7 @@ def test_every_image_and_ci_action_is_pinned():
     exact = re.compile(r":v?(cpu-)?\d+\.\d+\.\d+(-[a-z0-9.]+)?(@sha256:[0-9a-f]{64})?$|@sha256:[0-9a-f]{64}$")
     files = [*ROOT.glob("docker-compose*.yml"), *(ROOT / "deploy/k8s").rglob("*.yaml"),
              *(ROOT / "deploy/tfstate").glob("*.yml"), *(ROOT / "deploy/openbao").glob("*.yml"),
+             *(ROOT / "deploy/pgbackups").glob("*.yml"),
              ROOT / "Dockerfile", ROOT / "adapter/Dockerfile", *ROOT.glob("apps/*/Dockerfile")]
     refs = []
     for f in files:
@@ -527,3 +529,16 @@ def test_both_web_apps_send_a_content_security_policy():
         assert '"Content-Security-Policy"' in config, app
         for directive in ("default-src 'self'", "frame-ancestors 'none'", "object-src 'none'", "base-uri 'self'"):
             assert directive in config, (app, directive)
+
+
+def test_on_kind_postgres_backs_up_outside_the_cluster_over_verified_tls():
+    # a backup inside the cluster dies with it (DESIGN_LOG 51): the store is deploy/pgbackups, reached over HTTPS with
+    # its own CA, its key from OpenBao; the store is published on this machine only
+    import re
+    tf = (ROOT / "deploy/terraform/postgres.tf").read_text()
+    assert re.search(r'endpointURL\s*=\s*"https://pgbackups:8433"', tf) and "seaweedfs:8333" not in tf
+    assert re.search(r'endpointCA\s*=\s*\{ create = false, name = kubernetes_secret_v1.pgbackups_ca', tf)
+    chart = (ROOT / "deploy/terraform/charts/secrets/templates/secrets.yaml").read_text()
+    assert "remoteRef: {key: pgbackups, property: cnpg}" in chart
+    store = yaml.safe_load((ROOT / "deploy/pgbackups/docker-compose.yml").read_text())["services"]["pgbackups"]
+    assert all(str(p).startswith("127.0.0.1:") for p in store["ports"]) and store["networks"] == ["kind"]

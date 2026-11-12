@@ -85,7 +85,9 @@ means starting over). After restoring to time T:
    about files from after T find no record and are skipped.
 
 **On the kind lab** (CloudNativePG, `deploy/terraform/postgres.tf`): WAL is archived continuously and a base backup
-taken daily into `s3://pg-backups/giodat-pg`; restore into a **new** cluster, check it, then point `postgres` at it
+taken daily into `s3://pg-backups/giodat-pg` of the backups store outside the cluster (`deploy/pgbackups`: if it's
+down after a reboot, `deploy/pgbackups/setup.sh`; the cluster keeps its WAL until the archive answers); restore into a
+**new** cluster, check it, then point `postgres` at it
 (the overlay's ExternalName) or copy back. The drill, verified 2026-11-11 with the built-in method and again through the Barman Cloud plugin (each about 41 s,
 every count equal, a row written after the base backup present):
 

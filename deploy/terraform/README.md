@@ -33,6 +33,8 @@ explains the manifests themselves (written for minikube, the cluster before this
    `. ~/.config/giodat/openbao/env`. After each reboot, `deploy/openbao/setup.sh` again (it unseals).
    **Then the state bucket:** `deploy/tfstate/setup.sh` (keys, certificate, a versioned bucket on 127.0.0.1:8433), and
    `. ~/.config/giodat/tfstate/env` in the same shells: Terraform keeps its state there, never in a local file.
+   **Then the backups store:** `deploy/pgbackups/setup.sh` (after OpenBao: CNPG's key goes there; the store joins
+   kind's network, so the cluster first). After each reboot, both setup scripts again.
 5. **Compose once** (`make up`, then `docker compose stop`): it builds the app and web images and downloads the
    embedding model into a volume the seed step copies from.
 6. **The steps below**, in order. On a good network the nodes pull the public and operator images themselves: only
@@ -165,9 +167,11 @@ A planned move is `kubectl cnpg promote` (the plugin) or a switchover, not a pod
 
 **Backups** (DESIGN_LOG 40), through the **Barman Cloud plugin** (with cert-manager, both Terraform's; the
 cluster's `ObjectStore` is `giodat-pg-backups`): WAL streamed continuously and a base backup daily at 02:00 (from the replica,
-`prefer-standby`), kept 7 days, gzip, into `s3://pg-backups/giodat-pg` with their own storage identity (`pgbackup`:
-that bucket only, appended by Terraform to the app's identities). In the cluster's own SeaweedFS: practice only, a real
-deployment backs up outside the cluster's failure domain. **After the first apply**, once archiving works, take a
+`prefer-standby`), kept 7 days, gzip, into `s3://pg-backups/giodat-pg` **outside the cluster** (DESIGN_LOG 51): the
+store of `deploy/pgbackups` (its own SeaweedFS on kind's Docker network, HTTPS with its own CA, reached as
+`https://pgbackups:8433`; on this machine `https://127.0.0.1:8435`), with CNPG's own key there (OpenBao's
+`giodat/pgbackups`). Losing the cluster no longer loses its backups; a real deployment puts them in another account
+or region, with object lock. **After the first apply**, once archiving works, take a
 base backup and run the restore drill (`docs/RUNBOOK.md` "Postgres lost"): verified 2026-11-11, a new cluster
 recovered in 41 s with every count equal and a row written after the base backup. Moved from CNPG's built-in method (gone in 1.31) to the plugin on
 2026-11-11: archiving through its sidecar, a base backup through it, and the drill restored from it, every count equal.

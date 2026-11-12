@@ -86,8 +86,9 @@ piece stands (each step ended with the stack tests passing on the cluster: `make
   HTTP, the same `es/roles.json`).
 - **Postgres** through CloudNativePG (DESIGN_LOG 34): a primary and a replica; failover measured (graceful 183 s, a
   crash 20 s, data intact). Backups through the Barman Cloud plugin (DESIGN_LOG 40): WAL archived continuously, daily
-  base backups; the restore drill into a new cluster matches the live database, rows written after the backup included
-  (last run 2026-11-11, after the SeaweedFS move). A restore misses writes whose WAL segment isn't archived yet (~2 min).
+  base backups, since 2026-11-12 **outside the cluster** (`deploy/pgbackups`, DESIGN_LOG 51: HTTPS with its own CA,
+  CNPG's key from OpenBao); the restore drill from there into a new cluster matched the live database (809 files,
+  925 versions, 2,894 audit events, a row written after the backup). A restore misses writes whose WAL segment isn't archived yet (~2 min).
 - **Kafka** through Strimzi (DESIGN_LOG 35, 41): 4.2.1, one KRaft node; a SCRAM user per service over TLS with
   least-privilege ACLs (`kafka/access.json`); SeaweedFS's filer alone on 9092, write-only to its topic. Compose has
   the same users and ACLs. Their passwords are Strimzi's (generated in the cluster, not in OpenBao: kept so on purpose,
@@ -183,9 +184,7 @@ version); there is no "unlimited" value.
 
 ### Tasks
 
-- **Terraform on kind, what's left:** the Postgres backups go to the cluster's own SeaweedFS (practice only: a real
-  deployment backs up outside the cluster's failure domain, e.g. to the `deploy/tfstate`-style store outside it).
-  OpenBao's lab shortcuts (one unseal key on disk, the root token in use; production: auto-unseal and the IdP).
+- **Terraform on kind, what's left:** OpenBao's lab shortcuts (one unseal key on disk, the root token in use; production: auto-unseal and the IdP).
 - **Production deployment config (target platform undecided: Kubernetes/Helm, ECS, …):** practised on the kind lab
   (`deploy/k8s` + `deploy/terraform`: per-service credentials from a secret manager, operators for the data services,
   the no-network extractor, `migrate` as a Job), not a production deployment. Still needed: manifests per service carrying the

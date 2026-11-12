@@ -1,0 +1,29 @@
+# The Postgres backups' store (DESIGN_LOG 51): an S3 bucket outside the kind cluster, so losing the cluster doesn't lose
+# its backups (a real deployment: another account or region). One SeaweedFS, HTTPS with its own CA, on kind's Docker
+# network as `pgbackups` (the cluster reaches https://pgbackups:8433, as it reaches OpenBao) and on 127.0.0.1:8435
+# for restore drills. `setup.sh` makes the keys (CNPG's from OpenBao), the certificate and the bucket.
+name: giodat-pgbackups
+
+services:
+  pgbackups:
+    image: chrislusf/seaweedfs:4.53@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
+    restart: unless-stopped
+    # weed itself, as the container's root (rootless Docker: your own user): the image's entrypoint would switch to its
+    # own user, which can't read the keys (mode 600, yours)
+    entrypoint: ["/usr/bin/weed"]
+    command: ["server", "-master.telemetry=false", "-dir=/data", "-s3", "-s3.config=/etc/pgbackups/s3.json",
+              "-s3.port.https=8433", "-s3.cert.file=/etc/pgbackups/tls/server.crt",
+              "-s3.key.file=/etc/pgbackups/tls/server.key", "-master.volumeSizeLimitMB=64", "-volume.max=0"]
+    volumes:
+      - ${PGBACKUPS_CONFIG:?run setup.sh}:/etc/pgbackups:ro
+      - data:/data
+    ports:
+      - "127.0.0.1:8435:8433"      # HTTPS only, this machine only: the plain port (8333) stays inside the container
+    networks: [kind]
+
+volumes:
+  data:
+
+networks:
+  kind:
+    external: true      # the kind cluster's network (kind create cluster made it)
