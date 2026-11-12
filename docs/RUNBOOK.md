@@ -218,6 +218,13 @@ wrote it: the retry topics, `kafka/access.json`); for a real purge that's a purg
 the request and carries on. A `kind="file"` refusal is a deletion for something Postgres still holds live: never
 expected from the outbox, so investigate it as an attack.
 
+## Compose: everything unready after Postgres was recreated
+
+`/readyz` says postgres is down, PgBouncer logs `server login has been failing` and dials an address Postgres no
+longer has (a new image recreated it, with a new address; PgBouncer's DNS answers are cached for Docker DNS's 600 s).
+`docker compose restart pgbouncer` (`make up` does it after every start). The kind lab doesn't have this: CNPG's
+pooler dials a Service, whose address never changes.
+
 ## Redis down
 
 Rate limits are off while it's down (`RATE_LIMIT_FAIL_OPEN=true`, `RateLimiterBackendErrors` fires);

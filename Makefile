@@ -1,6 +1,7 @@
 .PHONY: up down test test-fast lint typecheck check e2e search-eval load-ingest load-probe oidc-refresh-check ollama-seed logs web-test web-e2e admin-e2e alerts-test lock migrate
 up: lock
 	docker compose up -d --build
+	docker compose restart pgbouncer   # it would keep a recreated Postgres's old address (pgbouncer.ini)
 down:
 	docker compose down -v
 test:          # memory + Postgres backends (temporary Postgres: TEST_DATABASE_URL, local binaries or Docker)
