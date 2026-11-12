@@ -17,7 +17,7 @@ import time
 from datetime import date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Callable, Optional
 
-from .domain import COUNTERS, SNAPSHOTS, ValidationError
+from .domain import COUNTERS, SNAPSHOTS, ValidationError, seat_label
 
 if TYPE_CHECKING:  # for annotations only
     from .ports import AdminRepo
@@ -42,7 +42,11 @@ class UsageService:
         return self.repo.list_ai_tokens(tenant_id, *self.period_days(period))
 
     def seats(self, tenant_id: str, period: str) -> list[str]:
-        """The seats so far: the tenant's users who acted in the billing period."""
+        """The seats so far: the tenant's users who acted in the billing period (a purged user only as when)."""
+        return [seat_label(u, e) for u, e in self.repo.list_seats(tenant_id, period)]
+
+    def seat_entries(self, tenant_id: str, period: str) -> list[tuple[Optional[str], Optional[str]]]:
+        """The seats so far as (user_id, None) or (None, erased on): what the close freezes."""
         return self.repo.list_seats(tenant_id, period)
 
     def today(self) -> date:

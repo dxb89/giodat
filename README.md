@@ -347,7 +347,11 @@ A billing period is a calendar month (UTC). Three days after it ends (late rollu
 month, decimal GB-months, 3 decimals) and AI tokens per model, input and output apart, are frozen in `billing_periods`
 (migration `017`). A closed period is never recomputed, and the services' database role can't change its numbers.
 Until then a period shows its meters so far. Nothing closes until `BILLING_FIRST_PERIOD` is set, and never a month
-before it.
+before it. A correction to a closed period is an **adjustment**: recorded by an operator with a reason (a
+signed amount on one meter: `seats`, `storage`, `ai_input:<model>`, `ai_output:<model>`), audited in the tenant, never
+an edit of the frozen numbers; operators apply it at the provider by hand for now. A **purged user**'s seats keep only
+when they were erased ("an erased user (purged on <date>)"): lists keep their length and the counts still match.
+Closed periods and their adjustments are kept `BILLING_RETENTION_S` (10 years), then removed by housekeeping.
 
 ### Rate limits
 
@@ -440,6 +444,7 @@ its own values in `docker-compose.yml`.
 |---|---|---|
 | `DATABASE_URL` | `postgresql://postgres:dev@localhost:5432/search` | Postgres (services connect as the `giodat_app` role; `migrate` as the owner) |
 | `BILLING_FIRST_PERIOD` | (empty: billing off) | The first billing period closed and billed, `YYYY-MM` (the first full month after the release that started metering): earlier months never close |
+| `BILLING_RETENTION_S` | 315576000 (10 years) | How long closed billing periods and their adjustments are kept (your accounting rules) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | (empty: tracing off) | OpenTelemetry collector or Jaeger, OTLP over HTTP (`/v1/traces` is appended): see Observability |
 | `DATABASE_READ_URL` | (empty: `DATABASE_URL`) | A replica for the reads that tolerate its lag: the audit log reader, usage, tenant stats (never a read of something the request just wrote) |
 | `KAFKA_BOOTSTRAP` | `localhost:19092` | Kafka brokers (`localhost:19092`: compose's broker from the host, which needs a user too: `KAFKA_SECURITY_PROTOCOL=SASL_PLAINTEXT` and one of `kafka-setup`'s) |

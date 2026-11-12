@@ -99,3 +99,67 @@ def test_nothing_closes_before_the_first_billed_period_and_without_one_billing_i
     assert c.billing.period("acme", "2026-11")["closed"] is False
     c.billing.first_period = "2026-11"
     assert c.billing.close_due() >= 1
+
+
+# ------------------------------------------------------------------ the purge placeholder
+def test_a_purged_users_seats_become_an_erased_user_and_every_count_stays(c):
+    # DESIGN_LOG 53: the list keeps its length, the count matches it, nothing identifies the person; and the daily
+    # rollup (which recounts from the audit log, where they still act) must not bring the id back
+    c.identity.resolve(ALICE)
+    c.identity.resolve(BOB)
+    c.search.search(ALICE, "a")
+    c.search.search(BOB, "b")
+    c.usage.rollup()
+    period = c.usage.today().strftime("%Y-%m")
+    c.billing.first_period = period
+    c.billing.close(period)                                  # a closed list with bob in it
+    c.admin.purge_user("bob")
+    from helpers import drain
+    drain(c)                                                 # the purge job runs to the end
+    c.usage.rollup()
+    closed = c.billing.period("acme", period)
+    assert closed["seats"] == 2 and len(closed["seat_list"]) == 2
+    assert "bob" not in closed["seat_list"] and "alice" in closed["seat_list"]
+    assert [s for s in closed["seat_list"] if s.startswith("an erased user (purged on ")] != []
+    # the open view of the same period (another tenant's view of "so far" uses the rollup set): no id either
+    assert "bob" not in c.usage.seats("acme", period) and len(c.usage.seats("acme", period)) == 2
+
+
+# ------------------------------------------------------------------ adjustments
+def test_operators_record_adjustments_with_a_reason_and_tenant_admins_only_see_them(c):
+    from giodat.domain import Forbidden, ValidationError
+    from giodat.identity import Identity  # noqa: F401
+    OPS = User(user_id="ops", tenant_id="staff", roles=("platform_admin",))
+    c.identity.resolve(ALICE)
+    c.search.search(ALICE, "a")
+    c.usage.rollup()
+    period = c.usage.today().strftime("%Y-%m")
+    c.billing.first_period = period
+    ops, admin = c.identity.resolve(OPS), c.identity.resolve(ALICE)
+    with pytest.raises(ValidationError):                     # only closed periods are adjusted
+        c.billing.add_adjustment(ops, "acme", period, "seats", "-1", "goodwill")
+    c.billing.close(period)
+    adj = c.billing.add_adjustment(ops, "acme", period, "seats", "-1", "a duplicate account")
+    assert adj["amount"] == "-1.000" and adj["reason"] == "a duplicate account"
+    for meter, amount, reason in (("seats", "-1", ""), ("seatz", "1", "x"), ("seats", "abc", "x"),
+                                  ("seats", "0", "x"), ("ai_input:", "5", "x")):
+        with pytest.raises(ValidationError):
+            c.billing.add_adjustment(ops, "acme", period, meter, amount, reason)
+    with pytest.raises(Forbidden):                           # a tenant admin may not correct their own bill
+        c.billing.add_adjustment(admin, "acme", period, "seats", "-5", "please")
+    shown = c.billing.period("acme", period)
+    assert shown["seats"] == 1 and [a["meter"] for a in shown["adjustments"]] == ["seats"]   # frozen numbers kept
+    assert c.audit.query(admin, action="billing.adjustment")["events"]                          # audited, in acme
+
+
+def test_closed_periods_and_their_adjustments_go_after_the_retention(c):
+    c.identity.resolve(ALICE)
+    c.usage.rollup()
+    period = c.usage.today().strftime("%Y-%m")
+    c.billing.close(period)
+    c.billing.retention_s = 10 * 365.25 * 86400
+    assert c.billing.purge_old() == 0                        # within the retention: kept
+    later = c.billing.clock() + 11 * 365.25 * 86400
+    c.billing.clock = lambda: later
+    assert c.billing.purge_old() >= 1
+    assert c.billing.period("acme", period)["closed"] is False   # gone (the open view recomputes nothing old)

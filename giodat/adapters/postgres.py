@@ -17,6 +17,7 @@ from ..domain import (
     SNAPSHOTS,
     Account,
     AccountStatus,
+    Adjustment,
     AuditEvent,
     ClosedPeriod,
     Conflict,
@@ -680,6 +681,7 @@ class PostgresRepo:
             conn.execute(
                 "INSERT INTO tenant_seats (tenant_id, period, user_id) SELECT DISTINCT a.tenant_id, %s, a.actor_id "
                 "FROM audit_events a JOIN users u ON u.user_id = a.actor_id AND u.tenant_id = a.tenant_id "
+                "AND u.purge_requested_at IS NULL "      # a purged user's seat is a placeholder: never their id again
                 "WHERE a.created_at >= %s AND a.created_at < %s ON CONFLICT DO NOTHING",
                 (day.strftime("%Y-%m"), start, end))
         return n
@@ -730,11 +732,42 @@ class PostgresRepo:
                                 (tenant_id, since, until)).fetchall()
         return {r[0]: (int(r[1]), int(r[2])) for r in rows}
 
-    def list_seats(self, tenant_id: str, period: str) -> list[str]:
+    def list_seats(self, tenant_id: str, period: str) -> list[tuple[Optional[str], Optional[str]]]:
         with self.read_pool.connection() as conn:
-            rows = conn.execute("SELECT user_id FROM tenant_seats WHERE tenant_id = %s AND period = %s "
-                                "ORDER BY user_id", (tenant_id, period)).fetchall()
-        return [r[0] for r in rows]
+            rows = conn.execute("SELECT user_id, erased_on FROM tenant_seats WHERE tenant_id = %s AND period = %s "
+                                "ORDER BY erased_on NULLS FIRST, user_id", (tenant_id, period)).fetchall()
+        return [(None, r[1].isoformat()) if r[1] else (r[0], None) for r in rows]
+
+    def erase_seats(self, user_id: str, on: str) -> int:
+        with self.pool.connection() as conn, conn.transaction():
+            n = conn.execute("UPDATE tenant_seats SET user_id = 'erased-' || gen_random_uuid(), erased_on = %s "
+                             "WHERE user_id = %s AND erased_on IS NULL", (on, user_id)).rowcount
+            n += conn.execute("UPDATE billing_period_seats SET user_id = NULL, erased_on = %s WHERE user_id = %s",
+                              (on, user_id)).rowcount
+        return n
+
+    def add_adjustment(self, adjustment: Adjustment) -> None:
+        a = adjustment
+        with self.pool.connection() as conn:
+            conn.execute("INSERT INTO billing_adjustments (tenant_id, period, meter, amount, reason, actor_id, "
+                         "created_at) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                         (a.tenant_id, a.period, a.meter, a.amount, a.reason, a.actor_id, a.created_at))
+
+    def list_adjustments(self, tenant_id: str, period: str) -> list[Adjustment]:
+        with self.read_pool.connection() as conn:
+            rows = conn.execute("SELECT meter, amount, reason, actor_id, created_at FROM billing_adjustments "
+                                "WHERE tenant_id = %s AND period = %s ORDER BY id", (tenant_id, period)).fetchall()
+        return [Adjustment(tenant_id=tenant_id, period=period, meter=r[0], amount=r[1], reason=r[2], actor_id=r[3],
+                           created_at=r[4]) for r in rows]
+
+    def purge_billing(self, closed_before: float) -> int:
+        with self.pool.connection() as conn, conn.transaction():
+            gone = conn.execute("DELETE FROM billing_periods WHERE closed_at < %s RETURNING tenant_id, period",
+                                (closed_before,)).fetchall()
+            for tenant_id, period in gone:
+                for table in ("billing_period_tokens", "billing_period_seats", "billing_adjustments"):
+                    conn.execute(_q(f"DELETE FROM {table} WHERE tenant_id = %s AND period = %s"), (tenant_id, period))
+        return len(gone)
 
     def list_usage(self, tenant_id: Optional[str], since: str, until: str) -> list:
         cols = COUNTERS + SNAPSHOTS

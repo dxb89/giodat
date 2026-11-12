@@ -23,6 +23,7 @@ from ..domain import (
     LLM_TOKENS_ACTION,
     SNAPSHOTS,
     Account,
+    Adjustment,
     AuditEvent,
     ClosedPeriod,
     Conflict,
@@ -204,6 +205,8 @@ class MemoryRepo:
         self.usage: dict = {}
         self.ai_tokens: dict[tuple[str, str, str], tuple[int, int]] = {}   # (tenant, day, model) -> (in, out)
         self.seats: dict[tuple[str, str], set[str]] = {}                   # (tenant, period) -> users who acted
+        self.erased_seats: dict[tuple[str, str], list[str]] = {}           # (tenant, period) -> erased-on days
+        self.adjustments: list[Adjustment] = []
         self.billing: dict[tuple[str, str], ClosedPeriod] = {}             # (tenant, period) -> frozen
         self.stage_outages: dict[str, tuple[float, float]] = {}  # stage -> (down_since, seen_at)
         # (file_id, version) -> when its status last *changed* (Postgres: file_versions.status_changed_at)
@@ -303,7 +306,8 @@ class MemoryRepo:
                     self.ai_tokens[(e.tenant_id, key_day, e.details["model"])] = (
                         i + int(e.details.get("input_tokens", 0)), o + int(e.details.get("output_tokens", 0)))
                 acct = self.accounts.get(e.actor_id)
-                if acct is not None and acct.tenant_id == e.tenant_id:
+                # a user whose purge was requested is no longer counted by id (their seat became a placeholder)
+                if acct is not None and acct.tenant_id == e.tenant_id and acct.purge_requested_at is None:
                     self.seats.setdefault((e.tenant_id, day.strftime("%Y-%m")), set()).add(e.actor_id)
             return len(self.tenants)
 
@@ -333,9 +337,42 @@ class MemoryRepo:
                     out[model] = (a + i, b + o)
             return out
 
-    def list_seats(self, tenant_id: str, period: str) -> list[str]:
+    def list_seats(self, tenant_id: str, period: str) -> list[tuple[Optional[str], Optional[str]]]:
         with self.lock:
-            return sorted(self.seats.get((tenant_id, period), set()))
+            named: list[tuple[Optional[str], Optional[str]]] = [
+                (u, None) for u in sorted(self.seats.get((tenant_id, period), set()))]
+            return named + [(None, d) for d in sorted(self.erased_seats.get((tenant_id, period), []))]
+
+    def erase_seats(self, user_id: str, on: str) -> int:
+        with self.lock:
+            n = 0
+            for key, users in self.seats.items():
+                if user_id in users:
+                    users.discard(user_id)
+                    self.erased_seats.setdefault(key, []).append(on)
+                    n += 1
+            for p in self.billing.values():
+                for i, u in enumerate(p.seat_list):
+                    if u == user_id:
+                        p.seat_list[i], p.seat_erased_on[i] = None, on
+                        n += 1
+            return n
+
+    def add_adjustment(self, adjustment: Adjustment) -> None:
+        with self.lock:
+            self.adjustments.append(copy.deepcopy(adjustment))
+
+    def list_adjustments(self, tenant_id: str, period: str) -> list[Adjustment]:
+        with self.lock:
+            return [copy.deepcopy(a) for a in self.adjustments if (a.tenant_id, a.period) == (tenant_id, period)]
+
+    def purge_billing(self, closed_before: float) -> int:
+        with self.lock:
+            gone = {k for k, p in self.billing.items() if p.closed_at < closed_before}
+            for k in gone:
+                del self.billing[k]
+            self.adjustments = [a for a in self.adjustments if (a.tenant_id, a.period) not in gone]
+            return len(gone)
 
     def list_usage(self, tenant_id: Optional[str], since: str, until: str) -> list:
         with self.lock:

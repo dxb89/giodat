@@ -522,3 +522,39 @@ class ClosedPeriod:
     seat_erased_on: list[Optional[str]] = field(default_factory=list)
     pushed_at: Optional[float] = None
 
+
+def seat_label(user_id: Optional[str], erased_on: Optional[str]) -> str:
+    """How a seat reads in a list: the user's id, or for a purged user only when they were erased."""
+    return user_id if user_id else f"an erased user (purged on {erased_on})"
+
+
+_AI_METER = re.compile(r"^ai_(input|output):[\w.:/@-]{1,100}$")
+MAX_ADJUSTMENT = Decimal(10) ** 12
+
+
+@dataclass
+class Adjustment:
+    """A correction to a closed billing period, recorded apart with its reason (GLOSSARY "Adjustment")."""
+    tenant_id: str
+    period: str
+    meter: str            # seats, storage, ai_input:<model> or ai_output:<model>
+    amount: Decimal       # signed, 3 decimals
+    reason: str
+    actor_id: str
+    created_at: float
+
+
+def parse_adjustment(meter: object, amount: object, reason: object) -> tuple[str, Decimal, str]:
+    """Validate an adjustment's meter, amount and reason (an operator's input)."""
+    if not isinstance(meter, str) or not (meter in ("seats", "storage") or _AI_METER.fullmatch(meter)):
+        raise ValidationError("meter must be seats, storage, ai_input:<model> or ai_output:<model>")
+    try:
+        value = Decimal(str(amount)).quantize(Decimal("0.001"))
+    except (ArithmeticError, ValueError):
+        raise ValidationError("amount must be a number") from None
+    if value == 0 or abs(value) > MAX_ADJUSTMENT or not value.is_finite():
+        raise ValidationError("amount must be a non-zero number")
+    if not isinstance(reason, str) or not reason.strip() or len(reason) > 500:
+        raise ValidationError("a reason (up to 500 characters) is required")
+    return meter, value, reason.strip()
+

@@ -293,6 +293,7 @@ class Housekeeper:
             "usage_rows": lambda: self.usage.rollup() if self.usage is not None else 0,
             # after the rollup: closes last month once it's 3 days old (idempotent: once per tenant and period)
             "billing_closed": lambda: self.billing.close_due() if self.billing is not None else 0,
+            "billing_purged": lambda: self.billing.purge_old() if self.billing is not None else 0,
             "multipart_aborted": lambda: self.abort_stale_multipart(now),
         }
         done = {}

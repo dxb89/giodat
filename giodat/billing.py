@@ -12,9 +12,20 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, Callable, Mapping, Optional
 
-from .domain import ClosedPeriod, parse_period
+from .domain import (
+    Adjustment,
+    ClosedPeriod,
+    Forbidden,
+    User,
+    ValidationError,
+    parse_adjustment,
+    parse_period,
+    seat_label,
+)
 
 if TYPE_CHECKING:  # for annotations only
+    from .audit import AuditService
+    from .identity import Identity
     from .ports import AdminRepo, BillingRepo
     from .usage import UsageService
 
@@ -46,13 +57,16 @@ def previous_period(today: date) -> str:
 
 class BillingService:
     def __init__(self, repo: BillingRepo, admin_repo: AdminRepo, usage: UsageService,
-                 clock: Callable[[], float] = time.time, first_period: str = ""):
+                 clock: Callable[[], float] = time.time, first_period: str = "",
+                 retention_s: float = 10 * 365.25 * 86400, audit: Optional[AuditService] = None):
         self.repo = repo
         self.admin_repo = admin_repo
         self.usage = usage
         self.clock = clock
         # BILLING_FIRST_PERIOD: the first month billed (the first full month after release); empty: billing off
         self.first_period = parse_period(first_period) if first_period else ""
+        self.retention_s = retention_s   # BILLING_RETENTION_S: accounting rules, typically 7-10 years
+        self.audit = audit
 
     def close_due(self) -> int:
         """Close last month once CLOSE_AFTER_DAYS have passed (housekeeping, every run; idempotent)."""
@@ -74,12 +88,12 @@ class BillingService:
         for tenant_id in self.repo.tenant_ids_created_before(end):
             if self.repo.get_billing_period(tenant_id, period) is not None:
                 continue
-            seats = self.usage.seats(tenant_id, period)
+            seats = self.usage.seat_entries(tenant_id, period)
             closed += self.repo.close_billing_period(ClosedPeriod(
                 tenant_id=tenant_id, period=period, closed_at=self.clock(), seats=len(seats),
                 storage_gb_months=self._storage(tenant_id, period, days),
-                ai_tokens=self.usage.ai_tokens(tenant_id, period), seat_list=list(seats),
-                seat_erased_on=[None] * len(seats)))
+                ai_tokens=self.usage.ai_tokens(tenant_id, period), seat_list=[u for u, _ in seats],
+                seat_erased_on=[e for _, e in seats]))
         return closed
 
     def _storage(self, tenant_id: str, period: str, days: list[date], through: Optional[date] = None) -> Decimal:
@@ -97,13 +111,44 @@ class BillingService:
         frozen = self.repo.get_billing_period(tenant_id, period)
         if frozen is not None:
             return {"period": period, "closed": True, "closed_at": frozen.closed_at, "seats": frozen.seats,
-                    "seat_list": frozen.seat_list, "storage_gb_months": str(frozen.storage_gb_months),
+                    "seat_list": [seat_label(u, e) for u, e in zip(frozen.seat_list, frozen.seat_erased_on,
+                                                                    strict=True)],
+                    "storage_gb_months": str(frozen.storage_gb_months),
                     "ai_tokens": {m: {"input": i, "output": o} for m, (i, o) in sorted(frozen.ai_tokens.items())},
-                    "pushed": frozen.pushed_at is not None}
+                    "pushed": frozen.pushed_at is not None,
+                    "adjustments": [_adjustment(a) for a in self.repo.list_adjustments(tenant_id, period)]}
         days = _days(period)
         seats = self.usage.seats(tenant_id, period)
         return {"period": period, "closed": False, "seats": len(seats), "seat_list": seats,
                 "storage_gb_months": str(self._storage(tenant_id, period, days, through=self.usage.today())),
                 "ai_tokens": {m: {"input": i, "output": o}
                               for m, (i, o) in sorted(self.usage.ai_tokens(tenant_id, period).items())},
-                "pushed": False}
+                "pushed": False, "adjustments": []}
+
+    def add_adjustment(self, ident: Identity, tenant_id: str, period: str, meter: object, amount: object,
+                       reason: object) -> dict:
+        """An operator's correction to a closed period (GLOSSARY "Adjustment"): recorded apart with its reason, never
+        an edit of the frozen numbers; audited in the tenant. Tenant admins see them but never make them."""
+        if not ident.is_platform_admin:
+            raise Forbidden("adjustments are recorded by operators")
+        period = parse_period(period)
+        meter, value, reason = parse_adjustment(meter, amount, reason)
+        if self.repo.get_billing_period(tenant_id, period) is None:
+            raise ValidationError("only a closed period can be adjusted")
+        actor = f"platform:{ident.user.user_id}"
+        adjustment = Adjustment(tenant_id=tenant_id, period=period, meter=meter, amount=value, reason=reason,
+                                actor_id=actor, created_at=self.clock())
+        self.repo.add_adjustment(adjustment)
+        if self.audit is not None:
+            self.audit.record(User(user_id=actor, tenant_id=tenant_id), "billing.adjustment", period=period,
+                              meter=meter, amount=str(value), reason=reason)
+        return _adjustment(adjustment)
+
+    def purge_old(self) -> int:
+        """Retention: closed periods (and their adjustments) older than BILLING_RETENTION_S go (housekeeping)."""
+        return self.repo.purge_billing(self.clock() - self.retention_s)
+
+
+def _adjustment(a: Adjustment) -> dict:
+    return {"period": a.period, "meter": a.meter, "amount": str(a.amount), "reason": a.reason,
+            "actor_id": a.actor_id, "created_at": a.created_at}

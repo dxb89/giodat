@@ -302,7 +302,9 @@ class Container:
     @cached_property
     def billing(self):
         from .billing import BillingService
-        return BillingService(self.repo, self.repo, self.usage, first_period=self.settings.billing_first_period)
+        s = self.settings
+        return BillingService(self.repo, self.repo, self.usage, first_period=s.billing_first_period,
+                              retention_s=s.billing_retention_s, audit=self.audit)
 
     @cached_property
     def tenant_admin(self):

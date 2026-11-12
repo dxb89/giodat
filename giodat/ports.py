@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, Optional, Protocol, Sequence
 
-from .domain import Account, AuditEvent, ClosedPeriod, FileRecord, FileStatus, Share, Tenant
+from .domain import Account, Adjustment, AuditEvent, ClosedPeriod, FileRecord, FileStatus, Share, Tenant
 
 if TYPE_CHECKING:  # config value type, annotations only
     from .config import RateLimit
@@ -226,8 +226,9 @@ class AdminRepo(Protocol):
     def list_ai_tokens(self, tenant_id: str, since: str, until: str) -> dict[str, tuple[int, int]]:
         """Model -> (input, output) tokens over the days since..until (inclusive, 'YYYY-MM-DD'), as rolled up."""
         ...
-    def list_seats(self, tenant_id: str, period: str) -> list[str]:
-        """The users who acted in the billing period ('YYYY-MM'), as rolled up, sorted."""
+    def list_seats(self, tenant_id: str, period: str) -> list[tuple[Optional[str], Optional[str]]]:
+        """The users who acted in the billing period ('YYYY-MM'), as rolled up: (user_id, None), or (None, the day
+        they were erased) for a purged user; ids sorted, erased ones last."""
         ...
     def list_usage(self, tenant_id: Optional[str], since: str, until: str) -> list:
         """UsageDay rows for since..until (inclusive ISO dates). tenant_id=None:
@@ -257,6 +258,14 @@ class BillingRepo(Protocol):
         """Insert the frozen period, its tokens and seat list in one transaction; False if it was closed already."""
         ...
     def get_billing_period(self, tenant_id: str, period: str) -> Optional[ClosedPeriod]: ...
+    def erase_seats(self, user_id: str, on: str) -> int:
+        """A purged user: every seat of theirs (open sets and closed lists) keeps only the day they were erased."""
+        ...
+    def add_adjustment(self, adjustment: Adjustment) -> None: ...
+    def list_adjustments(self, tenant_id: str, period: str) -> list[Adjustment]: ...
+    def purge_billing(self, closed_before: float) -> int:
+        """Retention: closed periods (and their adjustments) older than this go; returns the periods removed."""
+        ...
 
 
 class StageHealthRepo(Protocol):

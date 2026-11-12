@@ -185,6 +185,8 @@ class AdminService:
             self.repo.enqueue([purge_message(self.s.topics.deleted, user_id, account.tenant_id, actor,
                                              files_deleted=deleted, shares_revoked=revoked)])
             return
+        # their seats keep only the day they were erased: lists keep their length, counts match (DESIGN_LOG 53)
+        self.repo.erase_seats(user_id, time.strftime("%Y-%m-%d", time.gmtime()))
         self._audit(account.tenant_id, "admin.user_purge_done", actor, target_user=user_id,
                     files_deleted=deleted, shares_revoked=revoked)
 
