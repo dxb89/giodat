@@ -290,6 +290,15 @@ def test_delete_handler_purges_everything(c, alice):
     assert c.store.head(c.settings.clean_bucket, r.artifact_key) is None
 
 
+def test_a_rejected_scan_is_counted_by_its_reason(c, alice):
+    # infected uploads are a security signal (alerted on): the scan stage counts each rejection by reason
+    from giodat import metrics
+    before = metrics.SCAN_REJECTED.value(reason="malware")
+    rec = upload(c, alice, "virus.txt", b"hello " + EICAR)
+    c.scan_stage.handle(payload(rec))
+    assert metrics.SCAN_REJECTED.value(reason="malware") == before + 1
+
+
 def test_a_deletion_message_for_a_live_file_deletes_nothing(c, alice):
     # every stage worker may write the retry topics, and the retrier republishes into the topic a message names: a
     # forged deletion must not destroy anyone's file. Postgres, not the message, says what has ended (invariant 3)

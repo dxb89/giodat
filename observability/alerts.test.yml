@@ -101,3 +101,50 @@ tests:
           - exp_labels: {severity: page, job: workers, instance: "worker-reconciler:9100"}
             exp_annotations:
               summary: "worker-reconciler:9100 is down: its work stops (and if it's the reconciler, so do the stall alerts and the pipeline's safety net)"
+
+  # security signals: each fires on its attack pattern, not on everyday noise
+  - interval: 1m
+    input_series:
+      # 60 rejected tokens a minute (a stuffing burst) vs a handful of 403s
+      - series: 'giodat_http_requests_total{method="GET", route="/v1/files", status="401"}'
+        values: '0+60x20'
+      - series: 'giodat_http_requests_total{method="GET", route="/v1/files/{file_id}", status="403"}'
+        values: '0+2x20'
+      - series: 'giodat_ratelimit_rejected_total{route="any", scope="ip_auth_fail"}'
+        values: '0+10x20'
+      - series: 'giodat_ratelimit_rejected_total{route="/v1/search", scope="user"}'
+        values: '0+10x20'
+      - series: 'giodat_scan_rejected_total{reason="malware"}'
+        values: '0 0 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1'
+      - series: 'giodat_scan_rejected_total{reason="type_mismatch"}'
+        values: '0+1x20'
+      - series: 'giodat_deleter_refused_total{kind="file"}'
+        values: '0 0 0 0 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: AuthFailureBurst
+        exp_alerts:
+          - exp_labels: {severity: ticket}
+            exp_annotations:
+              summary: "Over 30 rejected logins/tokens a minute for 5m: credential stuffing, a leaked or expired client token, or an IdP problem"
+      - eval_time: 12m
+        alertname: AccessDeniedBurst
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: IpGuardCutOff
+        exp_alerts:
+          - exp_labels: {severity: ticket, scope: ip_auth_fail}
+            exp_annotations:
+              summary: "The per-IP guard rejected over 50 requests (ip_auth_fail) in 10m: a flood or a token-guessing client"
+      - eval_time: 10m
+        alertname: MalwareUploaded
+        exp_alerts:
+          - exp_labels: {severity: ticket}
+            exp_annotations:
+              summary: "The scan quarantined malware in the last 15m: check who uploaded it (the audit log) and whether it was shared"
+      - eval_time: 10m
+        alertname: DeleterRefusedMessage
+        exp_alerts:
+          - exp_labels: {severity: page, kind: file}
+            exp_annotations:
+              summary: "The deleter refused a file deletion Postgres doesn't back: never sent by the outbox, so a forged message (a compromised worker?); RUNBOOK \"A user purge that never finished\""

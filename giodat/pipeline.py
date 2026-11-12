@@ -144,6 +144,7 @@ class ScanStage(_Stage):
         return None
 
     def _quarantine(self, rec: FileRecord, code: str, reason: str) -> None:
+        metrics.SCAN_REJECTED.inc(reason=code)
         end_version(self.repo, self.s, rec, [FileStatus.UPLOADED], FileStatus.REJECTED,
                     reason=reason, reason_code=code, now=self.clock(), store=self.store)
 

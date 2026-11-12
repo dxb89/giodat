@@ -113,3 +113,38 @@ groups:
         annotations:
           summary: "kafka-exporter is down: consumer lag isn't being measured"
 
+  # Security signals (audit 2026-11-11, finding 6): an attack shows here before it shows in the data
+  - name: giodat-security
+    rules:
+      - alert: AuthFailureBurst
+        expr: sum(rate(giodat_http_requests_total{status="401"}[5m])) * 60 > 30
+        for: 5m
+        labels: {severity: ticket}
+        annotations:
+          summary: "Over 30 rejected logins/tokens a minute for 5m: credential stuffing, a leaked or expired client token, or an IdP problem"
+
+      - alert: AccessDeniedBurst
+        expr: sum(rate(giodat_http_requests_total{status="403"}[5m])) * 60 > 30
+        for: 5m
+        labels: {severity: ticket}
+        annotations:
+          summary: "Over 30 forbidden requests a minute for 5m: someone probing files or admin routes they may not use"
+
+      - alert: IpGuardCutOff
+        expr: sum by (scope) (increase(giodat_ratelimit_rejected_total{scope=~"ip|ip_auth_fail"}[10m])) > 50
+        labels: {severity: ticket}
+        annotations:
+          summary: "The per-IP guard rejected over 50 requests ({{ $labels.scope }}) in 10m: a flood or a token-guessing client"
+
+      - alert: MalwareUploaded
+        expr: sum(increase(giodat_scan_rejected_total{reason="malware"}[15m])) > 0
+        labels: {severity: ticket}
+        annotations:
+          summary: "The scan quarantined malware in the last 15m: check who uploaded it (the audit log) and whether it was shared"
+
+      - alert: DeleterRefusedMessage
+        expr: sum by (kind) (increase(giodat_deleter_refused_total[15m])) > 0
+        labels: {severity: page}
+        annotations:
+          summary: "The deleter refused a {{ $labels.kind }} deletion Postgres doesn't back: never sent by the outbox, so a forged message (a compromised worker?); RUNBOOK \"A user purge that never finished\""
+

@@ -189,6 +189,8 @@ SEARCH_VECTOR_SKIPPED = Counter("giodat_search_vector_skipped_total",
 INDEX_CHUNKS_UNEMBEDDED = Counter("giodat_index_chunks_unembedded_total",
                                   "Chunks indexed without a vector: the file's embedding budget ran out", [])
 UPLOAD_REJECTED = Counter("giodat_upload_rejected_total", "Uploads rejected at completion", ["reason"])
+SCAN_REJECTED = Counter("giodat_scan_rejected_total", "Versions the scan stage rejected (malware is alerted on)",
+                        ["reason"])
 # a deletion or purge message Postgres doesn't back (nothing ended, nothing requested): forged, or a bug. Alerted on
 DELETIONS_REFUSED = Counter("giodat_deleter_refused_total", "Deletion/purge messages the deleter refused", ["kind"])
 
