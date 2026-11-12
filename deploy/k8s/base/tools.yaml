@@ -16,6 +16,8 @@ spec:
       template:
         spec:
           restartPolicy: Never
+          serviceAccountName: dlq-replay
+          automountServiceAccountToken: false   # no Kubernetes API calls
           securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
           containers:
             - name: dlq-replay
@@ -40,6 +42,8 @@ spec:
       template:
         spec:
           restartPolicy: Never
+          serviceAccountName: orphan-sweep
+          automountServiceAccountToken: false   # no Kubernetes API calls
           securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
           containers:
             - name: orphan-sweep

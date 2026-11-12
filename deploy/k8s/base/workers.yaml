@@ -12,6 +12,8 @@ spec:
   template:
     metadata: {labels: {app: worker-finalizer, giodat.io/metrics: worker}}
     spec:
+      serviceAccountName: worker-finalizer
+      automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
       containers:
         - name: worker-finalizer
@@ -37,6 +39,8 @@ spec:
   template:
     metadata: {labels: {app: worker-relay, giodat.io/metrics: worker}}
     spec:
+      serviceAccountName: worker-relay
+      automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
       containers:
         - name: worker-relay
@@ -60,6 +64,8 @@ spec:
   template:
     metadata: {labels: {app: worker-retrier, giodat.io/metrics: worker}}
     spec:
+      serviceAccountName: worker-retrier
+      automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
       containers:
         - name: worker-retrier
@@ -83,6 +89,8 @@ spec:
   template:
     metadata: {labels: {app: worker-reconciler, giodat.io/metrics: worker}}
     spec:
+      serviceAccountName: worker-reconciler
+      automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
       containers:
         - name: worker-reconciler
@@ -108,6 +116,8 @@ spec:
   template:
     metadata: {labels: {app: worker-acl, giodat.io/metrics: worker}}
     spec:
+      serviceAccountName: worker-acl
+      automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
       containers:
         - name: worker-acl
@@ -131,6 +141,8 @@ spec:
   template:
     metadata: {labels: {app: worker-housekeeping, giodat.io/metrics: worker}}
     spec:
+      serviceAccountName: worker-housekeeping
+      automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
       containers:
         - name: worker-housekeeping
@@ -156,6 +168,8 @@ spec:
   template:
     metadata: {labels: {app: worker-scan, giodat.io/metrics: worker}}
     spec:
+      serviceAccountName: worker-scan
+      automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
       containers:
         - name: worker-scan
@@ -181,6 +195,8 @@ spec:
   template:
     metadata: {labels: {app: worker-extract, role: extract-worker, giodat.io/metrics: worker}}
     spec:
+      serviceAccountName: worker-extract
+      automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
       containers:
         - name: worker-extract
@@ -208,6 +224,8 @@ spec:
   template:
     metadata: {labels: {app: worker-index, giodat.io/metrics: worker}}
     spec:
+      serviceAccountName: worker-index
+      automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
       containers:
         - name: worker-index
@@ -233,6 +251,8 @@ spec:
   template:
     metadata: {labels: {app: worker-deleter, giodat.io/metrics: worker}}
     spec:
+      serviceAccountName: worker-deleter
+      automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
       containers:
         - name: worker-deleter
@@ -259,6 +279,8 @@ spec:
   template:
     metadata: {labels: {app: s3-event-adapter}}
     spec:
+      serviceAccountName: s3-event-adapter
+      automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true}   # the image's uid 10001
       containers:
         - name: adapter

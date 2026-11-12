@@ -5,6 +5,7 @@ kind: Kustomization
 namespace: giodat
 resources:
   - namespace.yaml
+  - serviceaccounts.yaml
   - secrets.yaml
   - config.yaml
   - postgres.yaml

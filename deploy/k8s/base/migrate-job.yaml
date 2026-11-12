@@ -12,6 +12,8 @@ spec:
   template:
     spec:
       restartPolicy: OnFailure
+      serviceAccountName: migrate
+      automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000}
       containers:
         - name: migrate

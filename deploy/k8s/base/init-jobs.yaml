@@ -11,6 +11,8 @@ spec:
   template:
     spec:
       restartPolicy: OnFailure
+      serviceAccountName: init-topics
+      automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000}
       containers:
         - name: topics
@@ -37,6 +39,8 @@ spec:
   template:
     spec:
       restartPolicy: OnFailure
+      serviceAccountName: init-buckets
+      automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000}
       containers:
         - name: buckets
@@ -74,6 +78,8 @@ spec:
   template:
     spec:
       restartPolicy: OnFailure
+      serviceAccountName: init-es
+      automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 100}
       containers:
         - name: index

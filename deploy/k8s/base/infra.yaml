@@ -28,6 +28,8 @@ spec:
   template:
     metadata: {labels: {app: kafka}}
     spec:
+      serviceAccountName: kafka
+      automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: kafka
@@ -75,6 +77,8 @@ spec:
   template:
     metadata: {labels: {app: redis}}
     spec:
+      serviceAccountName: redis
+      automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: redis
@@ -103,6 +107,8 @@ spec:
   template:
     metadata: {labels: {app: jaeger}}
     spec:
+      serviceAccountName: jaeger
+      automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true}
       containers:
         - name: jaeger
@@ -148,6 +154,8 @@ spec:
   template:
     metadata: {labels: {app: elasticsearch}}
     spec:
+      serviceAccountName: elasticsearch
+      automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}, fsGroup: 1000}   # the data volume writable by ES's user
       containers:
         - name: elasticsearch
@@ -186,6 +194,8 @@ spec:
   template:
     metadata: {labels: {app: seaweedfs}}
     spec:
+      serviceAccountName: seaweedfs
+      automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: seaweedfs
@@ -229,6 +239,8 @@ spec:
       # clamav (uid 100) from the start, not the image's root init (Pod Security "restricted"): it only set up what's
       # here already (the signatures on the claim, owned by clamav through fsGroup; the socket in /tmp) and then ran
       # these two as clamav
+      serviceAccountName: clamav
+      automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 100, runAsGroup: 101,
                         fsGroup: 101}
       containers:
@@ -264,6 +276,8 @@ spec:
   template:
     metadata: {labels: {app: embeddings}}
     spec:
+      serviceAccountName: embeddings
+      automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000}
       containers:
         - name: embeddings

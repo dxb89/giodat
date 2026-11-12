@@ -152,6 +152,37 @@ patches:
                   - {name: ES_CA_CERT, value: /etc/es-ca/ca.crt}
                 volumeMounts: [{name: es-ca, mountPath: /etc/es-ca, readOnly: true}]
             volumes: [{name: es-ca, secret: {secretName: giodat-es-http-certs-public, items: [{key: ca.crt, path: ca.crt}]}}]
+  # the accounts of the base's workloads this layer replaces (operators and charts bring their own)
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: ServiceAccount
+      metadata: {name: elasticsearch, namespace: giodat}
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: ServiceAccount
+      metadata: {name: postgres, namespace: giodat}
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: ServiceAccount
+      metadata: {name: kafka, namespace: giodat}
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: ServiceAccount
+      metadata: {name: init-topics, namespace: giodat}
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: ServiceAccount
+      metadata: {name: redis, namespace: giodat}
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: ServiceAccount
+      metadata: {name: seaweedfs, namespace: giodat}
   # how each app signs people in (deploy/terraform/auth.tf: the dev login, or with var.sso the IdP outside the
   # cluster): its auth-<app> ConfigMap instead of the base's own values (an `env` entry would win over envFrom)
   - patch: |-

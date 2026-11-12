@@ -675,3 +675,27 @@ def test_every_pod_the_repo_defines_for_kind_passes_pod_security_restricted():
             assert psc.get("runAsNonRoot") is True or sc.get("runAsNonRoot") is True, f"{name}/{c['name']}"
         checked += 1
     assert checked > 20
+
+
+def test_every_pod_the_repo_defines_has_its_own_service_account_and_no_api_token():
+    # none of the app's pods calls the Kubernetes API (Reloader and the operators have their own): an account of its
+    # own (an identity to grant to later) and no token mounted (security class 13); the namespace's `default`
+    # account mounts none either, for any pod that names no account
+    sa_docs = list(yaml.safe_load_all((ROOT / "deploy/k8s/base/serviceaccounts.yaml").read_text()))
+    accounts = {d["metadata"]["name"]: d for d in sa_docs if d and d["kind"] == "ServiceAccount"}
+    # `default` exists in every namespace: kind's Terraform sets it (it can't be created from a manifest)
+    tf = (ROOT / "deploy/terraform/main.tf").read_text()
+    assert 'resource "kubernetes_default_service_account_v1" "giodat"' in tf
+    assert "automount_service_account_token = false" in tf
+    docs = [d for f in sorted((ROOT / "deploy/k8s/base").glob("*.yaml")) for d in yaml.safe_load_all(f.read_text())]
+    docs += list(yaml.safe_load_all((ROOT / "deploy/k8s/overlays/kind/monitoring.yaml").read_text()))
+    for d in docs:
+        if not d or d["kind"] not in ("Deployment", "StatefulSet", "Job", "CronJob"):
+            continue
+        if d["metadata"].get("namespace") == "monitoring":
+            continue
+        spec = d["spec"]["jobTemplate"]["spec"] if d["kind"] == "CronJob" else d["spec"]
+        pod, name = spec["template"]["spec"], d["metadata"]["name"]
+        assert pod.get("automountServiceAccountToken") is False, name
+        assert pod.get("serviceAccountName") == name and name in accounts, name
+        assert accounts[name].get("automountServiceAccountToken") is False, name

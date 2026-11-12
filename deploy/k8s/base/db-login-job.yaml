@@ -11,6 +11,8 @@ spec:
   template:
     spec:
       restartPolicy: OnFailure
+      serviceAccountName: db-login
+      automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 999}
       containers:
         - name: psql

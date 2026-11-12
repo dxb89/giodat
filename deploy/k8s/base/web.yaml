@@ -12,6 +12,8 @@ spec:
   template:
     metadata: {labels: {app: web}}
     spec:
+      serviceAccountName: web
+      automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 100, runAsGroup: 101}
       containers:
         - name: web
@@ -51,6 +53,8 @@ spec:
   template:
     metadata: {labels: {app: admin-web}}
     spec:
+      serviceAccountName: admin-web
+      automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 100, runAsGroup: 101}
       containers:
         - name: admin-web
@@ -90,6 +94,8 @@ spec:
   template:
     metadata: {labels: {app: operator-web}}
     spec:
+      serviceAccountName: operator-web
+      automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 100, runAsGroup: 101}
       containers:
         - name: operator-web
@@ -131,6 +137,8 @@ spec:
   template:
     metadata: {labels: {app: files-proxy}}
     spec:
+      serviceAccountName: files-proxy
+      automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 101}
       containers:
         - name: nginx

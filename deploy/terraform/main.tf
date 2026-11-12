@@ -57,6 +57,13 @@ locals {
   app = data.kustomization_build.app
 }
 
+# the namespace's `default` account (every namespace has one): mounts no API token, for any pod that names no account
+# of its own (STATUS: kind closer to production, b; the base gives every workload one)
+resource "kubernetes_default_service_account_v1" "giodat" {
+  metadata { namespace = kubernetes_namespace_v1.giodat.metadata[0].name }
+  automount_service_account_token = false
+}
+
 resource "kustomization_resource" "p0" {
   for_each = local.app.ids_prio[0]
   manifest = local.app.manifests[each.value]

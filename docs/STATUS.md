@@ -34,8 +34,12 @@ work: `deploy/openbao/setup.sh` (unseal after a reboot), the outside stores up (
      restricted provider, the Kafka ACL Job's security context, the S3 gateway's logs on emptyDir. The dry run now
      refuses nothing; a deploy test applies the same rules to every pod template in the repo; `make kind-e2e` 31, 13,
      6 (the EICAR scan included).
-   - **b. One service account per app, its token not mounted** (35 of 41 pods mount the `default` account's token
-     today; only operators' pods need one): security class 13.
+   - **b. One service account per app, no API token: DONE 2026-11-12.** 33 accounts in base/serviceaccounts.yaml
+     (each workload its own, automountServiceAccountToken false), `default` set by Terraform
+     (kubernetes_default_service_account_v1: it exists in every namespace), the overlay drops the accounts of the
+     base workloads it replaces, the Kafka ACL Job mounts none. Running pods with a token: only operator-made ones
+     (CNPG's instances and pooler, Strimzi's entity operator and broker); whether Strimzi's broker needs one is a
+     follow-up. Deploy test; `make kind-e2e` 31, 13, 6.
    - **c. Default-deny NetworkPolicies** (ingress and egress) in `giodat`, with explicit allows per app (DNS, Postgres
      through the pooler, Kafka, Elasticsearch, storage, Valkey, OpenBao for ESO, the model service, the IdP,
      Jaeger, Prometheus's scrapes): finds undeclared dependencies.

@@ -19,6 +19,7 @@ spec:
     spec:
       automountServiceAccountToken: false   # no Kubernetes API credentials in the pod that parses hostile files
       enableServiceLinks: false             # no other services' addresses in its environment (compose: limits only)
+      serviceAccountName: extractor
       securityContext:
         seccompProfile: {type: RuntimeDefault}  # the runtime's syscall filter: Docker applies it, Kubernetes doesn't
         runAsNonRoot: true

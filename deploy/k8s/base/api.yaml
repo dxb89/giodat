@@ -12,6 +12,8 @@ spec:
   template:
     metadata: {labels: {app: api, giodat.io/metrics: api}}
     spec:
+      serviceAccountName: api
+      automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
       containers:
         - name: api
@@ -53,6 +55,8 @@ spec:
   template:
     metadata: {labels: {app: api-internal, giodat.io/metrics: api}}
     spec:
+      serviceAccountName: api-internal
+      automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
       containers:
         - name: api-internal
