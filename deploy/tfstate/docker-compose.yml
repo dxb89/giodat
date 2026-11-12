@@ -11,7 +11,9 @@ services:
     # weed itself, as the container's root (rootless Docker: your own user): the image's entrypoint would switch to its
     # own user, which can't read the keys (mode 600, yours)
     entrypoint: ["/usr/bin/weed"]
-    command: ["server", "-master.telemetry=false", "-dir=/data", "-s3", "-s3.config=/etc/tfstate/s3.json", "-s3.port.https=8433",
+    # master, volume server and filer (no auth) on the container's loopback; only the S3 gateway listens outside
+    command: ["server", "-master.telemetry=false", "-ip=127.0.0.1", "-s3.ip.bind=0.0.0.0",
+              "-dir=/data", "-s3", "-s3.config=/etc/tfstate/s3.json", "-s3.port.https=8433",
               "-s3.cert.file=/etc/tfstate/tls/server.crt", "-s3.key.file=/etc/tfstate/tls/server.key",
               "-master.volumeSizeLimitMB=64", "-volume.max=0"]
     volumes:

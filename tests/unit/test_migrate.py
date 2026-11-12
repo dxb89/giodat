@@ -425,3 +425,24 @@ def test_without_the_lock_database_migrations_still_run_on_their_own_lock(fresh_
         applied = Migrator(connect_factory(fresh_db), REAL, lock_connect=unreachable).migrate()
     assert len(applied) == len(REAL)
     assert "cluster-wide lock" in caplog.text
+
+
+def test_a_cluster_lock_not_granted_in_time_fails_the_run_and_never_migrates_alongside(fresh_db):
+    # degrading is for a lock database we can't reach; a lock held too long is another migration still running:
+    # running anyway would be the race the lock exists for
+    from urllib.parse import urlparse, urlunparse
+
+    import psycopg
+
+    from giodat.migrate import CLUSTER_LOCK_KEY, lock_connect_factory
+    admin = urlunparse(urlparse(fresh_db)._replace(path="/postgres"))
+    with psycopg.connect(admin, autocommit=True) as holder:
+        holder.execute("SELECT pg_advisory_lock(%s)", (CLUSTER_LOCK_KEY,))
+        try:
+            runner = Migrator(connect_factory(fresh_db), REAL, lock_timeout="200ms",
+                              lock_connect=lock_connect_factory(fresh_db))
+            with pytest.raises(MigrationError, match="cluster-wide lock"):
+                runner.migrate()
+        finally:
+            holder.execute("SELECT pg_advisory_unlock(%s)", (CLUSTER_LOCK_KEY,))
+    assert q(fresh_db, "SELECT to_regclass('schema_migrations')") == [(None,)]   # nothing ran

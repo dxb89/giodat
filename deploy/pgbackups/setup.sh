@@ -11,6 +11,7 @@ key() { od -An -N24 -tx1 /dev/urandom | tr -d ' \n'; }
 . "${OPENBAO_ENV:-$HOME/.config/giodat/openbao/env}"
 bao() { docker exec -i -e BAO_TOKEN giodat-openbao-openbao-1 bao "$@"; }   # the token by name: never in argv
 
+bao status >/dev/null 2>&1 || { echo "OpenBao is sealed or down: run deploy/openbao/setup.sh first" >&2; exit 1; }
 # CNPG's key lives in OpenBao (ESO gives it to the cluster, giodat/pgbackups); made here once, never overwritten
 cnpg=$(bao kv get -mount=giodat -field=cnpg pgbackups 2>/dev/null || true)
 if [ -z "$cnpg" ]; then

@@ -110,19 +110,30 @@ class Migrator:
         self.lock_connect = lock_connect  # the cluster-wide lock's connection (lock_connect_factory); None: none
 
     def _cluster_lock(self) -> Optional[Connection]:
-        """Wait for the cluster-wide lock (another database's migration holds it); None if it can't be taken: a
-        managed Postgres may refuse connections to its maintenance database. Then the per-database lock alone
-        serialises runs, as before: degraded, said in the log, never a failed deploy."""
+        """Wait for the cluster-wide lock (another database's migration holds it), as long as `lock_timeout`; past it,
+        the run fails (running alongside would be the race the lock prevents). Only a lock database we can't reach
+        degrades (a managed Postgres may refuse connections to its maintenance database): then the per-database lock
+        alone serialises runs, as before, said in the log."""
         if self.lock_connect is None:
             return None
         try:
             conn = self.lock_connect()
-            conn.execute("SELECT pg_advisory_lock(%s)", (CLUSTER_LOCK_KEY,))
-            return conn
-        except Exception as exc:  # noqa: BLE001 - any failure to lock: degrade to the per-database lock
+        except Exception as exc:  # noqa: BLE001 - can't reach the lock database: degrade to the per-database lock
             log.warning("migrate: no cluster-wide lock (%s: %s); databases of this cluster could migrate at once",
                         type(exc).__name__, exc)
             return None
+        try:
+            from psycopg import errors, sql
+            conn.execute(sql.SQL("SET lock_timeout = {}").format(sql.Literal(self.lock_timeout)))
+            conn.execute("SELECT pg_advisory_lock(%s)", (CLUSTER_LOCK_KEY,))
+            return conn
+        except errors.LockNotAvailable:
+            conn.close()
+            raise MigrationError(f"another migration on this cluster held the cluster-wide lock for over "
+                                 f"{self.lock_timeout}: run again when it's done") from None
+        except BaseException:
+            conn.close()
+            raise
 
     # ------------------------------------------------------------ inspection
     @staticmethod
@@ -169,8 +180,12 @@ class Migrator:
             return self._migrate(baseline)
         finally:
             if cluster is not None:
-                cluster.execute("SELECT pg_advisory_unlock(%s)", (CLUSTER_LOCK_KEY,))
-                cluster.close()
+                try:   # closing the session frees the lock anyway: an error here mustn't hide the run's own result
+                    cluster.execute("SELECT pg_advisory_unlock(%s)", (CLUSTER_LOCK_KEY,))
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("migrate: releasing the cluster-wide lock: %s", exc)
+                finally:
+                    cluster.close()
 
     def _migrate(self, baseline: Optional[int]) -> list[str]:
         conn = self.connect()

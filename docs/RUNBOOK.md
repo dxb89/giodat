@@ -220,6 +220,15 @@ wrote it: the retry topics, `kafka/access.json`); for a real purge that's a purg
 the request and carries on. A `kind="file"` refusal is a deletion for something Postgres still holds live: never
 expected from the outbox, so investigate it as an attack.
 
+## The backups store's certificate (kind lab)
+
+`deploy/pgbackups` serves HTTPS with its own CA, valid 10 years. To renew (or after the CA's key leaked):
+`rm -r ~/.config/giodat/pgbackups/tls`, `deploy/pgbackups/setup.sh` (a new CA and certificate, the store restarted),
+`terraform apply` (the cluster's `pgbackups-ca` Secret), then a rolling restart of the Postgres cluster
+(`kubectl annotate cluster.postgresql.cnpg.io giodat-pg kubectl.kubernetes.io/restartedAt=$(date -u +%FT%TZ)
+--overwrite`): the backup sidecar reads the CA only when its pod starts. Check: the cluster's `ContinuousArchiving`
+condition is True again.
+
 ## Compose: everything unready after Postgres was recreated
 
 `/readyz` says postgres is down, PgBouncer logs `server login has been failing` and dials an address Postgres no
