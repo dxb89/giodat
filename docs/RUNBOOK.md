@@ -240,6 +240,13 @@ is an adjustment.
 --overwrite`): the backup sidecar reads the CA only when its pod starts. Check: the cluster's `ContinuousArchiving`
 condition is True again.
 
+**A replica that crash-loops instead** (`KubePodNotReady` on `giodat-pg-<n>`, restarts climbing; found 2026-11-12):
+an instance that was once the primary archives its leftover WAL when it starts, and a pod that predates the CA (or
+store) change has no CA to do it with: `barman-cloud-wal-archive` fails ("SSL validation failed ... No such file or
+directory"), the startup probe kills it, and a rolling restart that only restarts the container never gives it the new
+spec. Delete the pod (`kubectl -n giodat delete pod giodat-pg-<n>`): CNPG recreates it from the current spec on the
+same volume, and it catches up as a replica. Check: the cluster "in healthy state", `ContinuousArchiving` True.
+
 ## Compose: everything unready after Postgres was recreated
 
 `/readyz` says postgres is down, PgBouncer logs `server login has been failing` and dials an address Postgres no
