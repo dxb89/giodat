@@ -69,6 +69,8 @@ awk '$1 ~ /^(docker\.io\/library\/)?import-/ {print $2, $1}' /root/imgs | sort |
   | awk '{print $2}' | xargs -r ctr -n k8s.io images rm --sync > /dev/null
 SH
 done
+# and Docker's build cache, which every rebuild grows: the least recently used layers go, the current builds' stay
+docker builder prune -f --keep-storage 10GB
 
 # 3. OpenBao's plumbing (and the namespace) first, then its credentials: new random ones on a new machine
 . ~/.config/giodat/openbao/env && . ~/.config/giodat/tfstate/env
@@ -282,15 +284,21 @@ Grafana, kube-state-metrics, node-exporter) and metrics-server in `kube-system` 
 compose's file, `observability/alerts.yml`, loaded as it is; `WorkerDown` also reads kube-state-metrics, because a
 worker without a pod leaves no target to report down. The overlay's `monitoring.yaml` names what it scrapes with
 compose's job names (`api`, `workers`, and `kafka`: Strimzi's Kafka Exporter, switched on in `charts/kafka`), and
-lets only the `monitoring` namespace reach the metrics port (9100). The scheduler, controller manager, etcd and
-kube-proxy aren't scraped: kind binds them to localhost. Alertmanager has no receiver yet (the lab: alerts show in its
-UI and Prometheus's). Grafana's admin password lives in OpenBao (`grafana`, `admin_password`).
+lets only Prometheus's pods reach the metrics port; inside `monitoring` only Prometheus, Alertmanager and Grafana open
+connections, so no pod elsewhere reaches Alertmanager's unauthenticated API (a silence would mute the security
+alerts). node-exporter runs on the host network, as its chart requires: no policy applies to it. The scheduler,
+controller manager, etcd and kube-proxy aren't scraped: kind binds them to localhost. Alertmanager mails every alert
+(resolved ones too) to `ops@giodat.lab` through the overlay's Mailpit, a mail catcher standing in for the team's
+mailbox; the chart's always-on `Watchdog` and `InfoInhibitor` go nowhere, so on a healthy cluster they are the only
+alerts firing. Grafana's admin password lives in OpenBao (`grafana`, `admin_password`), read through a store of its own;
+Grafana itself reads Secrets in `monitoring` only (its chart's default was every namespace).
 
 Nothing is routed; open a UI with a port-forward:
 
 ```bash
 kubectl -n monitoring port-forward svc/kps-prometheus 9090:9090        # http://localhost:9090/alerts, /targets
 kubectl -n monitoring port-forward svc/kps-alertmanager 9093:9093
+kubectl -n monitoring port-forward svc/mailpit 8025:8025               # the alert mails: http://localhost:8025
 kubectl -n monitoring port-forward svc/kps-grafana 3030:80             # user admin, password:
 . ~/.config/giodat/openbao/env && docker exec -e BAO_TOKEN giodat-openbao-openbao-1 bao kv get -mount=giodat -field=admin_password grafana
 ```
@@ -300,8 +308,8 @@ Its images, loaded like the others in step 2 on a slow network (`docker pull --p
 `quay.io/prometheus/alertmanager:v0.35.0`, `quay.io/prometheus-operator/prometheus-operator:v0.95.2`,
 `quay.io/prometheus-operator/prometheus-config-reloader:v0.95.2`, `docker.io/grafana/grafana:13.3.1-distroless`,
 `quay.io/kiwigrid/k8s-sidecar:2.14.3`, `quay.io/prometheus/node-exporter:v1.12.1-distroless`,
-`registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.20.0`; Grafana and `registry.k8s.io/metrics-server/
-metrics-server:v0.9.0` don't export for one platform from this Docker (a 15 KB archive, "content digest not found"):
+`registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.20.0`; Grafana, `registry.k8s.io/metrics-server/
+metrics-server:v0.9.0` and `axllent/mailpit:v1.29.6` don't export for one platform from this Docker (a 15 KB archive, "content digest not found"):
 `docker exec <node> crictl pull <image>` on each node instead.
 
 ## The tools

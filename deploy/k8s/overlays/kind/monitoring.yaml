@@ -1,5 +1,6 @@
 # What Prometheus scrapes on kind (deploy/terraform/monitoring.tf runs kube-prometheus-stack), with compose's job
-# names (observability/prometheus.yml): the alert rules are the same file on both and select on them.
+# names (observability/prometheus.yml): the alert rules are the same file on both and select on them. A pod is scraped
+# by its `giodat.io/metrics` label (api or worker: base/api.yaml, base/workers.yaml), on METRICS_PORT (app-config).
 apiVersion: monitoring.coreos.com/v1
 kind: PodMonitor
 metadata:
@@ -7,9 +8,9 @@ metadata:
   namespace: giodat
 spec:
   selector:
-    matchExpressions: [{key: app, operator: In, values: [api, api-internal]}]
+    matchLabels: {giodat.io/metrics: api}
   podMetricsEndpoints:
-    - portNumber: 9100   # METRICS_PORT (app-config), off the API port (invariant 11b)
+    - port: metrics   # METRICS_PORT, off the API port (invariant 11b)
       path: /metrics
       relabelings:
         - {action: replace, targetLabel: job, replacement: api}
@@ -22,13 +23,9 @@ metadata:
   namespace: giodat
 spec:
   selector:
-    matchExpressions:
-      - key: app
-        operator: In
-        values: [worker-acl, worker-deleter, worker-extract, worker-finalizer, worker-housekeeping, worker-index,
-                 worker-reconciler, worker-relay, worker-retrier, worker-scan]
+    matchLabels: {giodat.io/metrics: worker}
   podMetricsEndpoints:
-    - portNumber: 9100
+    - port: metrics
       path: /metrics
       relabelings:
         - {action: replace, targetLabel: job, replacement: workers}
@@ -58,13 +55,63 @@ metadata:
   namespace: giodat
 spec:
   podSelector:
-    matchExpressions:
-      - key: app
-        operator: In
-        values: [api, api-internal, worker-acl, worker-deleter, worker-extract, worker-finalizer, worker-housekeeping,
-                 worker-index, worker-reconciler, worker-relay, worker-retrier, worker-scan]
+    matchExpressions: [{key: giodat.io/metrics, operator: Exists}]
   policyTypes: [Ingress]
   ingress:
     - ports: [{port: 8000}]          # the API (the workers listen on nothing else)
-    - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}}]
-      ports: [{port: 9100}]
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: prometheus}}
+      ports: [{port: metrics}]
+---
+# Inside `monitoring`, only Prometheus, Alertmanager and Grafana open connections (scrapes, alerts, queries, mail);
+# no pod elsewhere reaches its unauthenticated APIs (a silence would mute the security alerts). Port-forwards still
+# work (they don't pass through the pod network). node-exporter runs on the host network: no policy applies to it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: monitoring-from-itself-only
+  namespace: monitoring
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions: [{key: app.kubernetes.io/name, operator: In, values: [prometheus, alertmanager, grafana]}]
+---
+# Where alerts go (monitoring.tf: Alertmanager's email receiver): a mail catcher stands in for the team's mailbox in the
+# lab. Read it with `kubectl -n monitoring port-forward svc/mailpit 8025:8025` (http://localhost:8025). No internet.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mailpit
+  namespace: monitoring
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: mailpit}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: mailpit}}
+    spec:
+      securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
+      containers:
+        - name: mailpit
+          image: axllent/mailpit:v1.29.6@sha256:0b5c5f7ffd3c93474baa7fd3869c1462e5a3d03256ed0933dfc0e7d81d794036
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: MP_MAX_MESSAGES, value: "500"}   # the newest 500: a catcher, not an archive
+          ports: [{name: smtp, containerPort: 1025}, {name: http, containerPort: 8025}]
+          readinessProbe: {httpGet: {path: /livez, port: http}}
+          resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}, readOnlyRootFilesystem: true}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]   # its message store (a temp file)
+      volumes: [{name: tmp, emptyDir: {sizeLimit: 64Mi}}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mailpit
+  namespace: monitoring
+spec:
+  selector: {app.kubernetes.io/name: mailpit}
+  ports: [{name: smtp, port: 1025, targetPort: smtp}, {name: http, port: 8025, targetPort: http}]

@@ -10,7 +10,7 @@ spec:
   replicas: 1
   selector: {matchLabels: {app: api}}
   template:
-    metadata: {labels: {app: api}}
+    metadata: {labels: {app: api, giodat.io/metrics: api}}
     spec:
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
       containers:
@@ -51,7 +51,7 @@ spec:
   replicas: 1
   selector: {matchLabels: {app: api-internal}}
   template:
-    metadata: {labels: {app: api-internal}}
+    metadata: {labels: {app: api-internal, giodat.io/metrics: api}}
     spec:
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
       containers:

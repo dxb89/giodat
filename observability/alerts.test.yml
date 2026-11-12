@@ -116,9 +116,33 @@ tests:
       - eval_time: 10m
         alertname: WorkerDown
         exp_alerts:
-          - exp_labels: {severity: page, namespace: giodat, deployment: worker-index, instance: worker-index}
+          - exp_labels: {severity: page, instance: worker-index}
             exp_annotations:
               summary: "worker-index is down: its work stops (and if it's the reconciler, so do the stall alerts and the pipeline's safety net)"
+
+  - interval: 1m
+    input_series:
+      # on kind a crash-looping worker meets both halves (its scrape fails, no pod available): it pages once
+      - series: 'up{job="workers", instance="worker-scan"}'
+        values: '0x15'
+      - series: 'kube_deployment_status_replicas_available{namespace="giodat", deployment="worker-scan", job="kube-state-metrics"}'
+        values: '0x15'
+      # Strimzi's exporter without a pod: no target, so no up == 0; kube-state-metrics says it
+      - series: 'kube_deployment_status_replicas_available{namespace="giodat", deployment="giodat-kafka-exporter"}'
+        values: '0x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: WorkerDown
+        exp_alerts:
+          - exp_labels: {severity: page, job: workers, instance: worker-scan}
+            exp_annotations:
+              summary: "worker-scan is down: its work stops (and if it's the reconciler, so do the stall alerts and the pipeline's safety net)"
+      - eval_time: 12m
+        alertname: KafkaLagUnmonitored
+        exp_alerts:
+          - exp_labels: {severity: ticket}
+            exp_annotations:
+              summary: "kafka-exporter is down: consumer lag isn't being measured"
 
   # security signals: each fires on its attack pattern, not on everyday noise
   - interval: 1m

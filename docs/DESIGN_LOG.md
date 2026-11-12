@@ -885,8 +885,12 @@ Prometheus. Decisions:
   rule says so in the same file: `WorkerDown` adds kube-state-metrics' available replicas (no pod, no target), a half
   that matches nothing on compose.
 - **Consumer lag:** Strimzi's own Kafka Exporter (its credentials) instead of a second exporter with a KafkaUser.
-- **Exposure:** no route; port-forwards only. The metrics port answers the `monitoring` namespace only.
-- **Not yet:** Alertmanager has no receiver (no mail or chat in the lab); kind's control-plane components aren't
-  scraped (bound to localhost).
+- **Exposure:** no route; port-forwards only. The metrics port answers Prometheus's pods only, and inside `monitoring`
+  only Prometheus, Alertmanager and Grafana open connections (Alertmanager's API has no login: a pod that reached it
+  could silence the security alerts). Grafana's chart wanted a ClusterRole reading Secrets everywhere: a Role in
+  `monitoring` instead (class 13, found by the review).
+- **Where alerts go:** email, as a team would get it; in the lab a mail catcher (Mailpit) stands in for the mailbox. A
+  real deployment: an SMTP relay over TLS, and a pager for `severity: page`.
+- **Not yet:** kind's control-plane components aren't scraped (bound to localhost).
 
 ## Known gaps (see docs/STATUS.md)

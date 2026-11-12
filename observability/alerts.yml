@@ -39,10 +39,13 @@ groups:
       - alert: WorkerDown
         # compose: the scrape fails. Kubernetes: a worker with no pod leaves no target at all, so kube-state-metrics
         # (absent on compose: this half matches nothing there)
+        # (one alert per worker: `or on(instance)` drops the second half where the first already fires)
         expr: |
           up{job="workers"} == 0
-          or label_replace(kube_deployment_status_replicas_available{namespace="giodat", deployment=~"worker-.*"} == 0,
-                           "instance", "$1", "deployment", "(.*)")
+          or on(instance)
+          max by (instance) (label_replace(
+            kube_deployment_status_replicas_available{namespace="giodat", deployment=~"worker-.*"} == 0,
+            "instance", "$1", "deployment", "(.*)"))
         for: 5m
         labels: {severity: page}
         annotations:
@@ -112,7 +115,10 @@ groups:
           summary: "{{ $labels.consumergroup }} has been over 100 messages behind for 15m ({{ $value }} now): the stage is stuck or too slow"
 
       - alert: KafkaLagUnmonitored
-        expr: up{job="kafka"} == 0
+        # Kubernetes: Strimzi's exporter without a pod leaves no target (kube-state-metrics; nothing on compose)
+        expr: |
+          up{job="kafka"} == 0
+          or on() max(kube_deployment_status_replicas_available{namespace="giodat", deployment="giodat-kafka-exporter"} == 0)
         for: 10m
         labels: {severity: ticket}
         annotations:

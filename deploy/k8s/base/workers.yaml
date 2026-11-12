@@ -10,7 +10,7 @@ spec:
   replicas: 1
   selector: {matchLabels: {app: worker-finalizer}}
   template:
-    metadata: {labels: {app: worker-finalizer}}
+    metadata: {labels: {app: worker-finalizer, giodat.io/metrics: worker}}
     spec:
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
       containers:
@@ -35,7 +35,7 @@ spec:
   replicas: 1
   selector: {matchLabels: {app: worker-relay}}
   template:
-    metadata: {labels: {app: worker-relay}}
+    metadata: {labels: {app: worker-relay, giodat.io/metrics: worker}}
     spec:
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
       containers:
@@ -58,7 +58,7 @@ spec:
   replicas: 1
   selector: {matchLabels: {app: worker-retrier}}
   template:
-    metadata: {labels: {app: worker-retrier}}
+    metadata: {labels: {app: worker-retrier, giodat.io/metrics: worker}}
     spec:
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
       containers:
@@ -81,7 +81,7 @@ spec:
   replicas: 1
   selector: {matchLabels: {app: worker-reconciler}}
   template:
-    metadata: {labels: {app: worker-reconciler}}
+    metadata: {labels: {app: worker-reconciler, giodat.io/metrics: worker}}
     spec:
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
       containers:
@@ -106,7 +106,7 @@ spec:
   replicas: 1
   selector: {matchLabels: {app: worker-acl}}
   template:
-    metadata: {labels: {app: worker-acl}}
+    metadata: {labels: {app: worker-acl, giodat.io/metrics: worker}}
     spec:
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
       containers:
@@ -129,7 +129,7 @@ spec:
   replicas: 1
   selector: {matchLabels: {app: worker-housekeeping}}
   template:
-    metadata: {labels: {app: worker-housekeeping}}
+    metadata: {labels: {app: worker-housekeeping, giodat.io/metrics: worker}}
     spec:
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
       containers:
@@ -154,7 +154,7 @@ spec:
   replicas: 1
   selector: {matchLabels: {app: worker-scan}}
   template:
-    metadata: {labels: {app: worker-scan}}
+    metadata: {labels: {app: worker-scan, giodat.io/metrics: worker}}
     spec:
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
       containers:
@@ -179,7 +179,7 @@ spec:
   replicas: 1
   selector: {matchLabels: {app: worker-extract}}
   template:
-    metadata: {labels: {app: worker-extract, role: extract-worker}}
+    metadata: {labels: {app: worker-extract, role: extract-worker, giodat.io/metrics: worker}}
     spec:
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
       containers:
@@ -206,7 +206,7 @@ spec:
   replicas: 1
   selector: {matchLabels: {app: worker-index}}
   template:
-    metadata: {labels: {app: worker-index}}
+    metadata: {labels: {app: worker-index, giodat.io/metrics: worker}}
     spec:
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
       containers:
@@ -231,7 +231,7 @@ spec:
   replicas: 1
   selector: {matchLabels: {app: worker-deleter}}
   template:
-    metadata: {labels: {app: worker-deleter}}
+    metadata: {labels: {app: worker-deleter, giodat.io/metrics: worker}}
     spec:
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
       containers:

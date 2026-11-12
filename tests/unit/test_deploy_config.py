@@ -571,33 +571,44 @@ def test_kind_monitoring_scrapes_what_compose_does_with_the_same_rules_and_job_n
     docs = list(yaml.safe_load_all((ROOT / "deploy/k8s/overlays/kind/monitoring.yaml").read_text()))
     monitors = {d["metadata"]["name"]: d for d in docs if d["kind"] == "PodMonitor"}
 
-    def selected(d: dict) -> set[str]:
-        sel = d["spec"].get("podSelector") or d["spec"]["selector"]
-        return set(sel["matchExpressions"][0]["values"])
-
     def job(d: dict) -> str:
         return next(r["replacement"] for r in d["spec"]["podMetricsEndpoints"][0]["relabelings"]
                     if r["targetLabel"] == "job")
-    workers = {d["metadata"]["name"] for d in yaml.safe_load_all((ROOT / "deploy/k8s/base/workers.yaml").read_text())
-               if d and d["kind"] == "Deployment" and d["metadata"]["name"].startswith("worker-")}
-    assert selected(monitors["giodat-workers"]) == workers
-    assert selected(monitors["giodat-api"]) == {"api", "api-internal"}
+    # every API and worker Deployment carries the scrape label its PodMonitor selects, and declares METRICS_PORT
+    # (app-config: the one owner) as `metrics`, the port the monitors and the policy name
+    port = int(yaml.safe_load((ROOT / "deploy/k8s/base/config.yaml").read_text())["data"]["METRICS_PORT"])
+    deployments = [d for f in ("api.yaml", "workers.yaml")
+                   for d in yaml.safe_load_all((ROOT / "deploy/k8s/base" / f).read_text())
+                   if d and d["kind"] == "Deployment" and d["metadata"]["name"] != "s3-event-adapter"]
+    assert len(deployments) == 12
+    for d in deployments:
+        kind = "api" if d["metadata"]["name"] in ("api", "api-internal") else "worker"
+        pod = d["spec"]["template"]
+        assert pod["metadata"]["labels"]["giodat.io/metrics"] == kind, d["metadata"]["name"]
+        ports = pod["spec"]["containers"][0]["ports"]
+        assert {"name": "metrics", "containerPort": port} in ports, d["metadata"]["name"]
+    assert monitors["giodat-api"]["spec"]["selector"]["matchLabels"] == {"giodat.io/metrics": "api"}
+    assert monitors["giodat-workers"]["spec"]["selector"]["matchLabels"] == {"giodat.io/metrics": "worker"}
+    assert {m["spec"]["podMetricsEndpoints"][0]["port"] for m in (monitors["giodat-api"], monitors["giodat-workers"])} \
+        == {"metrics"}
     # compose's jobs (observability/prometheus.yml), which the rules select on (job="workers", job="kafka")
     compose_jobs = {j["job_name"] for j in yaml.safe_load((ROOT / "observability/prometheus.yml").read_text())
                     ["scrape_configs"]}
     assert {job(m) for m in monitors.values()} == compose_jobs == {"api", "workers", "kafka"}
     rules = (ROOT / "observability/alerts.yml").read_text()
     assert set(re.findall(r'job="(\w+)"', rules)) <= compose_jobs
-    # a PodMonitor's portNumber only finds a port the container declares: every scraped pod declares 9100
-    base = [d for f in ("api.yaml", "workers.yaml")
-            for d in yaml.safe_load_all((ROOT / "deploy/k8s/base" / f).read_text())
-            if d and d["kind"] == "Deployment" and d["metadata"]["name"] in workers | {"api", "api-internal"}]
-    assert len(base) == len(workers) + 2
-    for d in base:
-        ports = d["spec"]["template"]["spec"]["containers"][0].get("ports", [])
-        assert {"name": "metrics", "containerPort": 9100} in ports, d["metadata"]["name"]
     # the overlay's own resources get no namespace from the base: each names it (else: `default`)
-    assert all(d["metadata"].get("namespace") == "giodat" for d in docs)
-    # the metrics port answers Prometheus only, on every pod it scrapes there
-    (policy,) = [d for d in docs if d["kind"] == "NetworkPolicy"]
-    assert selected(policy) == workers | {"api", "api-internal"}
+    assert all(d["metadata"].get("namespace") in ("giodat", "monitoring") for d in docs)
+    policies = {d["metadata"]["name"]: d["spec"] for d in docs if d["kind"] == "NetworkPolicy"}
+    # the metrics port answers Prometheus's pods only (not all of `monitoring`), on every scraped pod
+    app = policies["metrics-from-prometheus-only"]
+    assert app["podSelector"] == {"matchExpressions": [{"key": "giodat.io/metrics", "operator": "Exists"}]}
+    (peer,) = app["ingress"][1]["from"]
+    assert peer["podSelector"] == {"matchLabels": {"app.kubernetes.io/name": "prometheus"}}
+    assert "namespaceSelector" in peer
+    # and nothing outside `monitoring` reaches it (Alertmanager's API could silence the security alerts)
+    mon = policies["monitoring-from-itself-only"]
+    assert mon["podSelector"] == {} and [list(r) for r in mon["ingress"]] == [["from"]]
+    assert all("namespaceSelector" not in p for r in mon["ingress"] for p in r["from"])
+    # Grafana reads Secrets in its own namespace only (its chart's default: every namespace)
+    assert re.search(r"rbac\s*=\s*\{ namespaced = true \}", tf)

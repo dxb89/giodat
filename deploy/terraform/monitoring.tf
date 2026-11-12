@@ -123,11 +123,32 @@ resource "helm_release" "monitoring" {
       ruleSelectorNilUsesHelmValues           = false
       resources                               = { requests = { cpu = "100m", memory = "400Mi" }, limits = { memory = "1500Mi" } }
     } }
-    alertmanager = { alertmanagerSpec = { resources = { requests = { cpu = "10m", memory = "32Mi" }, limits = { memory = "128Mi" } } } }
-    # Grafana's admin from OpenBao (charts/secrets: grafana-admin), never the chart's default password
+    alertmanager = {
+      alertmanagerSpec = { resources = { requests = { cpu = "10m", memory = "32Mi" }, limits = { memory = "128Mi" } } }
+      # every alert by email to the team (the lab: the overlay's Mailpit stands in for the mailbox; production: a real
+      # SMTP relay over TLS, and a pager for severity=page). The chart's always-on Watchdog (a dead man's switch for
+      # an outside checker) and InfoInhibitor go nowhere.
+      config = {
+        global = { smtp_smarthost = "mailpit:1025", smtp_from = "alerts@giodat.lab", smtp_require_tls = false }
+        route = {
+          receiver       = "team-email", group_by = ["alertname", "severity"], group_wait = "30s",
+          group_interval = "5m", repeat_interval = "4h"
+          routes         = [{ receiver = "null", matchers = ["alertname =~ \"Watchdog|InfoInhibitor\""] }]
+        }
+        receivers = [
+          { name = "null" },
+          { name = "team-email", email_configs = [{ to = "ops@giodat.lab", send_resolved = true }] },
+        ]
+      }
+    }
     grafana = {
+      # its admin from OpenBao (grafana_admin above), never the chart's default password
       admin         = { existingSecret = "grafana-admin", userKey = "admin-user", passwordKey = "admin-password" }
       testFramework = { enabled = false }
+      # the chart's default is a ClusterRole that reads Secrets in every namespace (for its sidecars): a Role here, and
+      # the sidecars look in this namespace only (security class 13: a chart's RBAC read, not trusted)
+      rbac    = { namespaced = true }
+      sidecar = { dashboards = { searchNamespace = null }, datasources = { searchNamespace = null } }
     }
     # compose's alert rules, the same file (observability/alerts.yml)
     additionalPrometheusRulesMap = {
