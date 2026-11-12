@@ -8,6 +8,20 @@ Update this file when something gets verified, found unverified, or a task opens
 
 Read with DESIGN_LOG 54-57. Update this section as items finish; remove it when nothing is in flight.
 
+**Last stop (2026-11-13), the user's subscription limit.** Kind is up and healthy (it lost cross-node pod traffic
+after the VM resumed: fixed by restarting its node containers, RUNBOOK "Kind: names stop resolving after the machine
+resumed"); compose is stopped. **Only one stack runs at a time** (the user: the machine can't hold both: stop kind
+with `docker stop lab-control-plane lab-worker lab-worker2` before `make up`, `docker compose stop` before kind).
+Still to do, in this order:
+1. **The code reviews owed** for 0714e0b..b9d1707 (the monitoring follow-up, the model service, the kind make
+   targets, SSO, a, b, c1, c2, e): `mattpocock-skills:code-review` since 4fea919 (both axes); fix findings in
+   follow-up commits, each verified with `make kind-e2e`. (Two review agents were started on 2026-11-12 and lost with
+   the session: rerun them.)
+2. **Compose as the second stack** for 586a634 onwards (the app's code changed: OLLAMA_API_KEY/CA, plain text,
+   the runbook tools): stop kind, `make up`, `make e2e`, `make web-e2e`, `make admin-e2e`, stop compose. The run
+   started on 2026-11-12 was lost (its log was in /tmp).
+3. Then the user picks from the later items (d, f-k below).
+
 Kind is the dev stack (DESIGN_LOG
 56): `make kind-up` (`AUTO_APPROVE=1`: the user's standing OK for kind applies), `make kind-e2e`. Before any kind
 work: `deploy/openbao/setup.sh` (unseal after a reboot), the outside stores up (`deploy/tfstate`, `deploy/pgbackups`,

@@ -247,6 +247,18 @@ directory"), the startup probe kills it, and a rolling restart that only restart
 spec. Delete the pod (`kubectl -n giodat delete pod giodat-pg-<n>`): CNPG recreates it from the current spec on the
 same volume, and it catches up as a replica. Check: the cluster "in healthy state", `ContinuousArchiving` True.
 
+## Kind: names stop resolving after the machine resumed (kind lab)
+
+Found 2026-11-13 after the dev VM was suspended: pods crash-looping with "host not found" / "Temporary failure in name
+resolution" (files-proxy, Strimzi's entity operator, Elasticsearch), CoreDNS running, `/readyz` failing. Traffic
+between nodes still worked (TCP), but a worker couldn't reach any pod on another node (the CoreDNS pods are on the
+control plane): rootless Docker's bridge stopped forwarding between the nodes' pod networks. Restarting kindnet and
+kube-proxy didn't help. Restart the node containers (the data is on their volumes, as after a reboot):
+`docker compose stop` first (one stack at a time), then `docker restart lab-control-plane lab-worker lab-worker2`.
+Check: a worker reaches a CoreDNS pod (`docker exec lab-worker curl -s http://<coredns pod ip>:8080/health`),
+`/readyz` ok after a few minutes (storage and Elasticsearch last). ICMP doesn't work between nodes under rootless
+Docker: test with TCP, never ping.
+
 ## Compose: everything unready after Postgres was recreated
 
 `/readyz` says postgres is down, PgBouncer logs `server login has been failing` and dials an address Postgres no
