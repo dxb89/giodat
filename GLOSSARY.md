@@ -52,6 +52,33 @@ version.
 What a tenant used, day by day: uploads, downloads, searches, asks and answer
 length, and its storage, files, versions and users at the end of each day.
 
+## Billing
+
+### Billing period
+
+A calendar month (UTC). What a tenant used in it is billed once, after it
+closes.
+
+### Meter
+
+One billable quantity a tenant used in a billing period: seats, storage, or
+AI input or output tokens.
+
+### Seat
+
+A user who did anything at all in a billing period. They count once, however
+much they did.
+
+### Close
+
+Freezing a billing period's meters for every tenant, a few days after the
+period ends. After the close, a period's numbers never change.
+
+### Adjustment
+
+A correction to a closed period, recorded separately with its reason. It never
+edits the period's numbers.
+
 ## Files and versions
 
 ### File

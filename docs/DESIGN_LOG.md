@@ -837,4 +837,32 @@ per-database lock as before (an older runner still excludes a newer one). Where 
 never a failed deploy. Tested deterministically: a holder takes the cluster lock, the migration is seen waiting in
 `pg_locks`, nothing is applied until the holder lets go.
 
+## 53. Usage metering for billing: the plan (2026-11-12)
+
+Settled with the user in a grilling session; not built yet (STATUS). Terms: GLOSSARY "Billing".
+- **Giodat meters, a billing provider prices and invoices.** Giodat is the source of truth for what was used, never
+  for what it costs: allowances and overage prices live in the provider's price plans. Billing never blocks usage
+  (the quota and rate limits keep protecting the system; a metering bug can't lock a customer out).
+- **Meters:** seats (a user who acted in the period: any audit event with them as the actor; once per period),
+  storage (the daily end-of-day snapshots averaged over every day of the month, decimal GB-months, 3 decimals; days
+  before a tenant existed count as zero), AI input tokens and AI output tokens per model (recorded separately on every
+  ask from release; a degraded answer meters nothing). Searches, uploads and downloads stay usage, not billed.
+- **Billing period:** the calendar month, UTC. **Close:** 3 days after it ends, each tenant's meters are frozen; the
+  frozen record is what's billed, forever, and never recomputed (the audit log is pruned after ~13 months, and a
+  recount after that would be wrong). Corrections are **adjustments**: separate, dated, with a reason, recorded by
+  operators only (the operator console, audited); for now operators apply them in the provider by hand (providers
+  differ on corrections). First billed period: the first full month after release.
+- **Push:** at the close, through a provider-neutral port, from the outbox (never in a request), idempotent per
+  tenant, period and meter; the close never waits for the provider; an unsent push alerts after a day. A tenant is
+  pushed only once an operator set its billing customer id. First version: a fake adapter writing a file; a real
+  provider is one adapter later. Operators can download a period.
+- **Who sees what:** tenant admins their own tenant's running totals ("so far"), closed periods, adjustments and seat
+  lists, as quantities, never prices; operators every tenant plus close and push status.
+- **Records:** closed periods and adjustments kept 10 years (a setting), even after the tenant is deleted. Each
+  closed period keeps its seat list (user ids) to answer disputes. A user's purge replaces their id in every list
+  with "an erased user (purged on <date>)": the list keeps its length, the count matches it, nothing identifies the
+  person. A tenant still disputing gets a manual adjustment; disputes over erased users should be rare.
+- **Structure:** metering extends the usage area (modules beside `usage.py`, per the 2026-11-03 folder ruling); the
+  billing provider is a new external system: a port, its adapters, the fake.
+
 ## Known gaps (see docs/STATUS.md)

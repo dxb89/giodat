@@ -197,6 +197,9 @@ version); there is no "unlimited" value.
   Jaeger, Elasticsearch, the exporter) are pinned by version only. On this machine, container starts sometimes fail
   once with "unable to create session key: disk quota exceeded" (the kernel's per-user key quota under rootless
   Docker; the retry succeeds; raising `kernel.keys.maxkeys` is a host change, not made).
+- **Usage metering for billing** (planned, DESIGN_LOG 53; GLOSSARY "Billing"): the token split on every ask (input,
+  output, model), the close and its frozen records, adjustments, seat lists with the purge placeholder, the push
+  port with a file-writing fake, the console pages for tenant admins and operators, the alert for an unsent push.
 - **Runbook gaps** (`docs/RUNBOOK.md` "Gaps"): no orphaned-object sweep, no retry-a-failed-file or DLQ-replay command.
 - **Search quality:** `make search-eval` (12 docs EN/DE, 22 queries). Baseline 2026-11-03, hit@1 keyword 55% / vector
   86% / hybrid 82%; cross-lingual 0 / 50 / 50%. Open: hybrid trails vector alone (RRF gives a wrong keyword match
@@ -230,7 +233,7 @@ partitions, DESIGN_LOG 46; 6: PgBouncer and replica reads, 47; 7: DESIGN_LOG 36-
 ### Ideas, and decided against
 
 - Not built yet: in-browser PDF preview; connectors (Drive/SharePoint/Slack), share links, groups/teams, SCIM,
-  retention/legal hold, PII detection, webhooks/API keys, usage metering, reranker.
+  retention/legal hold, PII detection, webhooks/API keys, reranker. (Usage metering: planned, Tasks.)
 - Decided against for now: upload notifications over SSE. Polling is per tab, only while uploads process,
   batched (≤100 ids) and backs off 1.5→10 s; SSE would need Postgres NOTIFY, an async streaming API endpoint,
   a Next relay and a fallback. Revisit only if real polling load shows up.
