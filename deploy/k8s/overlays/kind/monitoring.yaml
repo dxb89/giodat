@@ -4,6 +4,7 @@ apiVersion: monitoring.coreos.com/v1
 kind: PodMonitor
 metadata:
   name: giodat-api
+  namespace: giodat
 spec:
   selector:
     matchExpressions: [{key: app, operator: In, values: [api, api-internal]}]
@@ -18,6 +19,7 @@ apiVersion: monitoring.coreos.com/v1
 kind: PodMonitor
 metadata:
   name: giodat-workers
+  namespace: giodat
 spec:
   selector:
     matchExpressions:
@@ -38,6 +40,7 @@ apiVersion: monitoring.coreos.com/v1
 kind: PodMonitor
 metadata:
   name: kafka-exporter
+  namespace: giodat
 spec:
   selector:
     matchLabels: {strimzi.io/kind: Kafka, strimzi.io/name: giodat-kafka-exporter}
@@ -52,6 +55,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: metrics-from-prometheus-only
+  namespace: giodat
 spec:
   podSelector:
     matchExpressions:

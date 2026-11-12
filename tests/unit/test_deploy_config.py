@@ -588,6 +588,8 @@ def test_kind_monitoring_scrapes_what_compose_does_with_the_same_rules_and_job_n
     assert {job(m) for m in monitors.values()} == compose_jobs == {"api", "workers", "kafka"}
     rules = (ROOT / "observability/alerts.yml").read_text()
     assert set(re.findall(r'job="(\w+)"', rules)) <= compose_jobs
+    # the overlay's own resources get no namespace from the base: each names it (else: `default`)
+    assert all(d["metadata"].get("namespace") == "giodat" for d in docs)
     # the metrics port answers Prometheus only, on every pod it scrapes there
     (policy,) = [d for d in docs if d["kind"] == "NetworkPolicy"]
     assert selected(policy) == workers | {"api", "api-internal"}
