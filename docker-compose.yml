@@ -20,6 +20,8 @@ x-app: &app
     EMBEDDING_URL: http://embeddings:80
     # billing (DESIGN_LOG 53): the dev stack closes from November 2026 (a deployment: its first full month)
     BILLING_FIRST_PERIOD: "2026-11"
+    BILLING_PROVIDER: file                       # the lab's stand-in for a billing provider: one JSON line per meter
+    BILLING_EXPORT_PATH: /tmp/billing/reports.jsonl
     # traces (DESIGN_LOG 48): every service to Jaeger, the UI on http://localhost:16686; empty: off
     OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
     EMBEDDING_MODEL: intfloat/multilingual-e5-small

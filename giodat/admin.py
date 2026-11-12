@@ -64,7 +64,7 @@ def tenant_public(t: Tenant, used_bytes: Optional[int] = None) -> dict:
             "quota_bytes": t.quota_bytes, "used_bytes": used,
             "used_pct": round(100.0 * used / t.quota_bytes, 2) if t.quota_bytes else None,
             "rate_multiplier": t.rate_multiplier, "keep_versions": t.keep_versions,
-            "created_at": t.created_at}
+            "created_at": t.created_at, "billing_customer_id": t.billing_customer_id}
 
 
 def account_public(a: Account) -> dict:
@@ -100,9 +100,16 @@ class AdminService:
 
     def update_tenant(self, tenant_id: str, quota_bytes: Optional[int] = None, plan: Optional[str] = None,
                       rate_multiplier: Optional[float] = None, name: Optional[str] = None,
-                      keep_versions: Optional[int] = None, actor: Optional[User] = None) -> dict:
-        fields = {k: v for k, v in dict(quota_bytes=quota_bytes, plan=plan, rate_multiplier=rate_multiplier,
-                                        name=name, keep_versions=keep_versions).items() if v is not None}
+                      keep_versions: Optional[int] = None, actor: Optional[User] = None,
+                      billing_customer_id: Optional[str] = None) -> dict:
+        fields: dict[str, object] = {k: v for k, v in dict(
+            quota_bytes=quota_bytes, plan=plan, rate_multiplier=rate_multiplier, name=name,
+            keep_versions=keep_versions).items() if v is not None}
+        if billing_customer_id is not None:   # operators only (PlatformAdmin); "" unlinks
+            if not isinstance(billing_customer_id, str) or len(billing_customer_id) > 200 or \
+                    any(ch.isspace() or not ch.isprintable() for ch in billing_customer_id):
+                raise ValidationError("billing_customer_id: up to 200 printable characters, no spaces")
+            fields["billing_customer_id"] = billing_customer_id or None
         if keep_versions is not None and keep_versions < 0:
             raise ValidationError("keep_versions must be >= 0")
         if not fields:
@@ -283,7 +290,7 @@ class PlatformAdmin:
 
     def update_tenant(self, ident: Identity, tenant_id: str, changes: dict) -> dict:
         self._check(ident)
-        allowed = {"quota_bytes", "plan", "rate_multiplier", "name", "keep_versions"}
+        allowed = {"quota_bytes", "plan", "rate_multiplier", "name", "keep_versions", "billing_customer_id"}
         unknown = set(changes) - allowed
         if unknown:
             raise ValidationError(f"unknown fields: {', '.join(sorted(unknown))}")

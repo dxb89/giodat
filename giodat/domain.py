@@ -152,6 +152,7 @@ class Tenant:
     keep_versions: int = 20  # retention: newest N non-current versions are kept
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
+    billing_customer_id: Optional[str] = None  # the tenant at the billing provider; None: metered, never pushed
 
 
 @dataclass

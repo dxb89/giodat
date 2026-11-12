@@ -366,6 +366,18 @@ class MemoryRepo:
         with self.lock:
             return [copy.deepcopy(a) for a in self.adjustments if (a.tenant_id, a.period) == (tenant_id, period)]
 
+    def unpushed_billing_periods(self) -> list[tuple[ClosedPeriod, Optional[str]]]:
+        with self.lock:
+            return [(copy.deepcopy(p), getattr(self.tenants.get(p.tenant_id), "billing_customer_id", None))
+                    for p in sorted(self.billing.values(), key=lambda p: (p.closed_at, p.tenant_id))
+                    if p.pushed_at is None]
+
+    def mark_billing_pushed(self, tenant_id: str, period: str, at: float) -> None:
+        with self.lock:
+            p = self.billing.get((tenant_id, period))
+            if p is not None and p.pushed_at is None:
+                p.pushed_at = at
+
     def purge_billing(self, closed_before: float) -> int:
         with self.lock:
             gone = {k for k, p in self.billing.items() if p.closed_at < closed_before}
@@ -1050,3 +1062,19 @@ class NoRateLimiter:
 
     def check(self, key: str, limit: RateLimit, cost: int = 1) -> Decision:
         return Decision(True, limit.burst, limit.burst, 0.0)
+
+
+class MemoryBillingProvider:
+    """The billing provider for tests: keeps every report, ignores a repeated idempotency key (as providers do)."""
+    def __init__(self) -> None:
+        self.reports: list[dict] = []
+        self.down = False
+
+    def report(self, customer_id: str, period: str, meter: str, quantity: str, idempotency_key: str) -> None:
+        if self.down:
+            raise ConnectionError("billing provider is down")
+        if any(r["idempotency_key"] == idempotency_key for r in self.reports):
+            return
+        self.reports.append({"customer_id": customer_id, "period": period, "meter": meter, "quantity": quantity,
+                             "idempotency_key": idempotency_key})
+

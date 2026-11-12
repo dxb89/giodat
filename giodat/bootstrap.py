@@ -304,7 +304,18 @@ class Container:
         from .billing import BillingService
         s = self.settings
         return BillingService(self.repo, self.repo, self.usage, first_period=s.billing_first_period,
-                              retention_s=s.billing_retention_s, audit=self.audit)
+                              retention_s=s.billing_retention_s, audit=self.audit, provider=self.billing_provider)
+
+    @cached_property
+    def billing_provider(self):
+        """Where closed periods are pushed (BILLING_PROVIDER): none, or the file stand-in."""
+        s = self.settings
+        if s.billing_provider == "file":
+            from .adapters.billing_file import FileBillingProvider
+            return FileBillingProvider(s.billing_export_path)
+        if s.billing_provider:
+            raise ValueError(f"BILLING_PROVIDER: unknown provider {s.billing_provider!r} (\"\" or \"file\")")
+        return None
 
     @cached_property
     def tenant_admin(self):

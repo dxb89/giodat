@@ -444,6 +444,8 @@ its own values in `docker-compose.yml`.
 |---|---|---|
 | `DATABASE_URL` | `postgresql://postgres:dev@localhost:5432/search` | Postgres (services connect as the `giodat_app` role; `migrate` as the owner) |
 | `BILLING_FIRST_PERIOD` | (empty: billing off) | The first billing period closed and billed, `YYYY-MM` (the first full month after the release that started metering): earlier months never close |
+| `BILLING_PROVIDER` | (empty: none) | Where closed periods are pushed: empty (they wait, metered) or `file` (`BILLING_EXPORT_PATH`, a JSON line per meter: the lab's stand-in for a billing provider) |
+| `BILLING_EXPORT_PATH` | `billing/reports.jsonl` | The `file` provider's file |
 | `BILLING_RETENTION_S` | 315576000 (10 years) | How long closed billing periods and their adjustments are kept (your accounting rules) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | (empty: tracing off) | OpenTelemetry collector or Jaeger, OTLP over HTTP (`/v1/traces` is appended): see Observability |
 | `DATABASE_READ_URL` | (empty: `DATABASE_URL`) | A replica for the reads that tolerate its lag: the audit log reader, usage, tenant stats (never a read of something the request just wrote) |

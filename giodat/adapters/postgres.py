@@ -59,8 +59,9 @@ _VERSION_COLS = ("file_id", "version", "filename", "mime", "size", "sha256", "st
 _UPDATABLE = {"reason", "reason_code", "updated_at", "upload_id", "expires_at", "attempts"}
 
 _TENANT_COLS = ("tenant_id", "name", "plan", "quota_bytes", "rate_multiplier", "status",
-                "used_bytes", "keep_versions", "created_at", "updated_at")
-_TENANT_UPDATABLE = {"name", "plan", "quota_bytes", "rate_multiplier", "status", "keep_versions", "updated_at"}
+                "used_bytes", "keep_versions", "created_at", "updated_at", "billing_customer_id")
+_TENANT_UPDATABLE = {"name", "plan", "quota_bytes", "rate_multiplier", "status", "keep_versions", "updated_at",
+                     "billing_customer_id"}
 _ACCOUNT_COLS = ("user_id", "tenant_id", "email", "display_name", "status", "created_at", "last_seen_at",
                  "purge_requested_at")
 _ACCOUNT_UPDATABLE = {"email", "display_name", "status", "last_seen_at", "purge_requested_at"}
@@ -759,6 +760,23 @@ class PostgresRepo:
                                 "WHERE tenant_id = %s AND period = %s ORDER BY id", (tenant_id, period)).fetchall()
         return [Adjustment(tenant_id=tenant_id, period=period, meter=r[0], amount=r[1], reason=r[2], actor_id=r[3],
                            created_at=r[4]) for r in rows]
+
+    def unpushed_billing_periods(self) -> list[tuple[ClosedPeriod, Optional[str]]]:
+        with self.pool.connection() as conn:
+            rows = conn.execute("SELECT p.tenant_id, p.period, t.billing_customer_id FROM billing_periods p "
+                                "LEFT JOIN tenants t USING (tenant_id) WHERE p.pushed_at IS NULL "
+                                "ORDER BY p.closed_at, p.tenant_id").fetchall()
+        out = []
+        for tenant_id, period, customer in rows:
+            p = self.get_billing_period(tenant_id, period)
+            if p is not None:
+                out.append((p, customer))
+        return out
+
+    def mark_billing_pushed(self, tenant_id: str, period: str, at: float) -> None:
+        with self.pool.connection() as conn:
+            conn.execute("UPDATE billing_periods SET pushed_at = %s WHERE tenant_id = %s AND period = %s "
+                         "AND pushed_at IS NULL", (at, tenant_id, period))
 
     def purge_billing(self, closed_before: float) -> int:
         with self.pool.connection() as conn, conn.transaction():

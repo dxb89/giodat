@@ -7,11 +7,13 @@ decimal GB-months) and AI tokens per model, input and output apart. All read fro
 """
 from __future__ import annotations
 
+import logging
 import time
 from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, Callable, Mapping, Optional
 
+from . import metrics
 from .domain import (
     Adjustment,
     ClosedPeriod,
@@ -26,8 +28,10 @@ from .domain import (
 if TYPE_CHECKING:  # for annotations only
     from .audit import AuditService
     from .identity import Identity
-    from .ports import AdminRepo, BillingRepo
+    from .ports import AdminRepo, BillingProvider, BillingRepo
     from .usage import UsageService
+
+log = logging.getLogger(__name__)
 
 CLOSE_AFTER_DAYS = 3   # late rollups (yesterday is re-rolled) are in by then
 
@@ -58,7 +62,8 @@ def previous_period(today: date) -> str:
 class BillingService:
     def __init__(self, repo: BillingRepo, admin_repo: AdminRepo, usage: UsageService,
                  clock: Callable[[], float] = time.time, first_period: str = "",
-                 retention_s: float = 10 * 365.25 * 86400, audit: Optional[AuditService] = None):
+                 retention_s: float = 10 * 365.25 * 86400, audit: Optional[AuditService] = None,
+                 provider: Optional[BillingProvider] = None):
         self.repo = repo
         self.admin_repo = admin_repo
         self.usage = usage
@@ -67,6 +72,7 @@ class BillingService:
         self.first_period = parse_period(first_period) if first_period else ""
         self.retention_s = retention_s   # BILLING_RETENTION_S: accounting rules, typically 7-10 years
         self.audit = audit
+        self.provider = provider   # None: closed periods wait (nothing configured to take them)
 
     def close_due(self) -> int:
         """Close last month once CLOSE_AFTER_DAYS have passed (housekeeping, every run; idempotent)."""
@@ -144,9 +150,40 @@ class BillingService:
                               meter=meter, amount=str(value), reason=reason)
         return _adjustment(adjustment)
 
+    def push_due(self) -> int:
+        """Push every closed, unpushed period of a linked tenant: one report per meter, keyed tenant:period:meter
+        (a retry is a no-op at the provider), then marked pushed. A failure leaves the period for the next run
+        (housekeeping): the close never waits for the provider. Returns the periods pushed now."""
+        pending = self.repo.unpushed_billing_periods()
+        linked = [(p, customer) for p, customer in pending if customer]
+        metrics.BILLING_UNPUSHED_OLDEST.set(max((self.clock() - p.closed_at for p, _ in linked), default=0))
+        if self.provider is None:
+            return 0
+        pushed = 0
+        for p, customer in linked:
+            try:
+                for meter, quantity in meters(p):
+                    self.provider.report(customer, p.period, meter, quantity, f"{p.tenant_id}:{p.period}:{meter}")
+            except Exception:  # noqa: BLE001 - the provider down or refusing: retried next run, alerted on
+                metrics.BILLING_PUSH_FAILED.inc()
+                log.warning("billing: push of %s %s failed; retried next run", p.tenant_id, p.period, exc_info=True)
+                continue
+            self.repo.mark_billing_pushed(p.tenant_id, p.period, self.clock())
+            pushed += 1
+        return pushed
+
     def purge_old(self) -> int:
         """Retention: closed periods (and their adjustments) older than BILLING_RETENTION_S go (housekeeping)."""
         return self.repo.purge_billing(self.clock() - self.retention_s)
+
+
+def meters(p: ClosedPeriod) -> list[tuple[str, str]]:
+    """A closed period's meters as (name, quantity) for the provider: seats, storage, ai_input:<model>,
+    ai_output:<model> (the names adjustments use too)."""
+    out = [("seats", str(p.seats)), ("storage", str(p.storage_gb_months))]
+    for model, (i, o) in sorted(p.ai_tokens.items()):
+        out += [(f"ai_input:{model}", str(i)), (f"ai_output:{model}", str(o))]
+    return out
 
 
 def _adjustment(a: Adjustment) -> dict:

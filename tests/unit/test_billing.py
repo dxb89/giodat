@@ -163,3 +163,55 @@ def test_closed_periods_and_their_adjustments_go_after_the_retention(c):
     c.billing.clock = lambda: later
     assert c.billing.purge_old() >= 1
     assert c.billing.period("acme", period)["closed"] is False   # gone (the open view recomputes nothing old)
+
+
+# ------------------------------------------------------------------ the push (rows as the queue)
+def closed_with_tokens(c):
+    from giodat.domain import AuditEvent
+    c.identity.resolve(ALICE)
+    c.repo.add_audit(AuditEvent(tenant_id="acme", actor_id="alice", action="ask", created_at=time.time(),
+                                details={"tokens": 12, "input_tokens": 10, "output_tokens": 2, "model": "m1"}))
+    c.usage.rollup()
+    period = c.usage.today().strftime("%Y-%m")
+    c.billing.close(period)
+    return period
+
+
+def test_a_closed_period_is_pushed_once_per_meter_and_only_for_a_linked_tenant(c):
+    from giodat.adapters.memory import MemoryBillingProvider
+    provider = MemoryBillingProvider()
+    c.billing.provider = provider
+    period = closed_with_tokens(c)
+    assert c.billing.push_due() == 0 and provider.reports == []        # no customer id yet: metered, not pushed
+    OPS = User(user_id="ops", tenant_id="staff", roles=("platform_admin",))
+    c.platform_admin.update_tenant(c.identity.resolve(OPS), "acme", {"billing_customer_id": "cus_123"})
+    assert c.billing.push_due() == 1
+    sent = {(r["meter"], r["quantity"]) for r in provider.reports}
+    assert sent == {("seats", "1"), ("storage", c.billing.period("acme", period)["storage_gb_months"]),
+                    ("ai_input:m1", "10"), ("ai_output:m1", "2")}
+    assert {r["customer_id"] for r in provider.reports} == {"cus_123"}
+    assert {r["idempotency_key"] for r in provider.reports} == {f"acme:{period}:{m}" for m, _ in sent}
+    assert c.billing.period("acme", period)["pushed"] is True
+    assert c.billing.push_due() == 0 and len(provider.reports) == 4    # once
+
+
+def test_a_push_that_fails_is_retried_on_the_next_run_and_never_marked(c):
+    from giodat.adapters.memory import MemoryBillingProvider
+    provider = MemoryBillingProvider()
+    c.billing.provider = provider
+    period = closed_with_tokens(c)
+    c.repo.update_tenant("acme", billing_customer_id="cus_123")
+    provider.down = True
+    assert c.billing.push_due() == 0                                   # failed: logged, counted, left unpushed
+    assert c.billing.period("acme", period)["pushed"] is False
+    provider.down = False
+    assert c.billing.push_due() == 1 and c.billing.period("acme", period)["pushed"] is True
+    keys = [r["idempotency_key"] for r in provider.reports]
+    assert len(keys) == len(set(keys))                                 # the provider ignores repeats by key
+
+
+def test_tenant_admins_cant_link_their_tenant_to_a_billing_customer(c):
+    # only operators (the platform's tenant update): a tenant admin has no tenant update at all, and this one refuses
+    from giodat.domain import Forbidden
+    with pytest.raises(Forbidden):
+        c.platform_admin.update_tenant(c.identity.resolve(ALICE), "acme", {"billing_customer_id": "cus_mine"})

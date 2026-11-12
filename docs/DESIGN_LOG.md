@@ -852,8 +852,9 @@ Settled with the user in a grilling session; not built yet (STATUS). Terms: GLOS
   recount after that would be wrong). Corrections are **adjustments**: separate, dated, with a reason, recorded by
   operators only (the operator console, audited); for now operators apply them in the provider by hand (providers
   differ on corrections). First billed period: the first full month after release.
-- **Push:** at the close, through a provider-neutral port, from the outbox (never in a request), idempotent per
-  tenant, period and meter; the close never waits for the provider; an unsent push alerts after a day. A tenant is
+- **Push:** after the close, through a provider-neutral port, never in a request, idempotent per tenant, period and
+  meter. Built with the closed rows as the queue, not the outbox (the user's choice at build time: no new topic,
+  worker or credentials): housekeeping pushes each closed, unpushed period of a linked tenant and marks it; the close never waits for the provider; an unsent push alerts after a day. A tenant is
   pushed only once an operator set its billing customer id. First version: a fake adapter writing a file; a real
   provider is one adapter later. Operators can download a period.
 - **Who sees what:** tenant admins their own tenant's running totals ("so far"), closed periods, adjustments and seat

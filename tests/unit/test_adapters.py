@@ -760,3 +760,16 @@ def test_the_s3_event_adapter_logs_in_to_kafka_as_giodat_does(monkeypatch, tmp_p
         for k, v in env.items():
             monkeypatch.setenv(k, v)
         assert adapter.kafka_security() == Settings.from_env().kafka_client_config(), env
+
+
+def test_the_file_billing_provider_writes_one_line_per_report_and_skips_a_repeated_key(tmp_path):
+    import json
+
+    from giodat.adapters.billing_file import FileBillingProvider
+    path = tmp_path / "billing" / "reports.jsonl"
+    p = FileBillingProvider(str(path))
+    p.report("cus_1", "2026-11", "seats", "3", "acme:2026-11:seats")
+    p.report("cus_1", "2026-11", "seats", "3", "acme:2026-11:seats")      # a retry: no second line
+    p.report("cus_1", "2026-11", "storage", "1.500", "acme:2026-11:storage")
+    lines = [json.loads(line) for line in path.read_text().splitlines()]
+    assert [(r["meter"], r["quantity"]) for r in lines] == [("seats", "3"), ("storage", "1.500")]
