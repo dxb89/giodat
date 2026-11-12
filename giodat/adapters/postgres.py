@@ -773,6 +773,27 @@ class PostgresRepo:
                 out.append((p, customer))
         return out
 
+    def list_billing_periods(self, tenant_id: Optional[str] = None, period: Optional[str] = None,
+                             ) -> list[ClosedPeriod]:
+        where, params = [], list[object]()
+        for clause, value in (("tenant_id = %s", tenant_id), ("period = %s", period)):
+            if value is not None:
+                where.append(clause)
+                params.append(value)
+        order = "tenant_id, period" if period is not None else "period DESC"
+        with self.read_pool.connection() as conn:
+            rows = conn.execute(_q("SELECT tenant_id, period, closed_at, seats, storage_gb_months, pushed_at "
+                                   f"FROM billing_periods WHERE {' AND '.join(where) or 'true'} ORDER BY {order}"),
+                                params).fetchall()
+            tokens = conn.execute(_q("SELECT tenant_id, period, model, input_tokens, output_tokens "
+                                     f"FROM billing_period_tokens WHERE {' AND '.join(where) or 'true'}"),
+                                  params).fetchall()
+        by: dict[tuple[str, str], dict[str, tuple[int, int]]] = {}
+        for t, p, m, i, o in tokens:
+            by.setdefault((t, p), {})[m] = (int(i), int(o))
+        return [ClosedPeriod(tenant_id=r[0], period=r[1], closed_at=r[2], seats=r[3], storage_gb_months=r[4],
+                             ai_tokens=by.get((r[0], r[1]), {}), seat_list=[], pushed_at=r[5]) for r in rows]
+
     def mark_billing_pushed(self, tenant_id: str, period: str, at: float) -> None:
         with self.pool.connection() as conn:
             conn.execute("UPDATE billing_periods SET pushed_at = %s WHERE tenant_id = %s AND period = %s "

@@ -82,6 +82,7 @@ export async function updateTenant(_prev: ActionResult, formData: FormData): Pro
   if (mult) changes.rate_multiplier = Number(mult);
   const keep = text(formData.get("keep_versions")).trim();
   if (keep) changes.keep_versions = Number(keep);
+  if (formData.has("billing_customer_id")) changes.billing_customer_id = text(formData.get("billing_customer_id")).trim();
   if (Object.keys(changes).length === 0) return { ok: false, message: "Nothing to change." };
   return run(
     () => api(`/v1/platform/tenants/${encodeURIComponent(tenantId)}`, { method: "PATCH", body: changes }),
@@ -89,3 +90,22 @@ export async function updateTenant(_prev: ActionResult, formData: FormData): Pro
     `/platform/${tenantId}`,
   );
 }
+
+/** An operator's correction to a closed billing period (DESIGN_LOG 53): recorded apart with its reason, audited. */
+export async function addAdjustment(_prev: ActionResult, formData: FormData): Promise<ActionResult> {
+  const tenantId = text(formData.get("tenant_id"));
+  const period = text(formData.get("period"));
+  const body = {
+    period,
+    meter: text(formData.get("meter")).trim(),
+    amount: text(formData.get("amount")).trim(),
+    reason: text(formData.get("reason")).trim(),
+  };
+  if (!body.meter || !body.amount || !body.reason) return { ok: false, message: "Meter, amount and reason are needed." };
+  return run(
+    () => api(`/v1/platform/tenants/${encodeURIComponent(tenantId)}/billing/adjustments`, { method: "POST", body }),
+    "Adjustment recorded.",
+    `/platform/${tenantId}/billing?period=${encodeURIComponent(period)}`,
+  );
+}
+

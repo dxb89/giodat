@@ -148,3 +148,10 @@ groups:
         annotations:
           summary: "The deleter refused a {{ $labels.kind }} deletion Postgres doesn't back: never sent by the outbox, so a forged message (a compromised worker?); RUNBOOK \"A user purge that never finished\""
 
+
+      - alert: BillingPushBehind
+        expr: max(giodat_billing_unpushed_oldest_seconds) > 86400
+        for: 15m
+        labels: {severity: ticket}
+        annotations:
+          summary: "A closed billing period of a linked tenant has waited over a day to reach the billing provider: provider down or refusing (giodat_billing_push_failed_total, housekeeping's logs), or BILLING_PROVIDER unset"

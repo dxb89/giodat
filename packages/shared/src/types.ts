@@ -13,6 +13,7 @@ export type Tenant = {
   rate_multiplier: number;
   keep_versions: number;
   created_at: number;
+  billing_customer_id: string | null;
 };
 
 export type TenantStats = {
@@ -166,3 +167,50 @@ export type AskResponse = {
    *  "Answer"). Optional: an older API doesn't send it. */
   degraded?: "busy" | "unavailable" | null;
 };
+
+// ---------------------------------------------------------------- billing (DESIGN_LOG 53)
+export type AiTokens = Record<string, { input: number; output: number }>;
+
+export type BillingAdjustment = {
+  period: string;
+  meter: string;
+  amount: string;
+  reason: string;
+  actor_id: string;
+  created_at: number;
+};
+
+/** A period's meters: frozen once closed, so far until then. Quantities only: prices are the provider's. */
+export type BillingPeriod = {
+  period: string;
+  closed: boolean;
+  closed_at?: number;
+  seats: number;
+  seat_list: string[];
+  storage_gb_months: string;
+  ai_tokens: AiTokens;
+  pushed: boolean;
+  adjustments: BillingAdjustment[];
+};
+
+export type BillingSummary = {
+  period: string;
+  closed_at: number;
+  seats: number;
+  storage_gb_months: string;
+  ai_tokens: AiTokens;
+  pushed: boolean;
+};
+
+export type BillingView = {
+  tenant_id: string;
+  period: BillingPeriod;
+  closed_periods: BillingSummary[];
+  billing_customer_id?: string | null;
+};
+
+export type BillingOverview = {
+  period: string;
+  tenants: (BillingSummary & { tenant_id: string; linked: boolean })[];
+};
+

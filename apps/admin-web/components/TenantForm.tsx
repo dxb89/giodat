@@ -29,6 +29,11 @@ export function TenantForm({ tenant }: { tenant: Tenant }) {
           defaultValue={tenant.rate_multiplier} />
       </label>
       <label>
+        Billing customer id
+        <input name="billing_customer_id" defaultValue={tenant.billing_customer_id ?? ""} maxLength={200}
+          placeholder="empty: metered, never sent to billing" />
+      </label>
+      <label>
         Keep old versions
         <input name="keep_versions" type="number" min="0" max="1000" step="1" defaultValue={tenant.keep_versions} />
       </label>

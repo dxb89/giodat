@@ -34,11 +34,13 @@ export default async function ConsoleLayout({ children }: { children: ReactNode 
           {is_admin ? (
             <>
               <Link href="/usage">Usage</Link>
+              <Link href="/billing">Billing</Link>
               <Link href="/users">Users</Link>
               <Link href="/audit">Audit log</Link>
             </>
           ) : null}
           {is_platform_admin ? <Link href="/platform">Platform</Link> : null}
+          {is_platform_admin ? <Link href="/platform/billing">Billing (all)</Link> : null}
         </nav>
         <div className="whoami">
           <div>{me.user.display_name || me.user.user_id}</div>

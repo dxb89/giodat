@@ -478,3 +478,30 @@ def test_an_oversized_body_is_refused_before_the_api_reads_it(c, content_length)
                                   content_length=content_length)
     assert status == 413
     assert read <= MAX_BODY_BYTES + 64 * 1024  # stopped within one chunk of the limit
+
+
+def test_billing_over_http_for_tenant_admins_and_operators(c, settings):
+    from dataclasses import replace
+
+    from giodat.bootstrap import Container
+    internal = Container(replace(settings, platform_api_enabled=True), memory=True)
+    admin = {"X-User-Id": "alice", "X-Tenant-Id": "acme", "X-User-Roles": "tenant_admin"}
+    ops = AsgiClient(create_app(internal), headers={"X-User-Id": "ops", "X-Tenant-Id": "platform",
+                                                    "X-User-Roles": "platform_admin"})
+    tenant_admin = AsgiClient(create_app(internal), headers=admin)
+    member = AsgiClient(create_app(internal), headers={"X-User-Id": "bob", "X-Tenant-Id": "acme"})
+    assert tenant_admin.get("/v1/admin/billing").status_code == 200
+    assert member.get("/v1/admin/billing").status_code == 403
+    assert tenant_admin.get("/v1/admin/billing", params={"period": "2026-13"}).status_code == 400
+    period = internal.usage.today().strftime("%Y-%m")
+    internal.billing.close(period)
+    r = ops.request("PATCH", "/v1/platform/tenants/acme", json_body={"billing_customer_id": "cus_1"})
+    assert r.status_code == 200 and r.json()["tenant"]["billing_customer_id"] == "cus_1"
+    adj = {"period": period, "meter": "seats", "amount": "-1", "reason": "duplicate account"}
+    r = ops.post("/v1/platform/tenants/acme/billing/adjustments", json_body=adj)
+    assert r.status_code == 201 and r.json()["amount"] == "-1.000"
+    assert tenant_admin.post("/v1/platform/tenants/acme/billing/adjustments", json_body=adj).status_code == 403
+    view = ops.get("/v1/platform/tenants/acme/billing", params={"period": period}).json()
+    assert view["billing_customer_id"] == "cus_1" and len(view["period"]["adjustments"]) == 1
+    rows = ops.get("/v1/platform/billing", params={"period": period}).json()["tenants"]
+    assert any(t["tenant_id"] == "acme" and t["linked"] for t in rows)

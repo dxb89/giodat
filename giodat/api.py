@@ -156,6 +156,16 @@ class TenantPatch(BaseModel):
     rate_multiplier: Optional[float] = Field(default=None, gt=0, le=100)
     name: Optional[str] = Field(default=None, max_length=200)
     keep_versions: Optional[int] = Field(default=None, ge=0, le=1000)
+    # the tenant at the billing provider (DESIGN_LOG 53); "" unlinks: metered, never pushed
+    billing_customer_id: Optional[str] = Field(default=None, max_length=200)
+
+
+class AdjustmentBody(BaseModel):
+    model_config = {"extra": "forbid"}
+    period: str = Field(..., examples=["2026-11"])
+    meter: str = Field(..., examples=["seats", "storage", "ai_output:claude-x"])
+    amount: str = Field(..., max_length=40, examples=["-1"], description="signed; up to 3 decimals")
+    reason: str = Field(..., min_length=1, max_length=500)
 
 
 class AskBody(BaseModel):
@@ -548,6 +558,12 @@ def create_app(container: Container) -> FastAPI:
                     user: User = Depends(rate_limit("read")), c: Container = Depends(get_container)):
         return c.tenant_admin.usage(ident(request), days)
 
+    @app.get("/v1/admin/billing", tags=["admin"], responses=ERRORS,
+             summary="Your organisation's metered usage: a period (so far, or frozen once closed) and closed periods")
+    def admin_billing(request: Request, period: Optional[str] = Query(default=None, max_length=7),
+                      user: User = Depends(rate_limit("read")), c: Container = Depends(get_container)):
+        return c.billing.tenant_view(ident(request), period)
+
     # ---------------------------------------------------------------- platform operators (all tenants)
     if container.settings.platform_api_enabled:
         TenantId = Path(..., pattern=r"^[A-Za-z0-9_-]{1,64}$")
@@ -591,5 +607,25 @@ def create_app(container: Container) -> FastAPI:
         def platform_usage(request: Request, days: int = Query(default=30, ge=1, le=400),
                            user: User = Depends(rate_limit("read")), c: Container = Depends(get_container)):
             return c.platform_admin.usage(ident(request), None, days)
+
+        @app.get("/v1/platform/billing", tags=["platform"], responses=ERRORS,
+                 summary="Every tenant's closed numbers for a period, linked and pushed or not")
+        def platform_billing(request: Request, period: str = Query(..., max_length=7),
+                             user: User = Depends(rate_limit("read")), c: Container = Depends(get_container)):
+            return c.billing.overview(ident(request), period)
+
+        @app.get("/v1/platform/tenants/{tenant_id}/billing", tags=["platform"], responses=ERRORS)
+        def platform_tenant_billing(request: Request, tenant_id: str = TenantId,
+                                    period: Optional[str] = Query(default=None, max_length=7),
+                                    user: User = Depends(rate_limit("read")), c: Container = Depends(get_container)):
+            return c.billing.operator_view(ident(request), tenant_id, period)
+
+        @app.post("/v1/platform/tenants/{tenant_id}/billing/adjustments", tags=["platform"], responses=ERRORS,
+                  status_code=201, summary="Correct a closed period: recorded apart with its reason, audited")
+        def platform_billing_adjustment(request: Request, body: AdjustmentBody, tenant_id: str = TenantId,
+                                        user: User = Depends(rate_limit("upload")),
+                                        c: Container = Depends(get_container)):
+            return c.billing.add_adjustment(ident(request), tenant_id, body.period, body.meter, body.amount,
+                                            body.reason)
 
     return app

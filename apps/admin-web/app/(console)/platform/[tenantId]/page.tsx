@@ -29,7 +29,7 @@ export default async function TenantPage({ params, searchParams }: Props) {
 
   return (
     <>
-      <p><Link href="/platform">← All tenants</Link></p>
+      <p><Link href="/platform">← All tenants</Link> · <Link href={`/platform/${id}/billing`}>Billing</Link></p>
       <header className="page-header">
         <div>
           <h1>{tenant.name || tenant.tenant_id} <StatusPill status={tenant.status} /></h1>

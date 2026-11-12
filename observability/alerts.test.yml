@@ -148,3 +148,21 @@ tests:
           - exp_labels: {severity: page, kind: file}
             exp_annotations:
               summary: "The deleter refused a file deletion Postgres doesn't back: never sent by the outbox, so a forged message (a compromised worker?); RUNBOOK \"A user purge that never finished\""
+
+  - interval: 1m
+    input_series:
+      # housekeeping's gauge on one instance (the others report 0): just under a day, then over it
+      - series: 'giodat_billing_unpushed_oldest_seconds{instance="housekeeping:9100"}'
+        values: '86000+60x30'
+      - series: 'giodat_billing_unpushed_oldest_seconds{instance="api:9100"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 10m           # over a day only since ~7m: not yet for 15m
+        alertname: BillingPushBehind
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: BillingPushBehind
+        exp_alerts:
+          - exp_labels: {severity: ticket}
+            exp_annotations:
+              summary: "A closed billing period of a linked tenant has waited over a day to reach the billing provider: provider down or refusing (giodat_billing_push_failed_total, housekeeping's logs), or BILLING_PROVIDER unset"

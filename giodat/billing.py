@@ -18,6 +18,7 @@ from .domain import (
     Adjustment,
     ClosedPeriod,
     Forbidden,
+    NotFound,
     User,
     ValidationError,
     parse_adjustment,
@@ -28,7 +29,7 @@ from .domain import (
 if TYPE_CHECKING:  # for annotations only
     from .audit import AuditService
     from .identity import Identity
-    from .ports import AdminRepo, BillingProvider, BillingRepo
+    from .ports import AdminRepo, BillingProvider, BillingRepo, DirectoryRepo
     from .usage import UsageService
 
 log = logging.getLogger(__name__)
@@ -60,12 +61,13 @@ def previous_period(today: date) -> str:
 
 
 class BillingService:
-    def __init__(self, repo: BillingRepo, admin_repo: AdminRepo, usage: UsageService,
+    def __init__(self, repo: BillingRepo, admin_repo: AdminRepo, directory: DirectoryRepo, usage: UsageService,
                  clock: Callable[[], float] = time.time, first_period: str = "",
                  retention_s: float = 10 * 365.25 * 86400, audit: Optional[AuditService] = None,
                  provider: Optional[BillingProvider] = None):
         self.repo = repo
         self.admin_repo = admin_repo
+        self.directory = directory
         self.usage = usage
         self.clock = clock
         # BILLING_FIRST_PERIOD: the first month billed (the first full month after release); empty: billing off
@@ -131,6 +133,42 @@ class BillingService:
                               for m, (i, o) in sorted(self.usage.ai_tokens(tenant_id, period).items())},
                 "pushed": False, "adjustments": []}
 
+    # ---------------------------------------------------------------- views (DESIGN_LOG 53: who sees what)
+    def _current(self) -> str:
+        return datetime.fromtimestamp(self.clock(), tz=timezone.utc).strftime("%Y-%m")
+
+    def _view(self, tenant_id: str, period: Optional[str]) -> dict:
+        return {"tenant_id": tenant_id, "period": self.period(tenant_id, period or self._current()),
+                "closed_periods": [_summary(p) for p in self.repo.list_billing_periods(tenant_id=tenant_id)]}
+
+    def tenant_view(self, ident: Identity, period: Optional[str] = None) -> dict:
+        """A tenant admin's own tenant: a period (the current one by default: so far) and the closed periods.
+        Quantities only: prices are the provider's, and so is the customer link."""
+        if not ident.is_admin:
+            raise Forbidden("this needs the tenant admin role")
+        return self._view(ident.user.tenant_id, period)
+
+    def operator_view(self, ident: Identity, tenant_id: str, period: Optional[str] = None) -> dict:
+        if not ident.is_platform_admin:
+            raise Forbidden("this needs the platform admin role")
+        tenant = self.directory.get_tenant(tenant_id)
+        if tenant is None:
+            raise NotFound("tenant not found")
+        return {**self._view(tenant_id, period), "billing_customer_id": tenant.billing_customer_id}
+
+    def overview(self, ident: Identity, period: str) -> dict:
+        """Operators: every tenant's frozen numbers for a period, with whether it's linked and pushed."""
+        if not ident.is_platform_admin:
+            raise Forbidden("this needs the platform admin role")
+        period = parse_period(period)
+        rows = []
+        # shortcut: one tenant lookup per row, fine for hundreds of tenants; join in list_billing_periods past that
+        for p in self.repo.list_billing_periods(period=period):
+            tenant = self.directory.get_tenant(p.tenant_id)
+            rows.append({**_summary(p), "tenant_id": p.tenant_id,
+                         "linked": bool(tenant is not None and tenant.billing_customer_id)})
+        return {"period": period, "tenants": rows}
+
     def add_adjustment(self, ident: Identity, tenant_id: str, period: str, meter: object, amount: object,
                        reason: object) -> dict:
         """An operator's correction to a closed period (GLOSSARY "Adjustment"): recorded apart with its reason, never
@@ -184,6 +222,13 @@ def meters(p: ClosedPeriod) -> list[tuple[str, str]]:
     for model, (i, o) in sorted(p.ai_tokens.items()):
         out += [(f"ai_input:{model}", str(i)), (f"ai_output:{model}", str(o))]
     return out
+
+
+def _summary(p: ClosedPeriod) -> dict:
+    return {"period": p.period, "closed_at": p.closed_at, "seats": p.seats,
+            "storage_gb_months": str(p.storage_gb_months),
+            "ai_tokens": {m: {"input": i, "output": o} for m, (i, o) in sorted(p.ai_tokens.items())},
+            "pushed": p.pushed_at is not None}
 
 
 def _adjustment(a: Adjustment) -> dict:

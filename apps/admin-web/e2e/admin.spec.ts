@@ -134,3 +134,22 @@ test("a platform admin edits and suspends a tenant, and the suspension is enforc
     await expect(status).toHaveText("active");
   });
 });
+
+test("billing: a tenant admin sees their period so far; an operator links the tenant to a billing customer", async ({ browser }) => {
+  const admin = newUser();
+  const adminPage = await signIn(browser, admin, ["tenant_admin"]);
+  await adminPage.getByRole("link", { name: "Billing", exact: true }).click();
+  await expect(adminPage.getByRole("heading", { level: 1 })).toHaveText("Billing");
+  await expect(adminPage.getByText("open: so far")).toBeVisible();
+  await expect(adminPage.getByRole("heading", { name: "Closed periods" })).toBeVisible();
+
+  const ops = await signIn(browser, newUser(), ["platform_admin"], OPERATOR_URL);
+  await ops.goto(`/platform/${admin.tenant}`);
+  const customer = `cus_${hex(4)}`;
+  await ops.getByLabel("Billing customer id").fill(customer);
+  await ops.getByRole("button", { name: "Save changes" }).click();
+  await expect(ops.getByText("Saved.")).toBeVisible();
+  await ops.getByRole("link", { name: "Billing", exact: true }).first().click();
+  await expect(ops.getByRole("heading", { level: 1 })).toHaveText(`Billing · ${admin.tenant}`);
+  await expect(ops.getByText(customer)).toBeVisible();
+});

@@ -303,7 +303,7 @@ class Container:
     def billing(self):
         from .billing import BillingService
         s = self.settings
-        return BillingService(self.repo, self.repo, self.usage, first_period=s.billing_first_period,
+        return BillingService(self.repo, self.repo, self.repo, self.usage, first_period=s.billing_first_period,
                               retention_s=s.billing_retention_s, audit=self.audit, provider=self.billing_provider)
 
     @cached_property

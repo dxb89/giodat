@@ -215,3 +215,36 @@ def test_tenant_admins_cant_link_their_tenant_to_a_billing_customer(c):
     from giodat.domain import Forbidden
     with pytest.raises(Forbidden):
         c.platform_admin.update_tenant(c.identity.resolve(ALICE), "acme", {"billing_customer_id": "cus_mine"})
+
+
+# ------------------------------------------------------------------ who sees what (DESIGN_LOG 53, Q10/Q23)
+OPS = User(user_id="ops", tenant_id="staff", roles=("platform_admin",))
+
+
+def test_a_tenant_admin_sees_their_own_tenants_billing_and_nobody_elses(c):
+    from giodat.domain import Forbidden
+    period = closed_with_tokens(c)
+    admin, bob = c.identity.resolve(ALICE), c.identity.resolve(BOB)
+    view = c.billing.tenant_view(admin, period)
+    assert view["tenant_id"] == "acme" and view["period"]["closed"] is True
+    assert [p["period"] for p in view["closed_periods"]] == [period]
+    assert "billing_customer_id" not in view                         # the provider's side is the operators'
+    assert c.billing.tenant_view(admin, None)["period"]["period"] == c.usage.today().strftime("%Y-%m")
+    with pytest.raises(Forbidden):
+        c.billing.tenant_view(bob, period)                           # not a tenant admin
+
+
+def test_operators_see_every_tenant_and_each_periods_close_and_push(c):
+    from giodat.domain import Forbidden, NotFound
+    period = closed_with_tokens(c)
+    ops = c.identity.resolve(OPS)
+    c.platform_admin.update_tenant(ops, "acme", {"billing_customer_id": "cus_9"})
+    one = c.billing.operator_view(ops, "acme", period)
+    assert one["billing_customer_id"] == "cus_9" and one["period"]["closed"] is True
+    rows = c.billing.overview(ops, period)["tenants"]
+    acme = next(r for r in rows if r["tenant_id"] == "acme")
+    assert acme["seats"] == 1 and acme["pushed"] is False and acme["linked"] is True
+    with pytest.raises(NotFound):
+        c.billing.operator_view(ops, "no-such-tenant", period)
+    with pytest.raises(Forbidden):
+        c.billing.overview(c.identity.resolve(ALICE), period)        # a tenant admin is no operator

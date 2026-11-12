@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import copy
+import dataclasses
 import hashlib
 import itertools
 import math
@@ -371,6 +372,14 @@ class MemoryRepo:
             return [(copy.deepcopy(p), getattr(self.tenants.get(p.tenant_id), "billing_customer_id", None))
                     for p in sorted(self.billing.values(), key=lambda p: (p.closed_at, p.tenant_id))
                     if p.pushed_at is None]
+
+    def list_billing_periods(self, tenant_id: Optional[str] = None, period: Optional[str] = None,
+                             ) -> list[ClosedPeriod]:
+        with self.lock:
+            rows = [p for p in self.billing.values()
+                    if (tenant_id is None or p.tenant_id == tenant_id) and (period is None or p.period == period)]
+            rows.sort(key=lambda p: (p.tenant_id, p.period) if period else (p.period,), reverse=period is None)
+            return [dataclasses.replace(copy.deepcopy(p), seat_list=[], seat_erased_on=[]) for p in rows]
 
     def mark_billing_pushed(self, tenant_id: str, period: str, at: float) -> None:
         with self.lock:

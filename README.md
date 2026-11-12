@@ -352,6 +352,14 @@ signed amount on one meter: `seats`, `storage`, `ai_input:<model>`, `ai_output:<
 an edit of the frozen numbers; operators apply it at the provider by hand for now. A **purged user**'s seats keep only
 when they were erased ("an erased user (purged on <date>)"): lists keep their length and the counts still match.
 Closed periods and their adjustments are kept `BILLING_RETENTION_S` (10 years), then removed by housekeeping.
+Housekeeping then **pushes** each closed period of a tenant linked to a billing customer (`billing_customer_id`, set
+by operators on the tenant) to the provider (`BILLING_PROVIDER`): one report per meter, keyed
+`<tenant>:<period>:<meter>` so a retry is a no-op there, then marks it sent; a failure is retried on the next run
+(`giodat_billing_push_failed_total`, `giodat_billing_unpushed_oldest_seconds`). An unlinked tenant is metered and
+closed, never pushed. Tenant admins see their own tenant (`GET /v1/admin/billing?period=`, the console's Billing page):
+quantities, seats and adjustments, no prices. Operators see every tenant (`GET /v1/platform/billing?period=`,
+`GET /v1/platform/tenants/{id}/billing`) and record adjustments
+(`POST /v1/platform/tenants/{id}/billing/adjustments`), on the operator console's Billing pages.
 
 ### Rate limits
 
