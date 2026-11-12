@@ -13,6 +13,7 @@ services:
     environment:
       SERVER_PORT: "8090"
       JSON_CONFIG_PATH: /config/config.json
+      LOG_LEVEL: DEBUG     # logs each token request: make kind-oidc-refresh-check counts grant_type=refresh_token
     volumes:
       - ../../oidc/config.json:/config/config.json:ro
     ports:

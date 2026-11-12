@@ -15,14 +15,12 @@ work: `deploy/openbao/setup.sh` (unseal after a reboot), the outside stores up (
 && . ~/.config/giodat/tfstate/env && . ~/.config/giodat/llm/env` for terraform. Compose stays stopped while kind runs
 (its Postgres alone for `TEST_DATABASE_URL`). The host's kernel key limits were raised by the user (2,000 keys:
 `/etc/sysctl.d/90-rootless-docker-keys.conf`). Nothing is pushed: pushing to Gitea waits for the user.
-1. **SSO on kind** (DESIGN_LOG 57, committed 67a1eb5; applied with sso=false 2026-11-12: every app reads its
-   `auth-<app>` ConfigMap, the stack tests pass; the IdP container is up): `deploy/oidc` (the mock IdP outside the cluster, on
-   kind's network as `oidc.localhost`, 127.0.0.1:8090), `deploy/terraform/auth.tf` (`var.sso`: an `auth-<app>`
-   ConfigMap per app, client secrets from OpenBao `oidc`), the overlay's per-app patches, `make
-   kind-oidc-refresh-check` (two web pods behind a throwaway balancer), deploy tests (invariant 11's issuer split).
-   Left: apply with `TF_VAR_sso=true`; run the refresh check (expects 2 refresh requests at the IdP, 0
-   failures); apply back with sso=false (the stack tests use the dev login); `make kind-e2e`; README/RUNBOOK/
-   DESIGN_LOG 57; a code-review of it.
+1. **SSO on kind: DONE 2026-11-12** (DESIGN_LOG 57). With `TF_VAR_sso=true`: every app on its issuer (api, web,
+   admin-web: `default`; api-internal with `staff-`, operator-web: `staff`); `make kind-oidc-refresh-check` passed (a
+   user signed in through the IdP outside the cluster, both web pods served every burst, all 200, signed in across
+   two rotations, exactly 2 refresh requests at the IdP, no failures). Switched back (sso=false: the stack tests use
+   the dev login), `make kind-e2e` 31, 13, 6. Found: the seed must run once for `oidc` (an apply waits for its
+   ExternalSecret), the mock IdP logs requests only at DEBUG.
 2. **`make kind-load-ingest`: done 2026-11-12, HELD:** 600 uploads, 542 seen waiting past the 300 s threshold,
    backlog drained in 884 s with every file indexed, `used_bytes` equal to the bytes uploaded; the reconciler
    classed waiting files as backlog 1,197 times (none failed). app-config restored afterwards.
