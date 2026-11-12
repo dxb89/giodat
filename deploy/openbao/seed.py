@@ -23,7 +23,7 @@ def layout(identities: list[str], es_users: list[str]) -> dict[str, list[str]]:
         "postgres": ["owner_password", "app_password"],
         "api-auth": ["jwt-secret"],
         "web-auth": ["web", "admin_web", "operator_web"],
-        "storage": [*identities, "pgbackup"],
+        "storage": identities,
         "elasticsearch": es_users,
         "redis": ["password"],
         "pgbackups": ["cnpg"],  # CNPG's key at the backups store (deploy/pgbackups/setup.sh puts it there first)

@@ -106,8 +106,8 @@ resource "helm_release" "secrets" {
     store = { server = "https://openbao:8200", role = vault_kubernetes_auth_backend_role.eso.role_name,
     caNamespace = kubernetes_config_map_v1.openbao_ca.metadata[0].namespace, caName = kubernetes_config_map_v1.openbao_ca.metadata[0].name }
     # storage: who may do what (s3.json) plus each identity's access key; the secret keys come from OpenBao
-    identities = concat([for i in local.s3_identities : { name = i.name, accessKey = local.s3_access_key[i.name], actions = i.actions }],
-    [{ name = "pgbackup", accessKey = "pgbackup-key", actions = ["Read:pg-backups", "Write:pg-backups", "List:pg-backups"] }])
+    # (the Postgres backups' identity lives at the store outside the cluster: deploy/pgbackups, DESIGN_LOG 51)
+    identities    = [for i in local.s3_identities : { name = i.name, accessKey = local.s3_access_key[i.name], actions = i.actions }]
     appIdentities = local.s3_names # the ones with an s3-<name> Secret
     esUsers       = sort(tolist(local.es_users))
   })]

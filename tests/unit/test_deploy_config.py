@@ -273,13 +273,14 @@ def test_ci_jobs_run_only_on_labels_the_isolated_runner_offers():
 
 
 def test_on_kind_the_postgres_backup_identity_reaches_its_bucket_only():
-    # appended to the app's identities for the cluster (secrets.tf -> charts/secrets); s3.json doesn't list it
+    # it lives at the store outside the cluster (deploy/pgbackups/setup.sh), no longer among the cluster's identities
     import re
     tf = (ROOT / "deploy/terraform/postgres.tf").read_text()
-    secrets_tf = (ROOT / "deploy/terraform/secrets.tf").read_text()
-    actions = re.search(r'name = "pgbackup".*?actions\s*=\s*\[([^\]]*)\]', secrets_tf, re.S)
+    setup = (ROOT / "deploy/pgbackups/setup.sh").read_text()
+    actions = re.search(r'"name": "cnpg".*?"actions": \[([^\]]*)\]', setup)
     assert actions and set(re.findall(r'"([^"]+)"', actions.group(1))) == {
         "Read:pg-backups", "Write:pg-backups", "List:pg-backups"}
+    assert "pgbackup" not in (ROOT / "deploy/terraform/secrets.tf").read_text().replace("pgbackups", "")
     assert re.search(r'destinationPath\s*=\s*"s3://pg-backups/', tf)
     # through the Barman Cloud plugin (CNPG 1.31 removes the built-in method): the archiver, backups, the schedule
     assert '"barmanObjectStore"' not in tf and tf.count('"barman-cloud.cloudnative-pg.io"') == 3

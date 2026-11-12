@@ -53,8 +53,8 @@ spec:
             - |
               S3="aws --endpoint-url http://seaweedfs:8333"
               $S3 s3 ls >/dev/null || exit 1                     # storage not up yet: the Job retries
-              # pg-backups: the kind lab's Postgres backups (deploy/terraform/postgres.tf)
-              for b in uploads-untrusted uploads-clean uploads-quarantine pg-backups; do $S3 s3 mb "s3://$b" || true; done
+              # (the kind lab's Postgres backups go to a store outside the cluster: deploy/pgbackups)
+              for b in uploads-untrusted uploads-clean uploads-quarantine; do $S3 s3 mb "s3://$b" || true; done
               $S3 s3api put-bucket-cors --bucket uploads-untrusted --cors-configuration file:///setup/cors.json || true
               $S3 s3api put-bucket-lifecycle-configuration --bucket uploads-untrusted \
                 --lifecycle-configuration file:///setup/lifecycle.json || echo "no lifecycle rules: the housekeeping sweep"
