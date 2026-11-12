@@ -865,5 +865,13 @@ Settled with the user in a grilling session; not built yet (STATUS). Terms: GLOS
   person. A tenant still disputing gets a manual adjustment; disputes over erased users should be rare.
 - **Structure:** metering extends the usage area (modules beside `usage.py`, per the 2026-11-03 folder ruling); the
   billing provider is a new external system: a port, its adapters, the fake.
+- **Settled while building (the reviews, the user's rulings of 2026-11-12):** a purged user gets an erased seat
+  (migration 019) that stands for them from then on: the rollup counts them by it, so a day they acted on keeps their
+  seat and their id never comes back from the audit log. A purge is for good as far as billing goes: reactivated,
+  they still count as the erased user, and a second purge keeps the first date. A purge without an erased seat (still
+  running, or finished before 019, whose seats are 018's placeholders) is never counted by id; the cost is one
+  uncounted day for a purge running at the upgrade. A missed close is caught up on the next run, but never for a
+  month past the retention (its record and rollups may be gone; closing it again would push it twice). The CSV
+  download is audited (`billing.export`) and refused without its audit entry, like the other data-returning reads.
 
 ## Known gaps (see docs/STATUS.md)

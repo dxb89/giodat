@@ -30,7 +30,7 @@ AUDIT_ERRORS = metrics.Counter("giodat_audit_write_errors_total", "Audit events 
                                ["action"])
 AUDIT_EVENTS = metrics.Counter("giodat_audit_events_total", "Audit events written", ["action"])
 
-FAIL_CLOSED = {"file.download", "search", "ask"}
+FAIL_CLOSED = {"file.download", "search", "ask", "billing.export"}
 MAX_PAGE = 200
 
 

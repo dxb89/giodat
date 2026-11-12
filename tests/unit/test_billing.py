@@ -313,7 +313,6 @@ def test_operators_download_a_period_as_csv_meters_and_adjustments_and_text_cant
     c.platform_admin.update_tenant(ops, "acme", {"billing_customer_id": "cus_7"})
     c.billing.add_adjustment(ops, "acme", period, "seats", "-1", "=HYPERLINK(\"http://evil\")")
     out = c.billing.export(ops, period)
-    assert out["filename"] == f"billing-{period}.csv"
     rows = list(csv.DictReader(io.StringIO(out["csv"])))
     frozen = {(r["meter"], r["quantity"]) for r in rows if r["kind"] == "meter"}
     assert {("seats", "1"), ("ai_input:m1", "10"), ("ai_output:m1", "2")} <= frozen
@@ -322,3 +321,59 @@ def test_operators_download_a_period_as_csv_meters_and_adjustments_and_text_cant
     assert adj["quantity"] == "-1.000" and adj["reason"].startswith("'=")   # shown as text, never run
     with pytest.raises(Forbidden):
         c.billing.export(c.identity.resolve(ALICE), period)
+
+
+def test_a_user_purged_before_migration_019_never_comes_back_by_id(c):
+    # their purge (or one still running) left no erased seat: their seats already became 018's placeholders, so the
+    # rollup must not count them by id again (the user's choice: skip them, 2026-11-12)
+    c.identity.resolve(ALICE)
+    c.identity.resolve(BOB)
+    c.search.search(ALICE, "a")
+    c.search.search(BOB, "b")
+    c.admin.purge_user("bob")                                # requested; the job hasn't finished: no erased seat
+    c.usage.rollup()
+    assert "bob" not in c.usage.seats("acme", c.usage.today().strftime("%Y-%m"))
+
+
+def test_a_month_retention_removed_is_never_closed_again(c):
+    # after a restart close_due walks from BILLING_FIRST_PERIOD again: a month whose closed record retention removed
+    # must stay gone, not be re-closed from rollups that may be gone too and pushed a second time
+    c.identity.resolve(ALICE)
+    clock = {"now": ts("2026-12-05", 0)}
+    c.billing.clock = lambda: clock["now"]
+    c.billing.first_period = "2026-11"
+    c.billing.retention_s = 365 * 86400
+    assert c.billing.close_due() == 1                                     # November
+    clock["now"] = ts("2028-03-01", 0)
+    assert c.billing.purge_old() == 1
+    c.billing._closed.clear()                                              # a restart
+    c.billing.close_due()
+    assert c.billing.period("acme", "2026-11")["closed"] is False
+    assert c.billing.period("acme", "2027-12")["closed"] is True          # within retention: closed
+
+
+def test_a_billing_download_is_audited_and_refused_without_its_audit_entry(c):
+    period = closed_with_tokens(c)
+    ops = c.identity.resolve(OPS)
+    c.billing.export(ops, period)
+    (event,) = c.audit.query(c.identity.resolve(User(user_id="ops", tenant_id="staff",
+                                                     roles=("platform_admin", "tenant_admin"))),
+                             action="billing.export")["events"]
+    assert event["details"]["period"] == period
+
+    def broken(event):
+        raise RuntimeError("audit db down")
+    c.repo.add_audit = broken
+    with pytest.raises(RuntimeError):
+        c.billing.export(ops, period)
+
+
+def test_a_tenant_admins_billing_view_is_built_from_what_they_may_see(c):
+    # an allow-list: a field added for operators later stays theirs unless added here on purpose
+    period = closed_with_tokens(c)
+    view = c.billing.tenant_view(c.identity.resolve(ALICE), period)
+    assert set(view) == {"tenant_id", "period", "closed_periods"}
+    assert set(view["period"]) == {"period", "closed", "closed_at", "seats", "seat_list", "storage_gb_months",
+                                   "ai_tokens", "adjustments"}
+    assert all(set(p) == {"period", "closed", "closed_at", "seats", "storage_gb_months", "ai_tokens"}
+               for p in view["closed_periods"])

@@ -307,7 +307,9 @@ class MemoryRepo:
                     self.ai_tokens[(e.tenant_id, key_day, e.details["model"])] = (
                         i + int(e.details.get("input_tokens", 0)), o + int(e.details.get("output_tokens", 0)))
                 acct = self.accounts.get(e.actor_id)
-                if acct is not None and acct.tenant_id == e.tenant_id:   # a purged user by their erased seat
+                # a purged user by their erased seat; a purge without one (still running, or before 019): never by id
+                if acct is not None and acct.tenant_id == e.tenant_id and (
+                        e.actor_id in self.erased_seat or acct.purge_requested_at is None):
                     seat = self.erased_seat.get(e.actor_id, (e.actor_id, ""))[0]
                     self.seats.setdefault((e.tenant_id, day.strftime("%Y-%m")), set()).add(seat)
             return len(self.tenants)

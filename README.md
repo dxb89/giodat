@@ -347,7 +347,8 @@ A billing period is a calendar month (UTC). Three days after it ends (late rollu
 month, decimal GB-months, 3 decimals) and AI tokens per model, input and output apart, are frozen in `billing_periods`
 (migration `017`). A closed period is never recomputed, and the services' database role can't change its numbers.
 Until then a period shows its meters so far. Nothing closes until `BILLING_FIRST_PERIOD` is set, and never a month
-before it; a month whose close housekeeping missed (it was down) closes on its next run, oldest first. A correction to a closed period is an **adjustment**: recorded by an operator with a reason (a
+before it; a month whose close housekeeping missed (it was down) closes on its next run, oldest first, unless it's
+older than `BILLING_RETENTION_S` (its record may be gone). A correction to a closed period is an **adjustment**: recorded by an operator with a reason (a
 signed amount on one meter: `seats`, `storage`, `ai_input:<model>`, `ai_output:<model>`), audited in the tenant, never
 an edit of the frozen numbers; operators apply it at the provider by hand for now. A **purged user**'s seats keep only
 when they were erased ("an erased user (purged on <date>)"): lists keep their length and the counts still match, a
@@ -361,7 +362,7 @@ closed, never pushed. Tenant admins see their own tenant (`GET /v1/admin/billing
 quantities, seats and adjustments; no prices, customer link, sent status or operator ids. Operators see every tenant
 of a period, closed or not (`GET /v1/platform/billing?period=`, `GET /v1/platform/tenants/{id}/billing`), download a
 period as CSV (`GET /v1/platform/billing/export?period=`: frozen meters and adjustments per tenant, text cells
-neutralised against spreadsheet formulas) and record adjustments (`POST /v1/platform/tenants/{id}/billing/adjustments`),
+neutralised against spreadsheet formulas; audited as `billing.export`, refused if that can't be written) and record adjustments (`POST /v1/platform/tenants/{id}/billing/adjustments`),
 on the operator console's Billing pages.
 
 ### Rate limits

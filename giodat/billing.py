@@ -61,6 +61,16 @@ def to_csv(header: list[str], rows: list[list[object]]) -> str:
 _NUMBER = re.compile(r"^-?\d+(\.\d+)?$")
 
 
+_TENANT_PERIOD = ("period", "closed", "closed_at", "seats", "seat_list", "storage_gb_months", "ai_tokens",
+                  "adjustments")
+_TENANT_SUMMARY = ("period", "closed", "closed_at", "seats", "storage_gb_months", "ai_tokens")
+_TENANT_ADJUSTMENT = ("period", "meter", "amount", "reason", "created_at")
+
+
+def _only(d: dict, keys: tuple[str, ...]) -> dict:
+    return {k: d[k] for k in keys if k in d}
+
+
 def _end(period: str) -> float:
     """A period's end as a timestamp: tenants created before it existed in it."""
     return datetime.combine(period_bounds(period)[1], datetime.min.time(), tzinfo=timezone.utc).timestamp()
@@ -114,8 +124,10 @@ class BillingService:
         due = previous_period(today if today >= today.replace(day=1) + timedelta(days=CLOSE_AFTER_DAYS)
                               else today.replace(day=1) - timedelta(days=1))
         closed, period = 0, self.first_period
+        kept_after = self.clock() - self.retention_s
         while period <= due:                                       # 'YYYY-MM' sorts as time does
-            if period not in self._closed:
+            # past the retention its record may have been removed (and its rollups with it): never close it again
+            if period not in self._closed and _end(period) > kept_after:
                 closed += self.close(period)
                 self._closed.add(period)    # every tenant of it closed: not looked at again in this process
             period = period_bounds(period)[1].strftime("%Y-%m")
@@ -181,12 +193,12 @@ class BillingService:
         if not ident.is_admin:
             raise Forbidden("this needs the tenant admin role")
         view = self._view(ident.user.tenant_id, period)
-        # whether a period went to the provider, and which operator adjusted it, are the operators' (DESIGN_LOG 53)
-        for p in [view["period"], *view["closed_periods"]]:
-            p.pop("pushed")
-        for a in view["period"]["adjustments"]:
-            a.pop("actor_id")
-        return view
+        # an allow-list: whether a period went to the provider, and which operator adjusted it, are the operators'
+        # (DESIGN_LOG 53); a field added to the operators' view stays theirs unless listed here
+        p = _only(view["period"], _TENANT_PERIOD)
+        p["adjustments"] = [_only(a, _TENANT_ADJUSTMENT) for a in p.get("adjustments", [])]
+        return {"tenant_id": view["tenant_id"], "period": p,
+                "closed_periods": [_only(c, _TENANT_SUMMARY) for c in view["closed_periods"]]}
 
     def operator_view(self, ident: Identity, tenant_id: str, period: Optional[str] = None) -> dict:
         if not ident.is_platform_admin:
@@ -218,14 +230,18 @@ class BillingService:
             raise Forbidden("this needs the platform admin role")
         period = parse_period(period)
         rows: list[list[object]] = []
-        for p in self.repo.list_billing_periods(period=period):
+        seen = self.repo.list_billing_periods(period=period)
+        for p in seen:
             tenant = self.directory.get_tenant(p.tenant_id)
             customer = tenant.billing_customer_id if tenant is not None else None
             rows += [[p.tenant_id, customer, period, "meter", m, q, ""] for m, q in meters(p)]
             rows += [[p.tenant_id, customer, period, "adjustment", a.meter, str(a.amount), a.reason]
                      for a in self.repo.list_adjustments(p.tenant_id, period)]
-        return {"filename": f"billing-{period}.csv", "csv": to_csv(
-            ["tenant_id", "billing_customer_id", "period", "kind", "meter", "quantity", "reason"], rows)}
+        out = to_csv(["tenant_id", "billing_customer_id", "period", "kind", "meter", "quantity", "reason"], rows)
+        # a data-returning read: no file without its audit entry (invariant 10); in the operator's own tenant
+        if self.audit is not None:
+            self.audit.record(ident.user, "billing.export", period=period, tenants=len(seen))
+        return {"csv": out}
 
     def add_adjustment(self, ident: Identity, tenant_id: str, period: str, meter: object, amount: object,
                        reason: object) -> dict:

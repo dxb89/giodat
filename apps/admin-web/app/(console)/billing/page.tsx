@@ -17,7 +17,7 @@ export default async function BillingPage({ searchParams }: Props) {
       <header className="page-header">
         <h1>Billing</h1>
       </header>
-      <BillingPanel view={view} base="/billing" />
+      <BillingPanel view={view} base="/billing" operator={false} />
       <p className="muted small">Metered usage only: your invoice, with prices, comes from billing.</p>
     </>
   );

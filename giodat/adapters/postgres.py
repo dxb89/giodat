@@ -685,6 +685,9 @@ class PostgresRepo:
                 "INSERT INTO tenant_seats (tenant_id, period, user_id, erased_on) "
                 "SELECT DISTINCT a.tenant_id, %s, coalesce(u.erased_seat, a.actor_id), u.seats_erased_on "
                 "FROM audit_events a JOIN users u ON u.user_id = a.actor_id AND u.tenant_id = a.tenant_id "
+                # a purge without an erased seat (still running, or finished before 019 made 018's placeholders):
+                # never by id
+                "AND (u.erased_seat IS NOT NULL OR u.purge_requested_at IS NULL) "
                 "WHERE a.created_at >= %s AND a.created_at < %s ON CONFLICT DO NOTHING",
                 (day.strftime("%Y-%m"), start, end))
         return n

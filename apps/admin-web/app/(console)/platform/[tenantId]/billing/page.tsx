@@ -32,7 +32,7 @@ export default async function TenantBillingPage({ params, searchParams }: Props)
           </p>
         </div>
       </header>
-      <BillingPanel view={view} base={`/platform/${id}/billing`} />
+      <BillingPanel view={view} base={`/platform/${id}/billing`} operator />
       {p.closed ? <AdjustmentForm tenantId={view.tenant_id} period={p.period} meters={meters} /> : null}
     </>
   );

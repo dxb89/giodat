@@ -6,15 +6,15 @@ import type { BillingView } from "@giodat/shared/types";
 
 /** A tenant's metered usage for one period, its seats, adjustments and the closed periods (DESIGN_LOG 53).
  * Quantities only: prices live with the billing provider. Text nodes only (seat ids and reasons are user data). */
-export function BillingPanel({ view, base }: { view: BillingView; base: string }) {
+export function BillingPanel({ view, base, operator }: { view: BillingView; base: string; operator: boolean }) {
   const p = view.period;
   const models = Object.entries(p.ai_tokens);
-  const operator = p.pushed !== undefined; // the API sends the sent status to operators only
+  const status = !p.closed ? "open: so far" : !operator ? "closed" : p.pushed ? "closed, sent to billing" : "closed, not sent yet";
   return (
     <>
       <p className="muted">
         Billing period <strong>{p.period}</strong> (UTC month) ·{" "}
-        {!p.closed ? "open: so far" : p.pushed === undefined ? "closed" : p.pushed ? "closed, sent to billing" : "closed, not sent yet"}
+        {status}
       </p>
       <section className="stats">
         <StatCard label="Seats" value={formatNumber(p.seats)} hint="users who acted this period" />

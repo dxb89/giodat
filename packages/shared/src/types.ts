@@ -210,7 +210,7 @@ export type BillingView = {
   billing_customer_id?: string | null;
 };
 
-export type BillingExport = { filename: string; csv: string };
+export type BillingExport = { csv: string };
 
 export type BillingOverview = {
   period: string;
