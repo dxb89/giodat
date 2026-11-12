@@ -8,6 +8,75 @@ resource "kubernetes_namespace_v1" "monitoring" {
   metadata { name = "monitoring" }
 }
 
+# Grafana's admin password, from OpenBao (`grafana`, `admin_password`), never the chart's default. Not through the app
+# namespace's store (it serves `giodat` only, and reads all of giodat/*): a store of its own that logs in as a service
+# account here, whose OpenBao role reads giodat/grafana and nothing else
+resource "vault_policy" "grafana" {
+  name   = "giodat-grafana"
+  policy = <<-EOT
+    path "giodat/data/grafana" { capabilities = ["read"] }
+  EOT
+}
+
+resource "kubernetes_service_account_v1" "grafana_secrets" {
+  metadata {
+    name      = "grafana-secrets"
+    namespace = kubernetes_namespace_v1.monitoring.metadata[0].name
+  }
+}
+
+resource "vault_kubernetes_auth_backend_role" "grafana" {
+  backend                          = vault_auth_backend.kubernetes.path
+  role_name                        = "giodat-grafana"
+  bound_service_account_names      = [kubernetes_service_account_v1.grafana_secrets.metadata[0].name]
+  bound_service_account_namespaces = [kubernetes_namespace_v1.monitoring.metadata[0].name]
+  token_policies                   = [vault_policy.grafana.name]
+  token_ttl                        = 3600
+}
+
+resource "kubernetes_config_map_v1" "openbao_ca_monitoring" { # the lab CA's certificate (public), for the store's TLS
+  metadata {
+    name      = "openbao-ca"
+    namespace = kubernetes_namespace_v1.monitoring.metadata[0].name
+  }
+  data = { "ca.crt" = file(pathexpand(var.openbao_ca_cert)) }
+}
+
+resource "kubernetes_manifest" "grafana_store" {
+  manifest = {
+    apiVersion = "external-secrets.io/v1"
+    kind       = "SecretStore"
+    metadata   = { name = "openbao-grafana", namespace = kubernetes_namespace_v1.monitoring.metadata[0].name }
+    spec = { provider = { vault = {
+      server     = "https://openbao:8200"
+      path       = "giodat"
+      version    = "v2"
+      caProvider = { type = "ConfigMap", name = kubernetes_config_map_v1.openbao_ca_monitoring.metadata[0].name, key = "ca.crt" }
+      auth = { kubernetes = {
+        mountPath         = vault_auth_backend.kubernetes.path
+        role              = vault_kubernetes_auth_backend_role.grafana.role_name
+        serviceAccountRef = { name = kubernetes_service_account_v1.grafana_secrets.metadata[0].name }
+      } }
+    } } }
+  }
+  depends_on = [helm_release.external_secrets]
+}
+
+resource "kubernetes_manifest" "grafana_admin" {
+  manifest = {
+    apiVersion = "external-secrets.io/v1"
+    kind       = "ExternalSecret"
+    metadata   = { name = "grafana-admin", namespace = kubernetes_namespace_v1.monitoring.metadata[0].name }
+    spec = {
+      refreshInterval = "1m"
+      secretStoreRef  = { kind = "SecretStore", name = kubernetes_manifest.grafana_store.manifest.metadata.name }
+      target = { name = "grafana-admin", template = { data = {
+      "admin-user" = "admin", "admin-password" = "{{ .password }}" } } }
+      data = [{ secretKey = "password", remoteRef = { key = "grafana", property = "admin_password" } }]
+    }
+  }
+}
+
 resource "helm_release" "monitoring" {
   name       = "kps"
   repository = "oci://ghcr.io/prometheus-community/charts"
@@ -49,7 +118,7 @@ resource "helm_release" "monitoring" {
       giodat = yamldecode(file("${path.module}/../../observability/alerts.yml"))
     }
   })]
-  depends_on = [helm_release.secrets]
+  depends_on = [kubernetes_manifest.grafana_admin]
 }
 
 resource "helm_release" "metrics_server" {

@@ -112,8 +112,7 @@ resource "helm_release" "secrets" {
     esUsers       = sort(tolist(local.es_users))
   })]
   depends_on = [helm_release.external_secrets, kubernetes_cluster_role_binding_v1.eso_token_review,
-    vault_kubernetes_auth_backend_role.eso, vault_kubernetes_auth_backend_config.kind,
-  kubernetes_namespace_v1.monitoring] # grafana-admin lives there
+  vault_kubernetes_auth_backend_role.eso, vault_kubernetes_auth_backend_config.kind]
 }
 
 # Handed over to ESO (charts/secrets): Terraform forgets them without deleting them; ESO takes the live Secrets over
