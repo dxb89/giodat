@@ -226,12 +226,16 @@ spec:
   template:
     metadata: {labels: {app: clamav}}
     spec:
-      securityContext: {seccompProfile: {type: RuntimeDefault}}
+      # clamav (uid 100) from the start, not the image's root init (Pod Security "restricted"): it only set up what's
+      # here already (the signatures on the claim, owned by clamav through fsGroup; the socket in /tmp) and then ran
+      # these two as clamav
+      securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 100, runAsGroup: 101,
+                        fsGroup: 101}
       containers:
         - name: clamav
           image: clamav/clamav:1.5.4@sha256:45fe5149fbee5a46509c9848ef20d0c354b7b2323c9369f285939a37cf33422a
-          # clamd and freshclam run as clamav (uid 100); the root init needs only these five to set up and hand over
-          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL], add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]}}
+          command: ["sh", "-c", "freshclam --checks=1 --daemon --foreground --stdout & exec clamd --foreground"]
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           imagePullPolicy: IfNotPresent
           readinessProbe: {tcpSocket: {port: 3310}, periodSeconds: 10, failureThreshold: 60}   # loading signatures takes minutes
           resources: {requests: {cpu: 100m, memory: 1Gi}, limits: {memory: 2Gi}}

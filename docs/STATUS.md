@@ -15,35 +15,36 @@ work: `deploy/openbao/setup.sh` (unseal after a reboot), the outside stores up (
 && . ~/.config/giodat/tfstate/env && . ~/.config/giodat/llm/env` for terraform. Compose stays stopped while kind runs
 (its Postgres alone for `TEST_DATABASE_URL`). The host's kernel key limits were raised by the user (2,000 keys:
 `/etc/sysctl.d/90-rootless-docker-keys.conf`). Nothing is pushed: pushing to Gitea waits for the user.
-1. **SSO on kind** (DESIGN_LOG 57, committed 67a1eb5, not applied yet; the IdP container is up): `deploy/oidc` (the mock IdP outside the cluster, on
+1. **SSO on kind** (DESIGN_LOG 57, committed 67a1eb5; applied with sso=false 2026-11-12: every app reads its
+   `auth-<app>` ConfigMap, the stack tests pass; the IdP container is up): `deploy/oidc` (the mock IdP outside the cluster, on
    kind's network as `oidc.localhost`, 127.0.0.1:8090), `deploy/terraform/auth.tf` (`var.sso`: an `auth-<app>`
    ConfigMap per app, client secrets from OpenBao `oidc`), the overlay's per-app patches, `make
    kind-oidc-refresh-check` (two web pods behind a throwaway balancer), deploy tests (invariant 11's issuer split).
    Left: apply with `TF_VAR_sso=true`; run the refresh check (expects 2 refresh requests at the IdP, 0
    failures); apply back with sso=false (the stack tests use the dev login); `make kind-e2e`; README/RUNBOOK/
    DESIGN_LOG 57; a code-review of it.
-2. **`make kind-load-ingest`** (compose's load settings in app-config for the run, restored after): its first run
-   stalled on the kernel key quota (since raised); rerun in progress when written; record the result here.
+2. **`make kind-load-ingest`: done 2026-11-12, HELD:** 600 uploads, 542 seen waiting past the 300 s threshold,
+   backlog drained in 884 s with every file indexed, `used_bytes` equal to the bytes uploaded; the reconciler
+   classed waiting files as backlog 1,197 times (none failed). app-config restored afterwards.
 3. **Code reviews still owed** (CLAUDE.md: `mattpocock-skills:code-review` per code commit, follow-ups until
    nothing is left): 0714e0b (monitoring follow-up), 586a634 (the model service), 69a85d6 and the kind make
    targets, the SSO commit. Compose not yet run on 586a634 onwards (`make up` + the suites: the second stack).
 4. **Kind closer to production** (the user's request, 2026-11-12; reviewed against the live cluster). Chosen to
    build first: **a, b, c, e**. Each its own commit, test-first, applied to kind and verified with `make kind-e2e`:
-   - **a. Pod Security Admission `restricted`** on `giodat` (labels `pod-security.kubernetes.io/enforce`): what
-     managed clusters enforce. The server's dry run (`kubectl label --dry-run=server ns giodat
-     pod-security.kubernetes.io/enforce=restricted`) refused: clamav-0 (root, capabilities), Strimzi's pods (no
-     security context), the kafka-anonymous-acl Job, seaweedfs-s3 (a hostPath log volume). Fixes written, NOT yet
-     committed or applied (git diff): Strimzi's `STRIMZI_POD_SECURITY_PROVIDER_CLASS=restricted` (kafka.tf), the
-     Job's security context (charts/kafka 0.7.0), the S3 gateway's logs on emptyDir (seaweedfs.tf), ClamAV as clamav
-     (uid 100, fsGroup 101, freshclam + clamd started directly: base/infra.yaml), the namespace labels (main.tf).
-     Next: rerun the dry run after applying the fixes (no refusals left), then the labels; `make kind-e2e`.
+   - **a. Pod Security Admission `restricted`: DONE 2026-11-12** (enforce, warn, audit on `giodat`). Fixed what the
+     server's dry run refused: ClamAV as clamav (uid 100, its daemons started directly, no capabilities), Strimzi's
+     restricted provider, the Kafka ACL Job's security context, the S3 gateway's logs on emptyDir. The dry run now
+     refuses nothing; a deploy test applies the same rules to every pod template in the repo; `make kind-e2e` 31, 13,
+     6 (the EICAR scan included).
    - **b. One service account per app, its token not mounted** (35 of 41 pods mount the `default` account's token
      today; only operators' pods need one): security class 13.
    - **c. Default-deny NetworkPolicies** (ingress and egress) in `giodat`, with explicit allows per app (DNS, Postgres
      through the pooler, Kafka, Elasticsearch, storage, Valkey, OpenBao for ESO, the model service, the IdP,
      Jaeger, Prometheus's scrapes): finds undeclared dependencies.
    - **e. Two replicas for api, api-internal, web, admin-web, operator-web**, PodDisruptionBudgets, spread over
-     nodes; fix what needs sticky sessions (base/web.yaml: "several need sticky sessions": a production blocker).
+     nodes. No blocker (the user's point): the web apps share token refreshes through Valkey since DESIGN_LOG 38;
+     base/web.yaml's "several need sticky sessions" comment is stale (sticky sessions are only the fallback while
+     Valkey is down). `make kind-oidc-refresh-check` proves two instances.
    Later, recorded for the user to pick:
    - **d. HTTPS at the edge** (cert-manager is installed: a lab CA ClusterIssuer; the web apps on https).
    - **f. A local image registry** (kind's local-registry pattern; images pulled by digest; ends `kind load`).

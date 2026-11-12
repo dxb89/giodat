@@ -643,3 +643,35 @@ def test_on_kind_with_sso_each_app_trusts_its_own_issuer_and_the_dev_login_is_of
     overlay = (ROOT / "deploy/k8s/overlays/kind/kustomization.yaml").read_text()
     for app in lines:
         assert f"configMapRef: {{name: auth-{app}}}" in overlay, app
+
+
+def test_every_pod_the_repo_defines_for_kind_passes_pod_security_restricted():
+    # kind's namespace enforces "restricted" (deploy/terraform/main.tf), as managed clusters do: a pod that fails it
+    # is refused at rollout. The same rules here, statically, for every pod template the base and overlay define
+    import re
+    tf = (ROOT / "deploy/terraform/main.tf").read_text()
+    assert re.search(r'"pod-security.kubernetes.io/enforce"\s*=\s*"restricted"', tf)
+    docs = [d for f in sorted((ROOT / "deploy/k8s/base").glob("*.yaml")) for d in yaml.safe_load_all(f.read_text())]
+    docs += list(yaml.safe_load_all((ROOT / "deploy/k8s/overlays/kind/monitoring.yaml").read_text()))
+    docs += list(yaml.safe_load_all((ROOT / "tests/e2e/oidc_refresh/kind-lb.yaml").read_text()))
+    deleted_on_kind = {"redis", "seaweedfs", "postgres", "kafka", "elasticsearch"}   # replaced by charts/operators there
+    checked = 0
+    for d in docs:
+        if not d or d["kind"] not in ("Deployment", "StatefulSet", "Job", "CronJob"):
+            continue
+        if d["metadata"]["name"] in deleted_on_kind or d["metadata"].get("namespace") == "monitoring":
+            continue
+        spec = d["spec"]["jobTemplate"]["spec"] if d["kind"] == "CronJob" else d["spec"]
+        pod = spec["template"]["spec"]
+        name = d["metadata"]["name"]
+        psc = pod.get("securityContext", {})
+        assert psc.get("seccompProfile", {}).get("type") == "RuntimeDefault", name
+        assert not any("hostPath" in v for v in pod.get("volumes", [])), name
+        for c in pod.get("initContainers", []) + pod["containers"]:
+            sc = c.get("securityContext", {})
+            assert sc.get("allowPrivilegeEscalation") is False, f"{name}/{c['name']}"
+            assert sc.get("capabilities", {}).get("drop") == ["ALL"] and not sc["capabilities"].get("add"), \
+                f"{name}/{c['name']}"
+            assert psc.get("runAsNonRoot") is True or sc.get("runAsNonRoot") is True, f"{name}/{c['name']}"
+        checked += 1
+    assert checked > 20

@@ -13,11 +13,13 @@ spec:
   template:
     spec:
       restartPolicy: OnFailure
-      securityContext: {seccompProfile: {type: RuntimeDefault}}
+      # Pod Security "restricted" (the namespace enforces it): the Kafka image's own non-root user
+      securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true}
       containers:
         - name: acl
           image: {{ .Values.image }}
           imagePullPolicy: IfNotPresent
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           env:
             - {name: JAAS, valueFrom: {secretKeyRef: {name: giodat-admin, key: sasl.jaas.config}}}
           command: ["sh", "-c"]

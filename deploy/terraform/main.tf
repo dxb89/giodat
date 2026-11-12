@@ -7,7 +7,16 @@ locals {
 }
 
 resource "kubernetes_namespace_v1" "giodat" {
-  metadata { name = local.namespace }
+  metadata {
+    name = local.namespace
+    # Pod Security "restricted", as managed clusters enforce it (STATUS: kind closer to production, a): a pod that
+    # runs as root, escalates, keeps capabilities, lacks seccomp or mounts the host isn't admitted
+    labels = {
+      "pod-security.kubernetes.io/enforce" = "restricted"
+      "pod-security.kubernetes.io/warn"    = "restricted"
+      "pod-security.kubernetes.io/audit"   = "restricted"
+    }
+  }
 }
 
 # The storage identities: who may do what comes from the committed seaweedfs/s3.json (compose's file, one source of

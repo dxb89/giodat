@@ -9,7 +9,12 @@ resource "helm_release" "strimzi_operator" {
   version          = "1.3.1"
   namespace        = "strimzi-system"
   create_namespace = true
-  values           = [yamlencode({ watchNamespaces = [local.namespace] })] # it watches only ours
+  values = [yamlencode({
+    watchNamespaces = [local.namespace] # it watches only ours
+    # every pod it makes passes Pod Security "restricted" (non-root, no privilege escalation, capabilities dropped,
+    # RuntimeDefault seccomp): Strimzi's own provider for it
+    extraEnvs = [{ name = "STRIMZI_POD_SECURITY_PROVIDER_CLASS", value = "restricted" }]
+  })]
 }
 
 resource "helm_release" "kafka" {
