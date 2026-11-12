@@ -1,5 +1,5 @@
 # Build context: the repository root (npm workspaces). See docker-compose.yml.
-FROM node:22-alpine AS deps
+FROM node:22.23.5-alpine@sha256:f4081a5ddded4f76ddd2ae8cc37b3d817926871c64b11b8f684be2a588a7792d AS deps
 WORKDIR /repo
 COPY package.json package-lock.json ./
 COPY packages/shared/package.json packages/shared/
@@ -21,7 +21,7 @@ ENV NEXT_TELEMETRY_DISABLED=1 NEXT_PUBLIC_MAX_UPLOAD_BYTES=$NEXT_PUBLIC_MAX_UPLO
     STORAGE_ORIGIN=$STORAGE_ORIGIN DOWNLOAD_ORIGIN=$DOWNLOAD_ORIGIN
 RUN npm run build -w apps/web
 
-FROM node:22-alpine AS run
+FROM node:22.23.5-alpine@sha256:f4081a5ddded4f76ddd2ae8cc37b3d817926871c64b11b8f684be2a588a7792d AS run
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3001 HOSTNAME=0.0.0.0
 RUN addgroup -S app && adduser -S app -G app

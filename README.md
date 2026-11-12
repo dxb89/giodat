@@ -410,7 +410,7 @@ cd apps/web && sudo env "PATH=$PATH" npx playwright install-deps chromium
 
 1. `TEST_DATABASE_URL`: an existing server; a fresh database is created and dropped.
 2. Local Postgres binaries: a throwaway cluster.
-3. `testcontainers` with Docker: a `postgres:16` container.
+3. `testcontainers` with Docker: a `postgres:16.15@sha256:f9a7b9ebf6f56201f949db745e47bc423c0f0f8294bafe991cc10bf74b029657` container.
 
 With none of them available, the Postgres variants are skipped. CI sets `GIODAT_REQUIRE_POSTGRES=1` so they can't be.
 

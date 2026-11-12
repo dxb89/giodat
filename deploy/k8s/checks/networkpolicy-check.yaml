@@ -10,7 +10,7 @@ metadata: {name: web, namespace: np-check, labels: {app: web}}
 spec:
   containers:
     - name: web
-      image: busybox:1.37
+      image: busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
       command: ["sh", "-c", "mkdir -p /www && echo hello > /www/index.html && httpd -f -p 8080 -h /www"]
 ---
 apiVersion: v1
@@ -26,5 +26,5 @@ metadata: {name: client, namespace: np-check, labels: {app: client}}
 spec:
   containers:
     - name: client
-      image: busybox:1.37
+      image: busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
       command: ["sleep", "3600"]

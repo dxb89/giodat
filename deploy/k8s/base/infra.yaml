@@ -78,7 +78,7 @@ spec:
       securityContext: {seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: redis
-          image: redis:7-alpine
+          image: redis:7.4.12-alpine@sha256:7b1753b4c5ad8458906c272a8132b8c15f5557b000379eb115fb239706a384b7
           imagePullPolicy: IfNotPresent
           args: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "volatile-ttl"]
           readinessProbe: {exec: {command: ["redis-cli", "ping"]}, periodSeconds: 5}
@@ -189,7 +189,7 @@ spec:
       securityContext: {seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: seaweedfs
-          image: chrislusf/seaweedfs:latest
+          image: chrislusf/seaweedfs:4.53@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
           imagePullPolicy: IfNotPresent
           args: ["server", "-dir=/data", "-filer", "-s3", "-s3.config=/etc/seaweedfs/s3.json", "-master.volumeSizeLimitMB=64"]
           readinessProbe: {tcpSocket: {port: 8333}, periodSeconds: 5}
@@ -229,7 +229,7 @@ spec:
       securityContext: {seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: clamav
-          image: clamav/clamav:stable
+          image: clamav/clamav:1.5.4@sha256:45fe5149fbee5a46509c9848ef20d0c354b7b2323c9369f285939a37cf33422a
           # clamd and freshclam run as clamav (uid 100); the root init needs only these five to set up and hand over
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL], add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]}}
           imagePullPolicy: IfNotPresent

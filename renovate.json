@@ -8,6 +8,7 @@
   "docker-compose": { "pinDigests": true },
   "dockerfile": { "pinDigests": true },
   "github-actions": { "pinDigests": true },
+  "kubernetes": { "fileMatch": ["^deploy/k8s/.+\\.yaml$"], "pinDigests": true },
   "packageRules": [
     {
       "description": "Group minor/patch updates per ecosystem to keep PR volume sane",

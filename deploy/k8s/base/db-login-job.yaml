@@ -14,7 +14,7 @@ spec:
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 999}
       containers:
         - name: psql
-          image: postgres:16
+          image: postgres:16.15@sha256:f9a7b9ebf6f56201f949db745e47bc423c0f0f8294bafe991cc10bf74b029657
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           env:
             - name: PGHOST

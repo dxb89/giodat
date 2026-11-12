@@ -179,7 +179,7 @@ services:
         condition: service_healthy
 
   seaweedfs:
-    image: chrislusf/seaweedfs:latest
+    image: chrislusf/seaweedfs:4.53@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
     command: server -dir=/data -filer -s3 -s3.config=/etc/seaweedfs/s3.json -master.volumeSizeLimitMB=64
     ports:
       - "127.0.0.1:8333:8333"   # S3 API (use this from your browser and app)
@@ -192,7 +192,7 @@ services:
         condition: service_completed_successfully
 
   init-buckets:
-    image: amazon/aws-cli:latest
+    image: amazon/aws-cli:2.39.4@sha256:0aa3ae3c685574d7adc27fb19a0e1f192aa07b1487c16bd3ad03253b6de521ae
     depends_on:
       - seaweedfs
     environment:
@@ -239,7 +239,7 @@ services:
     restart: unless-stopped
 
   postgres:
-    image: postgres:16
+    image: postgres:16.15@sha256:f9a7b9ebf6f56201f949db745e47bc423c0f0f8294bafe991cc10bf74b029657
     environment:
       POSTGRES_PASSWORD: dev
       POSTGRES_DB: search
@@ -300,7 +300,7 @@ services:
         condition: service_completed_successfully
 
   files-proxy:
-    image: nginxinc/nginx-unprivileged:1.29.3-alpine   # uid 101, not root: it faces the internet
+    image: nginxinc/nginx-unprivileged:1.29.3-alpine@sha256:5aea7cc516b419e3526f47dd1531be31a56a046cfe44754d94f9383e13e2ee99   # uid 101, not root: it faces the internet
     ports:
       - "127.0.0.1:8334:8334"   # download origin: attachment-only, nosniff, CSP sandbox
     volumes:
@@ -309,7 +309,7 @@ services:
       - seaweedfs
 
   redis:
-    image: redis:7-alpine
+    image: redis:7.4.12-alpine@sha256:7b1753b4c5ad8458906c272a8132b8c15f5557b000379eb115fb239706a384b7
     command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb",
               "--maxmemory-policy", "volatile-ttl"]   # limiter keys all carry TTLs
     ports:
@@ -321,7 +321,7 @@ services:
       retries: 20
 
   clamav:
-    image: clamav/clamav:stable
+    image: clamav/clamav:1.5.4@sha256:45fe5149fbee5a46509c9848ef20d0c354b7b2323c9369f285939a37cf33422a
     # clamd and freshclam run as clamav (uid 100); its root init needs only these five to set up and hand over
     # (the default set also has raw sockets, mknod, chroot, ...: dropped)
     cap_drop: [ALL]
@@ -350,7 +350,7 @@ services:
       retries: 20
 
   init-es:
-    image: curlimages/curl:latest
+    image: curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
     depends_on:
       elasticsearch:
         condition: service_healthy
@@ -407,7 +407,7 @@ services:
   # DEV ONLY: the services' login, a member of migration 011's giodat_app role.
   # Production: created by your DBA / secret store, with a generated password.
   init-db-roles:
-    image: postgres:16
+    image: postgres:16.15@sha256:f9a7b9ebf6f56201f949db745e47bc423c0f0f8294bafe991cc10bf74b029657
     restart: "no"
     environment:
       PGHOST: postgres

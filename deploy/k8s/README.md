@@ -71,7 +71,7 @@ What it taught:
 The original brief, for reference:
 
 1. **A namespace** `giodat`.
-2. **Postgres:** a StatefulSet (image `postgres:16`, a PersistentVolumeClaim for `/var/lib/postgresql/data`, the
+2. **Postgres:** a StatefulSet (image `postgres:16.15@sha256:f9a7b9ebf6f56201f949db745e47bc423c0f0f8294bafe991cc10bf74b029657`, a PersistentVolumeClaim for `/var/lib/postgresql/data`, the
    owner's password from a Secret), a Service `postgres` on 5432, a readiness probe (`pg_isready`).
 3. **The schema:** a Job running `python -m giodat migrate` as the owner (compose: the `migrate` service), then one
    creating the services' login (compose: `init-db-roles`: `giodat` in role `giodat_app`).

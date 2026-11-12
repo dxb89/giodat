@@ -4,7 +4,7 @@
    database is created per test session and dropped afterwards.
 2. Local Postgres binaries (initdb/pg_ctl on PATH or /usr/lib/postgresql/*/bin):
    a throwaway cluster in a temp dir, tuned for speed (no fsync).
-3. testcontainers + Docker: a postgres:16 container.
+3. testcontainers + Docker: a postgres:16.15@sha256:f9a7b9ebf6f56201f949db745e47bc423c0f0f8294bafe991cc10bf74b029657 container.
 
 Without any of them the Postgres variants of the tests are skipped, unless
 GIODAT_REQUIRE_POSTGRES=1 (CI), where that's an error.
@@ -91,7 +91,7 @@ def _from_docker():
         return None
 
     def gen():
-        with PostgresContainer("postgres:16", driver=None) as pg:
+        with PostgresContainer("postgres:16.15@sha256:f9a7b9ebf6f56201f949db745e47bc423c0f0f8294bafe991cc10bf74b029657", driver=None) as pg:
             yield from _from_url(pg.get_connection_url())
     return gen()
 

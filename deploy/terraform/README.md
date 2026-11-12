@@ -69,8 +69,8 @@ cd ../.. && python3 deploy/openbao/seed.py && cd deploy/terraform
 # 5. seed the embedder's model and ClamAV's signatures (their downloads break here): create the claims under the
 #    names the StatefulSets' volumeClaimTemplates use (they adopt them), fill them from compose's volume and the
 #    ClamAV image, then remove the seed pod
-docker run --rm -v giodat-dev_embeddings-models:/m:ro --entrypoint tar busybox:1.37 -C /m -cf - . > /tmp/models.tar
-docker run --rm --entrypoint tar clamav/clamav:stable -C /var/lib/clamav -cf - . > /tmp/clamav.tar
+docker run --rm -v giodat-dev_embeddings-models:/m:ro --entrypoint tar busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec -C /m -cf - . > /tmp/models.tar
+docker run --rm --entrypoint tar clamav/clamav:1.5.4@sha256:45fe5149fbee5a46509c9848ef20d0c354b7b2323c9369f285939a37cf33422a -C /var/lib/clamav -cf - . > /tmp/clamav.tar
 kubectl -n giodat apply -f - <<'YAML'
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -87,7 +87,7 @@ kind: Pod
 metadata: {name: seed}
 spec:
   containers:
-    - {name: seed, image: busybox:1.37, command: [sleep, "3600"],
+    - {name: seed, image: busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec, command: [sleep, "3600"],
        volumeMounts: [{name: models, mountPath: /models}, {name: clamav, mountPath: /clamav}]}
   volumes:
     - {name: models, persistentVolumeClaim: {claimName: models-embeddings-0}}

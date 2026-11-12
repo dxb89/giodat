@@ -496,3 +496,26 @@ def test_every_base_workload_runs_hardened():
                     assert ctx.get("runAsNonRoot", pod.get("runAsNonRoot")) is True, name
                     assert not ctx["capabilities"].get("add"), name
     assert seen >= 20
+
+
+def test_every_image_and_ci_action_is_pinned():
+    # a floating tag (latest, stable, a bare major or minor) changes what runs without a commit: pin an exact version,
+    # and a digest where the tag used to float; actions by commit SHA (audit 2026-11-11, finding 4)
+    import re
+    exact = re.compile(r":v?(cpu-)?\d+\.\d+\.\d+(-[a-z0-9.]+)?(@sha256:[0-9a-f]{64})?$|@sha256:[0-9a-f]{64}$")
+    files = [*ROOT.glob("docker-compose*.yml"), *(ROOT / "deploy/k8s").rglob("*.yaml"),
+             *(ROOT / "deploy/tfstate").glob("*.yml"), *(ROOT / "deploy/openbao").glob("*.yml"),
+             ROOT / "Dockerfile", ROOT / "adapter/Dockerfile", *ROOT.glob("apps/*/Dockerfile")]
+    refs = []
+    for f in files:
+        for m in re.finditer(r"(?m)^\s*(?:-\s*)?(?:image:\s*|FROM\s+)\"?([^\s\"]+)", f.read_text()):
+            ref = m.group(1)
+            if ref.startswith(("giodat", "deps", "build", "$")):   # our own images, build stages
+                continue
+            refs.append((f.name, ref))
+            assert exact.search(ref), f"{f.name}: {ref} is not pinned"
+    assert len(refs) >= 20
+    for f in (ROOT / ".github/workflows").glob("*.yml"):
+        for uses in re.findall(r"uses:\s*([^\s#]+)", f.read_text()):
+            assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", uses), f"{f.name}: {uses} not pinned by SHA"
+

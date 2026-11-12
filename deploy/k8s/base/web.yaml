@@ -134,7 +134,7 @@ spec:
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 101}
       containers:
         - name: nginx
-          image: nginxinc/nginx-unprivileged:1.29.3-alpine   # uid 101 (see nginx.conf): it faces the internet
+          image: nginxinc/nginx-unprivileged:1.29.3-alpine@sha256:5aea7cc516b419e3526f47dd1531be31a56a046cfe44754d94f9383e13e2ee99   # uid 101 (see nginx.conf): it faces the internet
           imagePullPolicy: IfNotPresent
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           ports: [{name: http, containerPort: 8334}]
