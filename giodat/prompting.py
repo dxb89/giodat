@@ -46,7 +46,24 @@ Rules:
 - Cite every claim with the source number in square brackets, e.g. [2]. Use several citations if needed, e.g. [1][3].
 - If the sources don't contain the answer, say you couldn't find it in the documents. Do not use outside knowledge and do not guess.
 - Be concise: a few sentences, or a short list when the question asks for several items.
+- Write plain text, never Markdown: no **, # headings, backticks or tables. For a list, put each item on its own line starting with "- ".
 - Answer in the language of the question."""
+
+
+_MD_STRONG = re.compile(r"\*\*(?=\S)(.+?)(?<=\S)\*\*")
+_MD_HEADING = re.compile(r"^[ \t]{0,3}#{1,6}[ \t]+", re.MULTILINE)
+_MD_BULLET = re.compile(r"^([ \t]*)[*+][ \t]+", re.MULTILINE)
+_MD_CODE = re.compile(r"`+([^`\n]*)`+")
+
+
+def plain_text(text: str) -> str:
+    """A model's answer without the Markdown it writes anyway (the clients show answers as text, so `**` would
+    show): `**bold**`, headings and inline code lose their marks, `*`/`+` bullets become "- ". Underscores and single
+    `*` stay (`__init__`, a_b_c, 2*3*4)."""
+    text = _MD_STRONG.sub(r"\1", text)
+    text = _MD_HEADING.sub("", text)
+    text = _MD_BULLET.sub(r"\1- ", text)
+    return _MD_CODE.sub(r"\1", text)
 
 
 def fence(text: str) -> str:

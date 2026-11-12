@@ -503,3 +503,19 @@ def test_ask_concurrency_defaults_from_api_threads_and_checks_explicit_values():
     for bad in (-1, 64, 100):  # set explicitly: at least 1 and below API_THREADS
         with pytest.raises(ValueError, match="ASK_MAX_CONCURRENT"):
             Settings(ask_max_concurrent=bad, api_threads=64)
+
+
+def test_markdown_a_model_writes_is_shown_as_plain_text():
+    from giodat.prompting import plain_text
+    md = "## Budget\n**The budget** is 40M [1].\n* first item\n* second `item` [2]\nSee 2*3*4, a_b_c and __init__."
+    assert plain_text(md) == ("Budget\nThe budget is 40M [1].\n- first item\n- second item [2]\n"
+                              "See 2*3*4, a_b_c and __init__.")
+
+
+def test_a_model_answer_comes_without_markdown_and_a_quoted_passage_stays_as_written(c):
+    corpus(c)
+    out = AskService(c.settings, c.search, FakeLLM("**40M** is the budget [1].")).ask(ALICE, "kraken budget")
+    assert out["answer"] == "40M is the budget [1]."
+    # the fallback quotes the documents themselves: their text is never rewritten
+    quoted = AskService(c.settings, c.search, DownLLM("unused"), fallback=FakeLLM("**as written** [1]"))
+    assert quoted.ask(ALICE, "kraken budget")["answer"] == "**as written** [1]"

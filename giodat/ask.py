@@ -18,7 +18,7 @@ from . import metrics
 from .config import Settings
 from .domain import User, ValidationError
 from .ports import LLM, LLMResult, LLMUnavailable
-from .prompting import CITE, NO_ANSWER, quote_top
+from .prompting import CITE, NO_ANSWER, plain_text, quote_top
 from .search import SearchFilters, SearchService, snippet
 
 if TYPE_CHECKING:  # for annotations only
@@ -102,7 +102,9 @@ class AskService:
                 LLM_TOKENS.inc(result.input_tokens, backend=self.llm.name, kind="input")
                 LLM_TOKENS.inc(result.output_tokens, backend=self.llm.name, kind="output")
 
-        answer, cited = self._validate_citations(result.text, len(sources))
+        # a model's Markdown goes; a degraded answer quotes the documents, whose text is never rewritten
+        text = plain_text(result.text) if degraded is None else result.text
+        answer, cited = self._validate_citations(text, len(sources))
         by_n = {s["n"]: s for s in sources}
         citations = [{"n": n, "file_id": by_n[n]["file_id"], "filename": by_n[n]["filename"],
                       "page": by_n[n]["page"], "version": by_n[n]["version"],

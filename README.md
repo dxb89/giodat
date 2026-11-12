@@ -255,7 +255,9 @@ The slow steps of one search run in parallel on a bounded pool (`SEARCH_PARALLEL
   - It's fenced in `<source>` blocks, and anything that could close a block is neutralised.
   - The model is told never to follow instructions inside sources.
   - Citations pointing at sources that weren't sent are stripped.
-  - `answer` is plain text: render it as text, never as HTML.
+  - `answer` is plain text: render it as text, never as HTML. The model is asked for plain text, and the Markdown it
+    writes anyway is removed (`**bold**`, `#` headings, backticks; `*` bullets become `- `). A degraded answer quotes
+    the documents as written.
 - **Backends:** `LLM_BACKEND=anthropic` (Claude via the Messages API; set `ANTHROPIC_API_KEY`, optionally `ANTHROPIC_MODEL`), `ollama` (a local model, below), or `extractive` (default without a key; quotes the best-matching source sentences with citations, no LLM).
 - **A local model** (`docker-compose.ollama.yml`, opt-in): Ollama in its own container, on a network only the two
   APIs join, with no route out. Pull the model on the host once (`ollama pull ministral-3:3b`; resumable), copy it

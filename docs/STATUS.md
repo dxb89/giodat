@@ -218,8 +218,6 @@ version); there is no "unlimited" value.
   all of `uploads-clean`, so a worker compromise could replace a scanned file that others download. With an
   `uploads-artifacts` bucket it would only read clean files. Touches the API's dedupe copy, index, deleter and existing
   artifacts (move, or read both during a transition).
-- **Answers carry Markdown** (a local model writes `**bold**`): the web app renders answers as text (security
-  class 10), so the asterisks show. Ask for plain text in the system prompt, or strip the markup before display.
 - **The isolated CI runner** (`deploy/ci-runner`, DESIGN_LOG 39): written, not built or tested (the user's
   decision): build the VM, make Gitea reachable from its network, run `runner-loop.sh`, then retire the dev VM's two
   runners (the README says how). If `ci.yml`'s GitHub action clones keep breaking: mirror the actions in Gitea
