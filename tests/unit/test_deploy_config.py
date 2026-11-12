@@ -560,3 +560,34 @@ def test_on_kind_postgres_backs_up_outside_the_cluster_over_verified_tls():
     assert "remoteRef: {key: pgbackups, property: cnpg}" in chart
     store = yaml.safe_load((ROOT / "deploy/pgbackups/docker-compose.yml").read_text())["services"]["pgbackups"]
     assert all(str(p).startswith("127.0.0.1:") for p in store["ports"]) and store["networks"] == ["kind"]
+
+
+def test_kind_monitoring_scrapes_what_compose_does_with_the_same_rules_and_job_names():
+    import re
+
+    # one set of alert rules for both (STATUS: the kind gap): kind loads compose's file as it is
+    tf = (ROOT / "deploy/terraform/monitoring.tf").read_text()
+    assert 'yamldecode(file("${path.module}/../../observability/alerts.yml"))' in tf
+    docs = list(yaml.safe_load_all((ROOT / "deploy/k8s/overlays/kind/monitoring.yaml").read_text()))
+    monitors = {d["metadata"]["name"]: d for d in docs if d["kind"] == "PodMonitor"}
+
+    def selected(d: dict) -> set[str]:
+        sel = d["spec"].get("podSelector") or d["spec"]["selector"]
+        return set(sel["matchExpressions"][0]["values"])
+
+    def job(d: dict) -> str:
+        return next(r["replacement"] for r in d["spec"]["podMetricsEndpoints"][0]["relabelings"]
+                    if r["targetLabel"] == "job")
+    workers = {d["metadata"]["name"] for d in yaml.safe_load_all((ROOT / "deploy/k8s/base/workers.yaml").read_text())
+               if d and d["kind"] == "Deployment" and d["metadata"]["name"].startswith("worker-")}
+    assert selected(monitors["giodat-workers"]) == workers
+    assert selected(monitors["giodat-api"]) == {"api", "api-internal"}
+    # compose's jobs (observability/prometheus.yml), which the rules select on (job="workers", job="kafka")
+    compose_jobs = {j["job_name"] for j in yaml.safe_load((ROOT / "observability/prometheus.yml").read_text())
+                    ["scrape_configs"]}
+    assert {job(m) for m in monitors.values()} == compose_jobs == {"api", "workers", "kafka"}
+    rules = (ROOT / "observability/alerts.yml").read_text()
+    assert set(re.findall(r'job="(\w+)"', rules)) <= compose_jobs
+    # the metrics port answers Prometheus only, on every pod it scrapes there
+    (policy,) = [d for d in docs if d["kind"] == "NetworkPolicy"]
+    assert selected(policy) == workers | {"api", "api-internal"}

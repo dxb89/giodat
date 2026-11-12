@@ -37,7 +37,12 @@ groups:
           summary: "Files wait at the {{ $labels.stage }} stage and none got through for STUCK_AFTER_S + 5m: a dependency down, its workers gone or messages lost. Files wait it out (they don't fail during an outage); see the runbook"
 
       - alert: WorkerDown
-        expr: up{job="workers"} == 0
+        # compose: the scrape fails. Kubernetes: a worker with no pod leaves no target at all, so kube-state-metrics
+        # (absent on compose: this half matches nothing there)
+        expr: |
+          up{job="workers"} == 0
+          or label_replace(kube_deployment_status_replicas_available{namespace="giodat", deployment=~"worker-.*"} == 0,
+                           "instance", "$1", "deployment", "(.*)")
         for: 5m
         labels: {severity: page}
         annotations:

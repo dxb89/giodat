@@ -874,4 +874,19 @@ Settled with the user in a grilling session; not built yet (STATUS). Terms: GLOS
   month past the retention (its record and rollups may be gone; closing it again would push it twice). The CSV
   download is audited (`billing.export`) and refused without its audit entry, like the other data-returning reads.
 
+## 54. Monitoring on kind: kube-prometheus-stack, compose's rules (2026-11-12)
+
+Kind had no Prometheus: none of the alert rules (outages, stuck stages, the security signals, `BillingPushBehind`)
+could fire there. The user chose the full kube-prometheus-stack (the usual production shape: the operator,
+Prometheus, Alertmanager, Grafana, kube-state-metrics, node-exporter; metrics-server beside it) over a plain
+Prometheus. Decisions:
+- **One set of rules:** kind loads `observability/alerts.yml` as it is (compose's file); kind's scrapes carry
+  compose's job names, so the rules' selectors match on both (a deploy test pins both). Where Kubernetes differs, the
+  rule says so in the same file: `WorkerDown` adds kube-state-metrics' available replicas (no pod, no target), a half
+  that matches nothing on compose.
+- **Consumer lag:** Strimzi's own Kafka Exporter (its credentials) instead of a second exporter with a KafkaUser.
+- **Exposure:** no route; port-forwards only. The metrics port answers the `monitoring` namespace only.
+- **Not yet:** Alertmanager has no receiver (no mail or chat in the lab); kind's control-plane components aren't
+  scraped (bound to localhost).
+
 ## Known gaps (see docs/STATUS.md)

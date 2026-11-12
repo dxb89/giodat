@@ -207,6 +207,12 @@ version); there is no "unlimited" value.
   close runs on 4 December (check kind's frozen November and the `file` provider's report then); until then
   adjustments, the push and the download have no stack test (closing a month on a stack freezes it for good); a real
   billing provider (one adapter behind `BillingProvider`).
+- **Kind against compose** (checked 2026-11-12): kind runs every app service. Missing were Prometheus with the alert
+  rules and the Kafka exporter (now `deploy/terraform/monitoring.tf`, DESIGN_LOG 54: verify on the apply). Still
+  open, the user's next: SSO through a mock OIDC provider (compose: `docker-compose.oidc.yml`), a Claude key for ask
+  (an OpenBao path, api and api-internal only; kind answers extractively today), `make load-probe` and
+  `make search-eval` against kind. Compose-only by design: `make load-ingest` (its scaled-down settings), a local
+  model (`docker-compose.ollama.yml`).
 - **Disk on the dev VM** (2026-11-12, 21 GB left): `kind load` leaves every replaced image in each node; the cleanup
   is now part of `deploy/terraform/README.md` step 2. 28 GB freed (old node images, minikube's leftovers, build cache).
 - **Search quality:** `make search-eval` (12 docs EN/DE, 22 queries). Baseline 2026-11-03, hit@1 keyword 55% / vector

@@ -274,6 +274,36 @@ The services connect through CNPG's Pooler `giodat-pg-pooler-rw` (PgBouncer 1.25
 instance (`giodat-pg-r`: app-db's `read_url`, `DATABASE_READ_URL`). The statement timeout is the login role's
 (`db-login`: PgBouncer refuses the per-connection one). `migrate` and `db-login` use `postgres`, the primary directly.
 
+## Monitoring: kube-prometheus-stack (2026-11-12)
+
+Compose's Prometheus had no counterpart here: no alert fired on kind. `monitoring.tf` installs kube-prometheus-stack
+93.2.2 in `monitoring` (the Prometheus Operator, Prometheus 3.16.0 with 7 days on a 5 GiB volume, Alertmanager,
+Grafana, kube-state-metrics, node-exporter) and metrics-server in `kube-system` (`kubectl top`). The alert rules are
+compose's file, `observability/alerts.yml`, loaded as it is; `WorkerDown` also reads kube-state-metrics, because a
+worker without a pod leaves no target to report down. The overlay's `monitoring.yaml` names what it scrapes with
+compose's job names (`api`, `workers`, and `kafka`: Strimzi's Kafka Exporter, switched on in `charts/kafka`), and
+lets only the `monitoring` namespace reach the metrics port (9100). The scheduler, controller manager, etcd and
+kube-proxy aren't scraped: kind binds them to localhost. Alertmanager has no receiver yet (the lab: alerts show in its
+UI and Prometheus's). Grafana's admin password lives in OpenBao (`grafana`, `admin_password`).
+
+Nothing is routed; open a UI with a port-forward:
+
+```bash
+kubectl -n monitoring port-forward svc/kps-prometheus 9090:9090        # http://localhost:9090/alerts, /targets
+kubectl -n monitoring port-forward svc/kps-alertmanager 9093:9093
+kubectl -n monitoring port-forward svc/kps-grafana 3030:80             # user admin, password:
+. ~/.config/giodat/openbao/env && docker exec -e BAO_TOKEN giodat-openbao-openbao-1 bao kv get -mount=giodat -field=admin_password grafana
+```
+
+Its images, loaded like the others in step 2 on a slow network (`docker pull --platform linux/amd64`, then
+`docker save` + `kind load image-archive`): `quay.io/prometheus/prometheus:v3.16.0-distroless`,
+`quay.io/prometheus/alertmanager:v0.35.0`, `quay.io/prometheus-operator/prometheus-operator:v0.95.2`,
+`quay.io/prometheus-operator/prometheus-config-reloader:v0.95.2`, `docker.io/grafana/grafana:13.3.1-distroless`,
+`quay.io/kiwigrid/k8s-sidecar:2.14.3`, `quay.io/prometheus/node-exporter:v1.12.1-distroless`,
+`registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.20.0`; Grafana and `registry.k8s.io/metrics-server/
+metrics-server:v0.9.0` don't export for one platform from this Docker (a 15 KB archive, "content digest not found"):
+`docker exec <node> crictl pull <image>` on each node instead.
+
 ## The tools
 
 In `~/.local/bin`, each downloaded as its release file and checked against the publisher's SHA-256 list before

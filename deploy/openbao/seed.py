@@ -27,6 +27,7 @@ def layout(identities: list[str], es_users: list[str]) -> dict[str, list[str]]:
         "elasticsearch": es_users,
         "redis": ["password"],
         "pgbackups": ["cnpg"],  # CNPG's key at the backups store (deploy/pgbackups/setup.sh puts it there first)
+        "grafana": ["admin_password"],  # monitoring.tf: Grafana's admin
     }
 
 

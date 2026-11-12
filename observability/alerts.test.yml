@@ -105,6 +105,21 @@ tests:
             exp_annotations:
               summary: "worker-reconciler:9100 is down: its work stops (and if it's the reconciler, so do the stall alerts and the pipeline's safety net)"
 
+  - interval: 1m
+    input_series:
+      # on Kubernetes a worker with no pod leaves no target at all (no up == 0): kube-state-metrics says it
+      - series: 'kube_deployment_status_replicas_available{namespace="giodat", deployment="worker-index"}'
+        values: '1 1 0x15'
+      - series: 'kube_deployment_status_replicas_available{namespace="giodat", deployment="api"}'
+        values: '0x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: WorkerDown
+        exp_alerts:
+          - exp_labels: {severity: page, namespace: giodat, deployment: worker-index, instance: worker-index}
+            exp_annotations:
+              summary: "worker-index is down: its work stops (and if it's the reconciler, so do the stall alerts and the pipeline's safety net)"
+
   # security signals: each fires on its attack pattern, not on everyday noise
   - interval: 1m
     input_series:

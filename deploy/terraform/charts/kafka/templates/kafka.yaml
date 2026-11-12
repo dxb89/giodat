@@ -46,6 +46,11 @@ spec:
       default.replication.factor: 1
       min.insync.replicas: 1
       group.initial.rebalance.delay.ms: 0
+  # consumer-group lag for Prometheus (monitoring.tf), as compose's kafka-exporter: Strimzi's own exporter, with
+  # Strimzi's credentials (no KafkaUser of ours); the giodat groups only
+  kafkaExporter:
+    groupRegex: "giodat-.*"
+    topicRegex: ".*"
   entityOperator:     # KafkaTopic and KafkaUser resources become topics, users and their ACLs
     topicOperator: {}
     userOperator: {}

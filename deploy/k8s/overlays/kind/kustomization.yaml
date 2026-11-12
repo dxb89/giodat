@@ -13,6 +13,7 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../../base
+  - monitoring.yaml   # what Prometheus scrapes (deploy/terraform/monitoring.tf)
 # Reloader (deploy/terraform/secrets.tf) restarts a workload when a Secret it uses changes: credentials rotated in
 # OpenBao reach the pods without anyone restarting them
 commonAnnotations:

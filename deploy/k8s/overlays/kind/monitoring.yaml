@@ -1,0 +1,66 @@
+# What Prometheus scrapes on kind (deploy/terraform/monitoring.tf runs kube-prometheus-stack), with compose's job
+# names (observability/prometheus.yml): the alert rules are the same file on both and select on them.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: giodat-api
+spec:
+  selector:
+    matchExpressions: [{key: app, operator: In, values: [api, api-internal]}]
+  podMetricsEndpoints:
+    - portNumber: 9100   # METRICS_PORT (app-config), off the API port (invariant 11b)
+      path: /metrics
+      relabelings:
+        - {action: replace, targetLabel: job, replacement: api}
+        - {action: replace, sourceLabels: [__meta_kubernetes_pod_label_app], targetLabel: instance}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: giodat-workers
+spec:
+  selector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values: [worker-acl, worker-deleter, worker-extract, worker-finalizer, worker-housekeeping, worker-index,
+                 worker-reconciler, worker-relay, worker-retrier, worker-scan]
+  podMetricsEndpoints:
+    - portNumber: 9100
+      path: /metrics
+      relabelings:
+        - {action: replace, targetLabel: job, replacement: workers}
+        - {action: replace, sourceLabels: [__meta_kubernetes_pod_label_app], targetLabel: instance}
+---
+# consumer-group lag (ConsumerLagHigh, KafkaLagUnmonitored): Strimzi's Kafka Exporter (charts/kafka), as compose's
+# kafka-exporter
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: kafka-exporter
+spec:
+  selector:
+    matchLabels: {strimzi.io/kind: Kafka, strimzi.io/name: giodat-kafka-exporter}
+  podMetricsEndpoints:
+    - port: tcp-prometheus
+      path: /metrics
+      relabelings:
+        - {action: replace, targetLabel: job, replacement: kafka}
+---
+# the metrics port answers Prometheus only (security class 13); the API port stays open to its callers as before
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: metrics-from-prometheus-only
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values: [api, api-internal, worker-acl, worker-deleter, worker-extract, worker-finalizer, worker-housekeeping,
+                 worker-index, worker-reconciler, worker-relay, worker-retrier, worker-scan]
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{port: 8000}]          # the API (the workers listen on nothing else)
+    - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}}]
+      ports: [{port: 9100}]
