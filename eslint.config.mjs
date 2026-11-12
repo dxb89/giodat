@@ -63,6 +63,7 @@ export default defineConfig([
   {
     files: ["**/*.{js,mjs,cjs}"],
     extends: [tseslint.configs.disableTypeChecked],
-    languageOptions: { globals: { process: "readonly" } }, // next.config.mjs runs in Node
+    // Node scripts: next.config.mjs, tests/e2e/oidc_refresh/check.mjs
+    languageOptions: { globals: { process: "readonly", console: "readonly", URL: "readonly", fetch: "readonly" } },
   },
 ]);

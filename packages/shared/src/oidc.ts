@@ -185,14 +185,15 @@ function createSealer(secret: string): Sealer {
     // the key is authenticated with the blob (AAD): one user's result copied under another's key doesn't open
     seal: (id, r) => {
       const iv = randomBytes(12);
-      const c = createCipheriv("aes-256-gcm", encKey, iv).setAAD(Buffer.from(id));
+      const c = createCipheriv("aes-256-gcm", encKey, iv, { authTagLength: 16 }).setAAD(Buffer.from(id));
       const body = Buffer.concat([c.update(JSON.stringify(r), "utf8"), c.final()]);
       return Buffer.concat([iv, c.getAuthTag(), body]).toString("base64url");
     },
     open: (id, blob) => {
       try {
         const raw = Buffer.from(blob, "base64url");
-        const d = createDecipheriv("aes-256-gcm", encKey, raw.subarray(0, 12)).setAAD(Buffer.from(id));
+        // the full 16-byte tag, always: without authTagLength Node accepts a truncated one (4 bytes: 2^32 forgery tries)
+        const d = createDecipheriv("aes-256-gcm", encKey, raw.subarray(0, 12), { authTagLength: 16 }).setAAD(Buffer.from(id));
         d.setAuthTag(raw.subarray(12, 28));
         const r = JSON.parse(Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString("utf8")) as Refreshed;
         return typeof r.accessToken === "string" && typeof r.refreshToken === "string" && typeof r.expiresAt === "number"
