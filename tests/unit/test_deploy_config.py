@@ -519,3 +519,11 @@ def test_every_image_and_ci_action_is_pinned():
         for uses in re.findall(r"uses:\s*([^\s#]+)", f.read_text()):
             assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", uses), f"{f.name}: {uses} not pinned by SHA"
 
+
+def test_both_web_apps_send_a_content_security_policy():
+    # the admin consoles are the privileged UI: an injected script must have nowhere to load from or post to
+    for app in ("web", "admin-web"):
+        config = (ROOT / "apps" / app / "next.config.mjs").read_text()
+        assert '"Content-Security-Policy"' in config, app
+        for directive in ("default-src 'self'", "frame-ancestors 'none'", "object-src 'none'", "base-uri 'self'"):
+            assert directive in config, (app, directive)
