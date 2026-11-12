@@ -40,9 +40,17 @@ work: `deploy/openbao/setup.sh` (unseal after a reboot), the outside stores up (
      base workloads it replaces, the Kafka ACL Job mounts none. Running pods with a token: only operator-made ones
      (CNPG's instances and pooler, Strimzi's entity operator and broker); whether Strimzi's broker needs one is a
      follow-up. Deploy test; `make kind-e2e` 31, 13, 6.
-   - **c. Default-deny NetworkPolicies** (ingress and egress) in `giodat`, with explicit allows per app (DNS, Postgres
-     through the pooler, Kafka, Elasticsearch, storage, Valkey, OpenBao for ESO, the model service, the IdP,
-     Jaeger, Prometheus's scrapes): finds undeclared dependencies.
+   - **c1. Default-deny ingress: DONE 2026-11-12** (overlays/kind/networkpolicies.yaml): nothing in `giodat` is
+     reached unless allowed; each allow names its callers (api: Traefik and the two customer web apps; api-internal:
+     operator-web only; the web apps: Traefik; ClamAV: the scan stage; the embedder: the APIs and the index stage;
+     Valkey, the S3 gateway, the pooler, Elasticsearch: the app's pods and the jobs that use them; Postgres: the
+     pooler, its instances, CNPG's operator, the APIs' replica reads, migrate and db-login). The metrics policy no
+     longer opens port 8000 to everyone. Checked: /readyz ok, Postgres healthy and archiving, Elasticsearch green,
+     Prometheus's 13 app targets up, a throwaway pod blocked from ClamAV and api-internal, `make kind-e2e` 31, 13, 6.
+   - **c2. Default-deny egress for the app's own pods** (next): DNS, then per app what it calls (Postgres through the
+     pooler and the replicas, Kafka 9093, Elasticsearch, the S3 gateway, Valkey, the embedder, ClamAV, the extractor,
+     Jaeger 4318; the APIs also the model service `llm:8443` and the IdP `oidc.localhost:8090` outside the cluster,
+     the web apps the APIs, Valkey and the IdP). Operator-made pods keep open egress (they talk to the API server).
    - **e. Two replicas for api, api-internal, web, admin-web, operator-web**, PodDisruptionBudgets, spread over
      nodes. No blocker (the user's point): the web apps share token refreshes through Valkey since DESIGN_LOG 38;
      base/web.yaml's "several need sticky sessions" comment is stale (sticky sessions are only the fallback while

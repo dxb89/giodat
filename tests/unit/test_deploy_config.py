@@ -603,7 +603,7 @@ def test_kind_monitoring_scrapes_what_compose_does_with_the_same_rules_and_job_n
     # the metrics port answers Prometheus's pods only (not all of `monitoring`), on every scraped pod
     app = policies["metrics-from-prometheus-only"]
     assert app["podSelector"] == {"matchExpressions": [{"key": "giodat.io/metrics", "operator": "Exists"}]}
-    (peer,) = app["ingress"][1]["from"]
+    (peer,) = app["ingress"][0]["from"]
     assert peer["podSelector"] == {"matchLabels": {"app.kubernetes.io/name": "prometheus"}}
     assert "namespaceSelector" in peer
     # and nothing outside `monitoring` reaches it (Alertmanager's API could silence the security alerts)
@@ -654,7 +654,7 @@ def test_every_pod_the_repo_defines_for_kind_passes_pod_security_restricted():
     docs = [d for f in sorted((ROOT / "deploy/k8s/base").glob("*.yaml")) for d in yaml.safe_load_all(f.read_text())]
     docs += list(yaml.safe_load_all((ROOT / "deploy/k8s/overlays/kind/monitoring.yaml").read_text()))
     docs += list(yaml.safe_load_all((ROOT / "tests/e2e/oidc_refresh/kind-lb.yaml").read_text()))
-    deleted_on_kind = {"redis", "seaweedfs", "postgres", "kafka", "elasticsearch"}   # replaced by charts/operators there
+    deleted_on_kind = {"redis", "seaweedfs", "postgres", "kafka", "elasticsearch"}   # charts and operators instead
     checked = 0
     for d in docs:
         if not d or d["kind"] not in ("Deployment", "StatefulSet", "Job", "CronJob"):
@@ -699,3 +699,23 @@ def test_every_pod_the_repo_defines_has_its_own_service_account_and_no_api_token
         assert pod.get("automountServiceAccountToken") is False, name
         assert pod.get("serviceAccountName") == name and name in accounts, name
         assert accounts[name].get("automountServiceAccountToken") is False, name
+
+
+def test_on_kind_nothing_in_the_app_namespace_is_reached_unless_a_policy_allows_it():
+    # STATUS: kind closer to production, c1: a default-deny for ingress, and every allow names who may connect
+    docs = [d for d in yaml.safe_load_all((ROOT / "deploy/k8s/overlays/kind/networkpolicies.yaml").read_text()) if d]
+    policies = {d["metadata"]["name"]: d["spec"] for d in docs}
+    assert all(d["metadata"]["namespace"] == "giodat" for d in docs)
+    deny = policies.pop("default-deny-ingress")
+    assert deny == {"podSelector": {}, "policyTypes": ["Ingress"]}
+    for name, spec in policies.items():
+        assert spec["policyTypes"] == ["Ingress"] and spec["ingress"], name
+        assert all(rule.get("from") for rule in spec["ingress"]), f"{name}: a rule open to every pod"
+    # invariant 11: the internal API from the operator console only; ClamAV from the scan stage only
+    assert policies["api-internal-from-the-operator-console"]["ingress"] == [
+        {"from": [{"podSelector": {"matchLabels": {"app": "operator-web"}}}], "ports": [{"port": 8000}]}]
+    assert policies["clamav-from-the-scan-stage"]["ingress"][0]["from"] == [
+        {"podSelector": {"matchLabels": {"app": "worker-scan"}}}]
+    overlay = yaml.safe_load((ROOT / "deploy/k8s/overlays/kind/kustomization.yaml").read_text())
+    assert "networkpolicies.yaml" in overlay["resources"]
+

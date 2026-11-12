@@ -57,8 +57,7 @@ spec:
   podSelector:
     matchExpressions: [{key: giodat.io/metrics, operator: Exists}]
   policyTypes: [Ingress]
-  ingress:
-    - ports: [{port: 8000}]          # the API (the workers listen on nothing else)
+  ingress:                           # the API port's own callers: networkpolicies.yaml
     - from:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}
           podSelector: {matchLabels: {app.kubernetes.io/name: prometheus}}

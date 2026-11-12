@@ -1,0 +1,150 @@
+# Nothing in the app namespace is reached unless a policy here (or Strimzi's, or monitoring.yaml's, or the base's
+# extractor and Jaeger ones) says so (STATUS: kind closer to production, c1: ingress). Port-forwards don't pass through
+# the pod network: they still work. Egress is next (c2).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny-ingress, namespace: giodat}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+# the public API: the ingress controller, and the two customer web apps' server actions
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: api-from-its-callers, namespace: giodat}
+spec:
+  podSelector: {matchLabels: {app: api}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: traefik}}
+        - podSelector: {matchExpressions: [{key: app, operator: In, values: [web, admin-web]}]}
+      ports: [{port: 8000}]
+---
+# the internal API (platform routes, invariant 11): the operator console only, never the ingress
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: api-internal-from-the-operator-console, namespace: giodat}
+spec:
+  podSelector: {matchLabels: {app: api-internal}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app: operator-web}}}]
+      ports: [{port: 8000}]
+---
+# the customer web apps: the ingress controller (and, for make kind-oidc-refresh-check, its throwaway balancer)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: web-apps-from-the-ingress, namespace: giodat}
+spec:
+  podSelector: {matchExpressions: [{key: app, operator: In, values: [web, admin-web]}]}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: traefik}}
+        - podSelector: {matchLabels: {app: web-lb}}
+      ports: [{port: 3001}, {port: 3000}]
+---
+# ClamAV: the scan stage only
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: clamav-from-the-scan-stage, namespace: giodat}
+spec:
+  podSelector: {matchLabels: {app: clamav}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app: worker-scan}}}]
+      ports: [{port: 3310}]
+---
+# the embedder: queries (the APIs) and chunks (the index stage)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: embeddings-from-its-users, namespace: giodat}
+spec:
+  podSelector: {matchLabels: {app: embeddings}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchExpressions: [{key: app, operator: In, values: [api, api-internal, worker-index]}]}}]
+      ports: [{port: 80}]
+---
+# Valkey (rate limits, the web apps' shared token refreshes, invalidations): the app's own pods
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: valkey-from-the-app, namespace: giodat}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: valkey}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchExpressions: [{key: giodat.io/metrics, operator: Exists}]}
+        - podSelector: {matchExpressions: [{key: app, operator: In, values: [web, admin-web, operator-web]}]}
+      ports: [{port: 6379}]
+---
+# SeaweedFS: its parts reach each other; the S3 gateway also the app, the download origin and the jobs that use it
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: seaweedfs-internal, namespace: giodat}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: seaweedfs}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: seaweedfs}}}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: s3-from-the-app, namespace: giodat}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: seaweedfs, app.kubernetes.io/component: s3}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchExpressions: [{key: giodat.io/metrics, operator: Exists}]}
+        - podSelector: {matchExpressions: [{key: app, operator: In, values: [files-proxy, orphan-sweep]}]}
+        - podSelector: {matchLabels: {job-name: init-buckets}}
+      ports: [{port: 8333}]
+---
+# Postgres: the instances reach each other (replication), the pooler and CNPG's operator them; the APIs read from the
+# replicas directly (DATABASE_READ_URL); migrate and db-login connect as the owner
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: postgres-instances, namespace: giodat}
+spec:
+  podSelector: {matchLabels: {cnpg.io/cluster: giodat-pg, cnpg.io/podRole: instance}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {cnpg.io/cluster: giodat-pg}}
+        - podSelector: {matchExpressions: [{key: app, operator: In, values: [api, api-internal]}]}
+        - podSelector: {matchExpressions: [{key: job-name, operator: In, values: [migrate, db-login]}]}
+      ports: [{port: 5432}]
+    - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: cnpg-system}}}]
+      ports: [{port: 8000}, {port: 5432}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: postgres-pooler-from-the-app, namespace: giodat}
+spec:
+  podSelector: {matchLabels: {cnpg.io/poolerName: giodat-pg-pooler-rw}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchExpressions: [{key: giodat.io/metrics, operator: Exists}]}
+        - podSelector: {matchExpressions: [{key: app, operator: In, values: [orphan-sweep]}]}
+      ports: [{port: 5432}]
+    - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: cnpg-system}}}]
+---
+# Elasticsearch: the app, the index setup job, ECK's operator; its own nodes on the transport port
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: elasticsearch-from-the-app, namespace: giodat}
+spec:
+  podSelector: {matchLabels: {elasticsearch.k8s.elastic.co/cluster-name: giodat}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchExpressions: [{key: giodat.io/metrics, operator: Exists}]}
+        - podSelector: {matchLabels: {job-name: init-es}}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: elastic-system}}
+      ports: [{port: 9200}]
+    - from: [{podSelector: {matchLabels: {elasticsearch.k8s.elastic.co/cluster-name: giodat}}}]
+      ports: [{port: 9300}]
