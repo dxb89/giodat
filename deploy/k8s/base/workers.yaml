@@ -18,6 +18,7 @@ spec:
           image: giodat:dev
           imagePullPolicy: Never
           command: ["python", "-m", "giodat", "worker", "finalizer"]
+          ports: [{name: metrics, containerPort: 9100}]   # METRICS_PORT: Prometheus (kind)
           envFrom: [{configMapRef: {name: app-config}}]
           env:
             - {name: DATABASE_URL, valueFrom: {secretKeyRef: {name: app-db, key: url}}}
@@ -42,6 +43,7 @@ spec:
           image: giodat:dev
           imagePullPolicy: Never
           command: ["python", "-m", "giodat", "relay"]
+          ports: [{name: metrics, containerPort: 9100}]   # METRICS_PORT: Prometheus (kind)
           envFrom: [{configMapRef: {name: app-config}}]
           env:
             - {name: DATABASE_URL, valueFrom: {secretKeyRef: {name: app-db, key: url}}}
@@ -64,6 +66,7 @@ spec:
           image: giodat:dev
           imagePullPolicy: Never
           command: ["python", "-m", "giodat", "retrier"]
+          ports: [{name: metrics, containerPort: 9100}]   # METRICS_PORT: Prometheus (kind)
           envFrom: [{configMapRef: {name: app-config}}]
           env:
             - {name: DATABASE_URL, valueFrom: {secretKeyRef: {name: app-db, key: url}}}
@@ -86,6 +89,7 @@ spec:
           image: giodat:dev
           imagePullPolicy: Never
           command: ["python", "-m", "giodat", "reconciler", "--interval", "15"]
+          ports: [{name: metrics, containerPort: 9100}]   # METRICS_PORT: Prometheus (kind)
           envFrom: [{configMapRef: {name: app-config}}]
           env:
             - {name: DATABASE_URL, valueFrom: {secretKeyRef: {name: app-db, key: url}}}
@@ -110,6 +114,7 @@ spec:
           image: giodat:dev
           imagePullPolicy: Never
           command: ["python", "-m", "giodat", "worker", "acl"]
+          ports: [{name: metrics, containerPort: 9100}]   # METRICS_PORT: Prometheus (kind)
           envFrom: [{configMapRef: {name: app-config}}]
           env:
             - {name: DATABASE_URL, valueFrom: {secretKeyRef: {name: app-db, key: url}}}
@@ -132,6 +137,7 @@ spec:
           image: giodat:dev
           imagePullPolicy: Never
           command: ["python", "-m", "giodat", "housekeeping", "--interval", "3600"]
+          ports: [{name: metrics, containerPort: 9100}]   # METRICS_PORT: Prometheus (kind)
           envFrom: [{configMapRef: {name: app-config}}]
           env:
             - {name: DATABASE_URL, valueFrom: {secretKeyRef: {name: app-db, key: url}}}
@@ -156,6 +162,7 @@ spec:
           image: giodat:dev
           imagePullPolicy: Never
           command: ["python", "-m", "giodat", "worker", "scan"]
+          ports: [{name: metrics, containerPort: 9100}]   # METRICS_PORT: Prometheus (kind)
           envFrom: [{configMapRef: {name: app-config}}]
           env:
             - {name: DATABASE_URL, valueFrom: {secretKeyRef: {name: app-db, key: url}}}
@@ -180,6 +187,7 @@ spec:
           image: giodat:dev
           imagePullPolicy: Never
           command: ["python", "-m", "giodat", "worker", "extract"]
+          ports: [{name: metrics, containerPort: 9100}]   # METRICS_PORT: Prometheus (kind)
           envFrom: [{configMapRef: {name: app-config}}]
           env:
             - {name: DATABASE_URL, valueFrom: {secretKeyRef: {name: app-db, key: url}}}
@@ -206,6 +214,7 @@ spec:
           image: giodat:dev
           imagePullPolicy: Never
           command: ["python", "-m", "giodat", "worker", "index"]
+          ports: [{name: metrics, containerPort: 9100}]   # METRICS_PORT: Prometheus (kind)
           envFrom: [{configMapRef: {name: app-config}}]
           env:
             - {name: DATABASE_URL, valueFrom: {secretKeyRef: {name: app-db, key: url}}}
@@ -230,6 +239,7 @@ spec:
           image: giodat:dev
           imagePullPolicy: Never
           command: ["python", "-m", "giodat", "worker", "deleter"]
+          ports: [{name: metrics, containerPort: 9100}]   # METRICS_PORT: Prometheus (kind)
           envFrom: [{configMapRef: {name: app-config}}]
           env:
             - {name: DATABASE_URL, valueFrom: {secretKeyRef: {name: app-db, key: url}}}

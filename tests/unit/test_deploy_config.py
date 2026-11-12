@@ -588,6 +588,14 @@ def test_kind_monitoring_scrapes_what_compose_does_with_the_same_rules_and_job_n
     assert {job(m) for m in monitors.values()} == compose_jobs == {"api", "workers", "kafka"}
     rules = (ROOT / "observability/alerts.yml").read_text()
     assert set(re.findall(r'job="(\w+)"', rules)) <= compose_jobs
+    # a PodMonitor's portNumber only finds a port the container declares: every scraped pod declares 9100
+    base = [d for f in ("api.yaml", "workers.yaml")
+            for d in yaml.safe_load_all((ROOT / "deploy/k8s/base" / f).read_text())
+            if d and d["kind"] == "Deployment" and d["metadata"]["name"] in workers | {"api", "api-internal"}]
+    assert len(base) == len(workers) + 2
+    for d in base:
+        ports = d["spec"]["template"]["spec"]["containers"][0].get("ports", [])
+        assert {"name": "metrics", "containerPort": 9100} in ports, d["metadata"]["name"]
     # the overlay's own resources get no namespace from the base: each names it (else: `default`)
     assert all(d["metadata"].get("namespace") == "giodat" for d in docs)
     # the metrics port answers Prometheus only, on every pod it scrapes there
