@@ -51,10 +51,15 @@ work: `deploy/openbao/setup.sh` (unseal after a reboot), the outside stores up (
      pooler and the replicas, Kafka 9093, Elasticsearch, the S3 gateway, Valkey, the embedder, ClamAV, the extractor,
      Jaeger 4318; the APIs also the model service `llm:8443` and the IdP `oidc.localhost:8090` outside the cluster,
      the web apps the APIs, Valkey and the IdP). Operator-made pods keep open egress (they talk to the API server).
-   - **e. Two replicas for api, api-internal, web, admin-web, operator-web**, PodDisruptionBudgets, spread over
-     nodes. No blocker (the user's point): the web apps share token refreshes through Valkey since DESIGN_LOG 38;
-     base/web.yaml's "several need sticky sessions" comment is stale (sticky sessions are only the fallback while
-     Valkey is down). `make kind-oidc-refresh-check` proves two instances.
+   - **e. Two copies of the APIs and web apps: DONE 2026-11-12.** replicas 2, one per node where possible
+     (topology spread, ScheduleAnyway), rollouts that never drop below them (maxUnavailable 0, maxSurge 1), a
+     PodDisruptionBudget each (minAvailable 1), a 5 s preStop pause (the Service and ingress drop the pod first).
+     `make kind-rollout-check` (traffic through the ingress while all five restart): **before, 24 failed requests
+     (502s, timeouts); after, 4,702 answered, 0 failed.** No sticky sessions needed (Valkey shares the web apps'
+     refreshes: the user's point, DESIGN_LOG 38; the stale comment is gone). `make kind-e2e` 31, 13, 6.
+     **Node-failure drill not run, and why:** Elasticsearch and Kafka are single-node, their budgets allow 0
+     disruptions: draining a node blocks on them, stopping one takes search or the pipeline down whatever the web
+     tier does. A production finding for k.
    Later, recorded for the user to pick:
    - **d. HTTPS at the edge** (cert-manager is installed: a lab CA ClusterIssuer; the web apps on https).
    - **f. A local image registry** (kind's local-registry pattern; images pulled by digest; ends `kind load`).

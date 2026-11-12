@@ -6,6 +6,7 @@ namespace: giodat
 resources:
   - namespace.yaml
   - serviceaccounts.yaml
+  - disruption-budgets.yaml
   - secrets.yaml
   - config.yaml
   - postgres.yaml

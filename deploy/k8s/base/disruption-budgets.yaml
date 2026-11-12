@@ -1,0 +1,36 @@
+# No voluntary disruption (a node drain, a cluster upgrade) takes both copies of these at once (STATUS: kind closer
+# to production, e).
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: api}
+spec:
+  minAvailable: 1
+  selector: {matchLabels: {app: api}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: api-internal}
+spec:
+  minAvailable: 1
+  selector: {matchLabels: {app: api-internal}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: web}
+spec:
+  minAvailable: 1
+  selector: {matchLabels: {app: web}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: admin-web}
+spec:
+  minAvailable: 1
+  selector: {matchLabels: {app: admin-web}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: operator-web}
+spec:
+  minAvailable: 1
+  selector: {matchLabels: {app: operator-web}}

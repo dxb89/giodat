@@ -7,18 +7,23 @@ kind: Deployment
 metadata:
   name: web
 spec:
-  replicas: 1                         # several need sticky sessions (README "sticky sessions"): one until then
+  replicas: 2                         # two copies on different nodes (STATUS: kind closer to production, e)
+  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}   # a new copy ready before an old one goes
   selector: {matchLabels: {app: web}}
   template:
     metadata: {labels: {app: web}}
     spec:
       serviceAccountName: web
+      topologySpreadConstraints:   # one copy per node where it can (a node down loses one)
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: web}}}
       automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 100, runAsGroup: 101}
       containers:
         - name: web
           image: giodat-web:dev
           imagePullPolicy: Never
+          # stop taking requests first: the Service and the ingress drop the pod while it waits, then it stops
+          lifecycle: {preStop: {sleep: {seconds: 5}}}
           env:
             - {name: API_URL, value: "http://api:8000"}
             - {name: AUTH_URL, value: "http://localhost:3001"}
@@ -48,18 +53,23 @@ kind: Deployment
 metadata:
   name: admin-web
 spec:
-  replicas: 1                         # several need sticky sessions (README "sticky sessions"): one until then
+  replicas: 2                         # two copies on different nodes (STATUS: kind closer to production, e)
+  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}   # a new copy ready before an old one goes
   selector: {matchLabels: {app: admin-web}}
   template:
     metadata: {labels: {app: admin-web}}
     spec:
       serviceAccountName: admin-web
+      topologySpreadConstraints:   # one copy per node where it can (a node down loses one)
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: admin-web}}}
       automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 100, runAsGroup: 101}
       containers:
         - name: admin-web
           image: giodat-admin-web:dev
           imagePullPolicy: Never
+          # stop taking requests first: the Service and the ingress drop the pod while it waits, then it stops
+          lifecycle: {preStop: {sleep: {seconds: 5}}}
           env:
             - {name: API_URL, value: "http://api:8000"}
             - {name: AUTH_URL, value: "http://localhost:3000"}
@@ -89,18 +99,23 @@ kind: Deployment
 metadata:
   name: operator-web
 spec:
-  replicas: 1                         # several need sticky sessions (README "sticky sessions"): one until then
+  replicas: 2                         # two copies on different nodes (STATUS: kind closer to production, e)
+  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}   # a new copy ready before an old one goes
   selector: {matchLabels: {app: operator-web}}
   template:
     metadata: {labels: {app: operator-web}}
     spec:
       serviceAccountName: operator-web
+      topologySpreadConstraints:   # one copy per node where it can (a node down loses one)
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: operator-web}}}
       automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 100, runAsGroup: 101}
       containers:
         - name: operator-web
           image: giodat-admin-web:dev
           imagePullPolicy: Never
+          # stop taking requests first: the Service and the ingress drop the pod while it waits, then it stops
+          lifecycle: {preStop: {sleep: {seconds: 5}}}
           env:
             - {name: API_URL, value: "http://api-internal:8000"}
             - {name: AUTH_URL, value: "http://localhost:3002"}

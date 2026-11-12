@@ -719,3 +719,25 @@ def test_on_kind_nothing_in_the_app_namespace_is_reached_unless_a_policy_allows_
     overlay = yaml.safe_load((ROOT / "deploy/k8s/overlays/kind/kustomization.yaml").read_text())
     assert "networkpolicies.yaml" in overlay["resources"]
 
+
+
+def test_the_apis_and_web_apps_run_two_copies_that_roll_and_drain_without_dropping_requests():
+    # STATUS: kind closer to production, e: what production runs. Two replicas on different nodes, a rollout that never
+    # drops below them, a budget no drain can break, and a pause before stopping so no new request reaches a pod that
+    # is going (the Service and the ingress drop it first)
+    apps = {"api", "api-internal", "web", "admin-web", "operator-web"}
+    docs = [d for f in ("api.yaml", "web.yaml") for d in yaml.safe_load_all((ROOT / "deploy/k8s/base" / f).read_text())
+            if d and d["kind"] == "Deployment" and d["metadata"]["name"] in apps]
+    assert {d["metadata"]["name"] for d in docs} == apps
+    for d in docs:
+        name, spec = d["metadata"]["name"], d["spec"]
+        pod = spec["template"]["spec"]
+        assert spec["replicas"] == 2, name
+        assert spec["strategy"] == {"type": "RollingUpdate", "rollingUpdate": {"maxUnavailable": 0, "maxSurge": 1}}, name
+        (spread,) = pod["topologySpreadConstraints"]
+        assert spread["topologyKey"] == "kubernetes.io/hostname" and spread["whenUnsatisfiable"] == "ScheduleAnyway"
+        assert spread["labelSelector"] == {"matchLabels": {"app": name}}, name
+        assert pod["containers"][0]["lifecycle"] == {"preStop": {"sleep": {"seconds": 5}}}, name
+    pdbs = {d["metadata"]["name"]: d["spec"] for d in yaml.safe_load_all(
+        (ROOT / "deploy/k8s/base/disruption-budgets.yaml").read_text()) if d}
+    assert pdbs == {a: {"minAvailable": 1, "selector": {"matchLabels": {"app": a}}} for a in apps}

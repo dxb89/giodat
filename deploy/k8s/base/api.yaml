@@ -7,18 +7,23 @@ kind: Deployment
 metadata:
   name: api
 spec:
-  replicas: 1
+  replicas: 2                         # two copies on different nodes (STATUS: kind closer to production, e)
+  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}   # a new copy ready before an old one goes
   selector: {matchLabels: {app: api}}
   template:
     metadata: {labels: {app: api, giodat.io/metrics: api}}
     spec:
       serviceAccountName: api
+      topologySpreadConstraints:   # one copy per node where it can (a node down loses one)
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: api}}}
       automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
       containers:
         - name: api
           image: giodat:dev
           imagePullPolicy: Never
+          # stop taking requests first: the Service and the ingress drop the pod while it waits, then it stops
+          lifecycle: {preStop: {sleep: {seconds: 5}}}
           command: ["python", "-m", "giodat", "api", "--port", "8000"]
           envFrom: [{configMapRef: {name: app-config}}]
           env:
@@ -50,18 +55,23 @@ kind: Deployment
 metadata:
   name: api-internal
 spec:
-  replicas: 1
+  replicas: 2                         # two copies on different nodes (STATUS: kind closer to production, e)
+  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}   # a new copy ready before an old one goes
   selector: {matchLabels: {app: api-internal}}
   template:
     metadata: {labels: {app: api-internal, giodat.io/metrics: api}}
     spec:
       serviceAccountName: api-internal
+      topologySpreadConstraints:   # one copy per node where it can (a node down loses one)
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: api-internal}}}
       automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
       containers:
         - name: api-internal
           image: giodat:dev
           imagePullPolicy: Never
+          # stop taking requests first: the Service and the ingress drop the pod while it waits, then it stops
+          lifecycle: {preStop: {sleep: {seconds: 5}}}
           command: ["python", "-m", "giodat", "api", "--port", "8000"]
           envFrom: [{configMapRef: {name: app-config}}]
           env:
