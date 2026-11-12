@@ -510,6 +510,9 @@ def test_markdown_a_model_writes_is_shown_as_plain_text():
     md = "## Budget\n**The budget** is 40M [1].\n* first item\n* second `item` [2]\nSee 2*3*4, a_b_c and __init__."
     assert plain_text(md) == ("Budget\nThe budget is 40M [1].\n- first item\n- second item [2]\n"
                               "See 2*3*4, a_b_c and __init__.")
+    # what would change the meaning stays: a "+" line is a gain, not a bullet; `**` between numbers is a power
+    assert plain_text("+ 3.2% revenue growth [1]") == "+ 3.2% revenue growth [1]"
+    assert plain_text("2**10 and 3**4 bytes") == "2**10 and 3**4 bytes"
 
 
 def test_a_model_answer_comes_without_markdown_and_a_quoted_passage_stays_as_written(c):

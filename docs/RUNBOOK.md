@@ -323,12 +323,14 @@ stages; every consumer is idempotent, so a message that already got through is a
 ```
 docker compose --profile tools run --rm dlq-replay --dry-run    # count them per stage, send nothing
 docker compose --profile tools run --rm dlq-replay              # send them back
-kubectl -n giodat create job --from=cronjob/dlq-replay dlq-replay-$(date +%s)   # the kind lab (sends)
+kubectl -n giodat create job --from=cronjob/dlq-replay dlq-replay-dry-$(date +%s) --dry-run=client -o json \
+  | jq '.spec.template.spec.containers[0].command += ["--dry-run"]' | kubectl apply -f -   # the kind lab: count
+kubectl -n giodat create job --from=cronjob/dlq-replay dlq-replay-$(date +%s)   # the kind lab: send
 ```
 
 It logs in as `giodat-replay` (reads `files.dlq` as its own group, writes only the stage topics:
-`kafka/access.json`), replays every entry (no stage filter: Kafka commits one offset per partition, so skipping
-entries would lose them) and stops when the queue is drained. An entry naming a topic that isn't a stage (a forged
+`kafka/access.json`), replays every entry (no stage filter, the user's ruling of 2026-11-12: Kafka commits one
+offset per partition, so skipping entries would lose them) and stops when the queue is drained. An entry naming a topic that isn't a stage (a forged
 one, or the retrier's "invalid envelope") is refused and counted. An entry dead-lettered after the run started (a
 permanent error coming straight back) waits for the next run. A file the reconciler already marked `failed` stays
 failed: replaying its message is a no-op.

@@ -679,12 +679,10 @@ services:
     restart: "no"
     entrypoint: ["python", "-m", "giodat", "admin", "dlq-replay"]
     command: []
-    environment:
-      <<: [*kafka-login, *app-env]   # first wins: the login's bootstrap
+    environment:   # Kafka only: no database or storage login (7b)
+      <<: *kafka-login
       KAFKA_USERNAME: giodat-replay   # reads files.dlq, writes only the stage topics (kafka/access.json)
       KAFKA_PASSWORD: *kafka-replay-pw
-      S3_ACCESS_KEY: ""
-      S3_SECRET_KEY: ""
 
   orphan-sweep:
     <<: *app

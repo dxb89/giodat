@@ -40,7 +40,8 @@ def test_storage_keys_are_scoped_per_service():
         assert key == "" or "Admin" not in IDENTITIES[key], name
     # the worker that opens hostile files can only touch the clean bucket
     assert IDENTITIES[keys["worker-extract"]] == {"Read:uploads-clean", "Write:uploads-clean"}
-    assert keys["worker-relay"] == keys["worker-retrier"] == keys["worker-acl"] == keys["dlq-replay"] == ""
+    assert keys["worker-relay"] == keys["worker-retrier"] == keys["worker-acl"] == ""
+    assert "dlq-replay" not in APP and "S3_ACCESS_KEY" not in COMPOSE["dlq-replay"]["environment"]   # Kafka only
     # the orphan sweep lists and deletes in the two buckets it sweeps, and nothing else (the quarantine expires itself)
     assert IDENTITIES[keys["orphan-sweep"]] == {"List:uploads-untrusted", "List:uploads-clean",
                                                  "Write:uploads-untrusted", "Write:uploads-clean"}
@@ -123,7 +124,8 @@ def test_the_consumer_lag_alert_watches_the_workers_consumer_groups():
     from giodat.bootstrap import GROUP_PREFIX
 
     rules = (ROOT / "observability/alerts.yml").read_text()
-    assert f'consumergroup=~"{GROUP_PREFIX}.*", consumergroup!="{GROUP_PREFIX}retrier"' in rules
+    # not the retrier (it holds messages on purpose) nor the DLQ replay (run by hand: its lag is the DLQ's depth)
+    assert (f'consumergroup=~"{GROUP_PREFIX}.*", consumergroup!~"{GROUP_PREFIX}(retrier|replay)"') in rules
 
 
 def test_the_workers_consumer_groups_keep_their_names(settings, monkeypatch):
@@ -327,6 +329,16 @@ def test_on_kind_every_kafka_client_logs_in_as_a_user_with_only_its_own_reads():
     assert reads["giodat-api"] == reads["giodat-api-internal"] == reads["giodat-reconciler"] == set()
     assert KAFKA["anonymous"] == [{"type": "topic", "name": "seaweedfs_filer", "patternType": "literal",
                                    "operations": ["Write", "Describe"]}]   # SeaweedFS: its topic, write only
+
+
+def test_the_dlq_replay_reads_only_the_dlq_and_writes_only_the_stage_topics(settings):
+    # one owner per shared value: the topics the replay may send to are the ones the code allows (stage_topics)
+    acls = KAFKA["users"]["giodat-replay"]
+
+    def topics(op: str) -> set[str]:
+        return {a["name"] for a in acls if a["type"] == "topic" and op in a["operations"]}
+    assert topics("Read") == {settings.topics.dlq}
+    assert topics("Write") == set(settings.stage_topics)
 
 
 def test_in_compose_every_kafka_client_logs_in_with_the_password_kafka_setup_sets():

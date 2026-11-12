@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import time
 from dataclasses import dataclass
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, Callable, Optional, Sequence
@@ -136,7 +137,7 @@ class Container:
     def consumer(self, group_id: str, topics: Sequence[str], clock: Optional[Callable[[], float]] = None):
         if self.memory:
             from .adapters.memory import MemoryConsumer
-            return MemoryConsumer(self.bus, topics, clock=clock) if clock else MemoryConsumer(self.bus, topics)
+            return MemoryConsumer(self.bus, topics, clock=clock or time.time, group=group_id)
         from .adapters.kafka import KafkaConsumer
         return KafkaConsumer(self.settings.kafka_bootstrap, group_id, topics,
                              security=self.settings.kafka_client_config())
@@ -211,12 +212,8 @@ class Container:
         """The runbook's DLQ replay: reads files.dlq as its own group (and Kafka user), writes the stage topics."""
         from .worker import DlqReplay
         s = self.settings
-        if self.memory:
-            from .adapters.memory import MemoryConsumer
-            consumer = MemoryConsumer(self.bus, [s.topics.dlq], group=f"{GROUP_PREFIX}replay")
-        else:
-            consumer = self.consumer(group_id=f"{GROUP_PREFIX}replay", topics=[s.topics.dlq])
-        return DlqReplay(consumer, self.bus, s.stage_topics)
+        return DlqReplay(self.consumer(group_id=f"{GROUP_PREFIX}replay", topics=[s.topics.dlq]), self.bus,
+                         s.stage_topics)
 
     # ------------------------------------------------------------ services
     @cached_property

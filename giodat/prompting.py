@@ -50,16 +50,16 @@ Rules:
 - Answer in the language of the question."""
 
 
-_MD_STRONG = re.compile(r"\*\*(?=\S)(.+?)(?<=\S)\*\*")
+_MD_STRONG = re.compile(r"(?<!\w)\*\*(?=\S)(.+?)(?<=\S)\*\*(?!\w)")   # not 2**10: a power
 _MD_HEADING = re.compile(r"^[ \t]{0,3}#{1,6}[ \t]+", re.MULTILINE)
-_MD_BULLET = re.compile(r"^([ \t]*)[*+][ \t]+", re.MULTILINE)
+_MD_BULLET = re.compile(r"^([ \t]*)\*[ \t]+", re.MULTILINE)   # never "+": "+ 3.2%" is a gain
 _MD_CODE = re.compile(r"`+([^`\n]*)`+")
 
 
 def plain_text(text: str) -> str:
     """A model's answer without the Markdown it writes anyway (the clients show answers as text, so `**` would
-    show): `**bold**`, headings and inline code lose their marks, `*`/`+` bullets become "- ". Underscores and single
-    `*` stay (`__init__`, a_b_c, 2*3*4)."""
+    show): `**bold**`, headings and inline code lose their marks, `*` bullets become "- ". What could carry meaning
+    stays: underscores and single `*` (`__init__`, a_b_c, 2*3*4), `**` between numbers (2**10), "+" lines (+ 3.2%)."""
     text = _MD_STRONG.sub(r"\1", text)
     text = _MD_HEADING.sub("", text)
     text = _MD_BULLET.sub(r"\1- ", text)

@@ -231,7 +231,7 @@ class PostgresRepo:
     def live_versions(self, keys: Sequence[tuple[str, str, int]]) -> set[tuple[str, str, int]]:
         if not keys:
             return set()
-        with self.read_pool.connection() as conn:
+        with self.pool.connection() as conn:   # the primary: the sweep deletes on this answer
             rows = conn.execute(
                 "SELECT f.tenant_id, v.file_id, v.version FROM file_versions v JOIN files f ON f.file_id = v.file_id "
                 "JOIN unnest(%s::text[], %s::text[], %s::int[]) AS k(tenant_id, file_id, version) "

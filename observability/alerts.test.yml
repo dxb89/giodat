@@ -15,6 +15,9 @@ tests:
       # held retries: normal for the retrier
       - series: 'kafka_consumergroup_lag_sum{consumergroup="giodat-retrier", topic="files.retry.10m"}'
         values: '500x40'
+      # the DLQ replay, run by hand: dead letters since its last run are not a stuck stage
+      - series: 'kafka_consumergroup_lag_sum{consumergroup="giodat-replay", topic="files.dlq"}'
+        values: '500x40'
       - series: 'up{job="kafka", instance="kafka-exporter:9308"}'
         values: '1x40'
     alert_rule_test:

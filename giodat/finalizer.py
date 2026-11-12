@@ -339,46 +339,50 @@ class OrphanSweep:
     """Storage objects no live version backs (docs/RUNBOOK.md): left by a Postgres restore, or a deletion message
     lost. An operator's command, a dry run unless asked to delete (after a bad restore the "orphans" may be the data
     you need). Only keys the app makes are judged (a version's object, its artifact); anything else is reported,
-    never touched. Objects younger than `min_age_s` are left alone: an upload in flight can look orphaned for a moment.
+    never touched. Objects younger than a day are left alone: an upload in flight can look orphaned for a moment.
     The quarantine isn't swept: it expires by itself."""
 
     BATCH = 500
+    MIN_AGE_S = 86400   # an upload in flight can look orphaned for a moment: never judge anything younger
 
-    def __init__(self, settings: Settings, repo: FileRepo, store: ObjectStore, min_age_s: float = 86400,
-                 audit: Optional[AuditService] = None):
+    def __init__(self, settings: Settings, repo: FileRepo, store: ObjectStore, audit: Optional[AuditService] = None):
         self.s = settings
         self.repo = repo
         self.store = store
-        self.min_age_s = min_age_s
         self.audit = audit
 
     def run(self, delete: bool, clock: Callable[[], float] = time.time) -> dict:
-        cutoff = clock() - self.min_age_s
+        cutoff = clock() - self.MIN_AGE_S
         # shortcut: the report holds every orphan's key in memory; fine for thousands, stream it past a million
         report: dict = {"orphans": [], "deleted": 0, "unrecognised": 0, "recent": 0, "scanned": 0}
         deleted_in: dict[str, int] = {}
-        for bucket in (self.s.untrusted_bucket, self.s.clean_bucket):
-            batch: list[tuple[str, tuple[str, str, int]]] = []
-            for obj in self.store.list_objects(bucket):
-                report["scanned"] += 1
-                if obj["modified"] > cutoff:
-                    report["recent"] += 1
-                    continue
-                version = _version_of(obj["key"])
-                if version is None:
-                    report["unrecognised"] += 1
-                    continue
-                batch.append((obj["key"], version))
-                if len(batch) >= self.BATCH:
-                    self._judge(bucket, batch, delete, report, deleted_in)
-                    batch = []
-            self._judge(bucket, batch, delete, report, deleted_in)
-        for tenant_id, count in sorted(deleted_in.items()):   # a tenant's bytes deleted by an operator: on its record
-            if self.audit is not None:
-                self.audit.record_system(tenant_id, "storage.orphans_deleted", count=count)
+        try:
+            for bucket in (self.s.untrusted_bucket, self.s.clean_bucket):
+                self._sweep(bucket, cutoff, delete, report, deleted_in)
+        finally:   # a tenant's bytes deleted by an operator go on its record, even when the run fails midway
+            for tenant_id, count in sorted(deleted_in.items()):
+                if self.audit is not None:
+                    self.audit.record_system(tenant_id, "storage.orphans_deleted", count=count)
         log.warning("orphan sweep: %d orphaned objects, %d deleted", len(report["orphans"]), report["deleted"],
                     extra=log_fields(unrecognised=report["unrecognised"], scanned=report["scanned"]))
         return report
+
+    def _sweep(self, bucket: str, cutoff: float, delete: bool, report: dict, deleted_in: dict[str, int]) -> None:
+        batch: list[tuple[str, tuple[str, str, int]]] = []
+        for obj in self.store.list_objects(bucket):
+            report["scanned"] += 1
+            if obj["modified"] > cutoff:
+                report["recent"] += 1
+                continue
+            version = _version_of(obj["key"])
+            if version is None:
+                report["unrecognised"] += 1
+                continue
+            batch.append((obj["key"], version))
+            if len(batch) >= self.BATCH:
+                self._judge(bucket, batch, delete, report, deleted_in)
+                batch = []
+        self._judge(bucket, batch, delete, report, deleted_in)
 
     def _judge(self, bucket: str, batch: list[tuple[str, tuple[str, str, int]]], delete: bool, report: dict,
                deleted_in: dict[str, int]) -> None:

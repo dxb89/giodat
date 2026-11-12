@@ -137,3 +137,20 @@ def test_deleting_orphans_is_audited_in_each_tenant_they_belong_to(c):
     c.orphan_sweep.run(delete=True, clock=later(2))
     (event,) = [e for e in c.repo.list_audit("acme") if e.action == "storage.orphans_deleted"]
     assert event.actor_id == "system" and event.details["count"] == 2
+
+
+def test_a_sweep_that_fails_midway_still_audits_what_it_deleted(c):
+    for n in ("3", "4"):
+        c.store.put_bytes(c.settings.untrusted_bucket, build_object_key("acme", "f" + n * 31, 1), b"x", "text/plain")
+    real, calls = c.store.delete, []
+
+    def failing_second(bucket, key):
+        calls.append(key)
+        if len(calls) == 2:
+            raise ConnectionError("storage went away")
+        real(bucket, key)
+    c.store.delete = failing_second
+    with pytest.raises(ConnectionError):
+        c.orphan_sweep.run(delete=True, clock=later(2))
+    (event,) = [e for e in c.repo.list_audit("acme") if e.action == "storage.orphans_deleted"]
+    assert event.details["count"] == 1
