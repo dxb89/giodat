@@ -71,7 +71,7 @@ work: `deploy/openbao/setup.sh` (unseal after a reboot), the outside stores up (
      `make kind-e2e` 31, 13, 6.
    - **e. Two copies of the APIs and web apps: DONE 2026-11-12.** replicas 2, one per node where possible
      (topology spread, ScheduleAnyway), rollouts that never drop below them (maxUnavailable 0, maxSurge 1), a
-     PodDisruptionBudget each (minAvailable 1), a 5 s preStop pause (the Service and ingress drop the pod first).
+     PodDisruptionBudget each (minAvailable 1), a 15 s preStop pause (the Service and ingress drop the pod first; 5 s until the upgrade drill, g).
      `make kind-rollout-check` (traffic through the ingress while all five restart): **before, 24 failed requests
      (502s, timeouts); after, 4,702 answered, 0 failed.** No sticky sessions needed (Valkey shares the web apps'
      refreshes: the user's point, DESIGN_LOG 38; the stale comment is gone). `make kind-e2e` 31, 13, 6.
@@ -93,18 +93,13 @@ work: `deploy/openbao/setup.sh` (unseal after a reboot), the outside stores up (
      slow link crossed once). Tags, not per-build digests (with j). The Gitea runner on this machine is stopped (the
      user's choice: its e2e job would start compose beside kind; `docker update --restart=always gitea-runner-1 &&
      docker start gitea-runner-1` undoes it); CI waits for the isolated runner VM.
-   - **g. An upgrade drill: IN PROGRESS 2026-11-18** (`make kind-upgrade-drill`, kind-upgrade-drill.sh; kind-deploy.sh
-     and kind-traffic.py shared with kind-up / the rollout check). First run FAILED, two real findings to work on:
-     1. the previous release's adapter image (Gitea main, 2026-11-07) runs as root: today's runAsNonRoot refuses it
-        (CreateContainerConfigError), so the rollback never got healthy. The drill mixes old images with today's
-        manifests (the old release predates kind's overlay): decide whether to skip the adapter's rollback, or pick
-        a PREVIOUS that already has the non-root adapter, or accept that old images can't meet today's hardening.
-     2. during the rollback, /v1/search answered 500 517 times (old code against today's index or settings?) and
-        /readyz 503 17 times: find the cause in Loki ({namespace="giodat", app="api"} | json | level="error",
-        around 2026-11-18 04:15-04:30 UTC). A 500 breaks invariant 16's promise, so it matters.
-     After the failed run kind was left partly on the previous images: `make kind-up` restores this tree (started
-     at the session's end; check `kubectl -n argocd get application giodat`). Then: fix, rerun, docs (README,
-     DESIGN_LOG, CLAUDE.md commands line), review (ponytail-review, code-review), commit.
+   - **g. An upgrade drill: DONE 2026-11-18** (`make kind-upgrade-drill [PREVIOUS=<ref>]`, DESIGN_LOG 59): back to the
+     previous release's images under traffic (signed-in reads), then this tree. With 9fb9aeb (before metering's
+     schema): the old code served every read on the new schema; the rollouts dropped requests until two fixes, a
+     15 s pre-stop pause and lenient API liveness (5 s, a startup probe). Then 0 failed of 17,637. Gitea's `main`
+     before 2026-11-18 predates kind (its adapter ran as root, its API had no ES_CA_CERT) and can't be drilled: the
+     default works from the next release on. Open: readiness drops both API pods when Postgres answers slower than
+     1 s (a starved node): by design (invariant 11b), noted.
    - **h. A restore drill: DONE 2026-11-18** (`make kind-restore-drill`): a new CNPG cluster bootstrapped from the store
      outside the cluster alone restored in 60 s with every row (2,099 tenants, 2,635 users, 2,156 files, 2,382
      versions, 6,457 audit events, the same as live); the drill cluster, its volume and its policy removed after.

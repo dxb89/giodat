@@ -53,12 +53,10 @@ load=$!
 sleep 10
 status=0
 echo "rolling back to $previous"
-deploy/terraform/kind-deploy.sh previous "$previous's ($(git rev-parse --short "$ref"))" || status=1
-if [ "$status" -eq 0 ]; then
-  echo "rolling forward to this tree"
-  AUTO_APPROVE=1 deploy/terraform/kind-up.sh >"$tmp/kind-up.log" 2>&1 \
-    || { tail -20 "$tmp/kind-up.log" >&2; status=1; }
-fi
+deploy/terraform/kind-deploy.sh previous "$previous's ($(git rev-parse --short "$ref"))" \
+  || { echo "the rollback failed: rolling forward anyway, so kind ends on this tree" >&2; status=1; }
+echo "rolling forward to this tree"
+AUTO_APPROVE=1 deploy/terraform/kind-up.sh >"$tmp/kind-up.log" 2>&1 || { tail -20 "$tmp/kind-up.log" >&2; status=1; }
 sleep 10
 echo stop > "$tmp/stop"
 wait "$load" || status=1

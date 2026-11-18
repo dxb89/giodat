@@ -24,7 +24,7 @@ spec:
           image: giodat:dev
           imagePullPolicy: Never
           # stop taking requests first: the Service and the ingress drop the pod while it waits, then it stops
-          lifecycle: {preStop: {sleep: {seconds: 5}}}
+          lifecycle: {preStop: {sleep: {seconds: 15}}}
           command: ["python", "-m", "giodat", "api", "--port", "8000"]
           envFrom: [{configMapRef: {name: app-config}}]
           env:
@@ -38,7 +38,9 @@ spec:
             - {name: JWT_AUDIENCE, value: giodat}
             - {name: ANTHROPIC_MODEL, value: claude-sonnet-5-5}
           ports: [{name: http, containerPort: 8000}, {name: metrics, containerPort: 9100}]
-          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10}
+          # liveness restarts a hung process, not a slow one (a busy node): 5 s per check, and only once started
+          startupProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 2, failureThreshold: 30, timeoutSeconds: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10, timeoutSeconds: 5}
           readinessProbe: {httpGet: {path: /readyz, port: http}, periodSeconds: 5, timeoutSeconds: 5}
           resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 1Gi}}
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
@@ -73,7 +75,7 @@ spec:
           image: giodat:dev
           imagePullPolicy: Never
           # stop taking requests first: the Service and the ingress drop the pod while it waits, then it stops
-          lifecycle: {preStop: {sleep: {seconds: 5}}}
+          lifecycle: {preStop: {sleep: {seconds: 15}}}
           command: ["python", "-m", "giodat", "api", "--port", "8000"]
           envFrom: [{configMapRef: {name: app-config}}]
           env:
@@ -88,7 +90,9 @@ spec:
             - {name: ANTHROPIC_MODEL, value: claude-sonnet-5-5}
             - {name: PLATFORM_API_ENABLED, value: "true"}
           ports: [{name: http, containerPort: 8000}, {name: metrics, containerPort: 9100}]
-          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10}
+          # liveness restarts a hung process, not a slow one (a busy node): 5 s per check, and only once started
+          startupProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 2, failureThreshold: 30, timeoutSeconds: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10, timeoutSeconds: 5}
           readinessProbe: {httpGet: {path: /readyz, port: http}, periodSeconds: 5, timeoutSeconds: 5}
           resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 1Gi}}
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}

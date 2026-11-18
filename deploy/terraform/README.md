@@ -277,6 +277,13 @@ The services connect through CNPG's Pooler `giodat-pg-pooler-rw` (PgBouncer 1.25
 instance (`giodat-pg-r`: app-db's `read_url`, `DATABASE_READ_URL`). The statement timeout is the login role's
 (`db-login`: PgBouncer refuses the per-connection one). `migrate` and `db-login` use `postgres`, the primary directly.
 
+## Upgrade drill (2026-11-18)
+
+`make kind-upgrade-drill [PREVIOUS=<ref>]` (DESIGN_LOG 59): under traffic (signed-in API reads among it), the app goes
+back to the previous release's images (default: Gitea's `main`), which then run on this release's schema, and
+`make kind-up` brings this tree back; one failed request fails it. Run it before pushing a release to `main`. The
+previous release must have run on kind (kind's hardening and TLS): one older than 2026-11-12 can't.
+
 ## GitOps: Argo CD (2026-11-18)
 
 `argocd.tf`: Argo CD deploys the app (the overlay) from the `lab` branch of the lab's Gitea, auto-sync with prune and

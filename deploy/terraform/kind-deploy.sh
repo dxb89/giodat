@@ -55,5 +55,5 @@ done
 # exited above, so the running release keeps its images. shortcut: collected while the registry runs, safe while one
 # user pushes; with a second pusher (CI), stop the registry for it or use one with online collection
 docker exec giodat-registry-kind-registry-1 registry garbage-collect --delete-untagged /etc/distribution/config.yml \
-  >/dev/null
+  >/dev/null 2>&1 || echo "the registry's cleanup failed: its disk keeps the old builds" >&2
 echo "deployed: lab = $(git rev-parse --short "$commit") (images $what)"

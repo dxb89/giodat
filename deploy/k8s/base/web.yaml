@@ -24,7 +24,7 @@ spec:
           image: giodat-web:dev
           imagePullPolicy: Never
           # stop taking requests first: the Service and the ingress drop the pod while it waits, then it stops
-          lifecycle: {preStop: {sleep: {seconds: 5}}}
+          lifecycle: {preStop: {sleep: {seconds: 15}}}
           env:
             - {name: API_URL, value: "http://api:8000"}
             - {name: AUTH_URL, value: "http://localhost:3001"}
@@ -71,7 +71,7 @@ spec:
           image: giodat-admin-web:dev
           imagePullPolicy: Never
           # stop taking requests first: the Service and the ingress drop the pod while it waits, then it stops
-          lifecycle: {preStop: {sleep: {seconds: 5}}}
+          lifecycle: {preStop: {sleep: {seconds: 15}}}
           env:
             - {name: API_URL, value: "http://api:8000"}
             - {name: AUTH_URL, value: "http://localhost:3000"}
@@ -118,7 +118,7 @@ spec:
           image: giodat-admin-web:dev
           imagePullPolicy: Never
           # stop taking requests first: the Service and the ingress drop the pod while it waits, then it stops
-          lifecycle: {preStop: {sleep: {seconds: 5}}}
+          lifecycle: {preStop: {sleep: {seconds: 15}}}
           env:
             - {name: API_URL, value: "http://api-internal:8000"}
             - {name: AUTH_URL, value: "http://localhost:3002"}

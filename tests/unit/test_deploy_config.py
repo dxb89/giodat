@@ -780,10 +780,13 @@ def test_the_apis_and_web_apps_run_two_copies_that_roll_and_drain_without_droppi
         (spread,) = pod["topologySpreadConstraints"]
         assert spread["topologyKey"] == "kubernetes.io/hostname" and spread["whenUnsatisfiable"] == "ScheduleAnyway"
         assert spread["labelSelector"] == {"matchLabels": {"app": name}}, name
-        assert pod["containers"][0]["lifecycle"] == {"preStop": {"sleep": {"seconds": 5}}}, name
+        # the pause before SIGTERM, while the edge drops the pod: 5 s was too short when every pod rolls at once (an
+        # Argo CD sync on the CPU-capped lab: the upgrade drill's 502s, DESIGN_LOG 59); 15 s is the usual production
+        pause = 15
+        assert pod["containers"][0]["lifecycle"] == {"preStop": {"sleep": {"seconds": pause}}}, name
         # a request in flight finishes before the pod is killed: the pause plus the slowest one (an ask on the local
         # model: LLM_TIMEOUT_S in llm.tf); the default 30 s cut such asks off mid-rollout
-        assert pod.get("terminationGracePeriodSeconds", 30) >= 5 + slowest + 5, name
+        assert pod.get("terminationGracePeriodSeconds", 30) >= pause + slowest + 5, name
     pdbs = {d["metadata"]["name"]: d["spec"] for d in yaml.safe_load_all(
         (ROOT / "deploy/k8s/base/disruption-budgets.yaml").read_text()) if d}
     assert pdbs == {a: {"minAvailable": 1, "selector": {"matchLabels": {"app": a}}} for a in apps}
@@ -883,6 +886,8 @@ def test_the_upgrade_drill_rolls_back_to_the_previous_release_then_forward_under
     assert "kind-traffic.py" in drill and "Bearer" not in drill and "token" in drill   # the reads, signed in
     back, forward = drill.index("kind-deploy.sh previous"), drill.index("kind-up.sh")
     assert back < forward
+    # forward even after a failed rollback: kind always ends on this tree
+    assert "rolling forward anyway" in drill and 'if [ "$status" -eq 0 ]; then' not in drill
     assert "kind-upgrade-drill:" in (ROOT / "Makefile").read_text()
 
 
@@ -892,3 +897,17 @@ def test_on_kind_kube_proxy_runs_in_nftables_mode():
     kind = yaml.safe_load((ROOT / "deploy/terraform/kind.yaml").read_text())
     assert kind["networking"]["kubeProxyMode"] == "nftables"                # new clusters
     assert "mode: nftables" in (ROOT / "deploy/terraform/kind-up.sh").read_text()   # and the existing one
+
+
+def test_the_apis_liveness_restarts_a_hung_process_not_a_slow_one():
+    # the upgrade drill (DESIGN_LOG 59): on a busy machine a new API pod answered /healthz slower than the default 1 s,
+    # was restarted while serving, and with the old pods retiring no API pod was left: 502s. Liveness waits 5 s per
+    # check and starts only after the pod has started (a startup probe gives it 60 s)
+    for d in yaml.safe_load_all((ROOT / "deploy/k8s/base/api.yaml").read_text()):
+        if not d or d["kind"] != "Deployment":
+            continue
+        c = d["spec"]["template"]["spec"]["containers"][0]
+        assert c["livenessProbe"]["httpGet"]["path"] == "/healthz" and c["livenessProbe"]["timeoutSeconds"] >= 5
+        startup = c["startupProbe"]
+        assert startup["httpGet"]["path"] == "/healthz"
+        assert startup["periodSeconds"] * startup["failureThreshold"] >= 60, d["metadata"]["name"]
