@@ -19,9 +19,14 @@ trap 'exit 130' INT TERM HUP
 primary=$(k get cluster giodat-pg -o jsonpath='{.status.currentPrimary}') || exit 1
 image=$(k get cluster giodat-pg -o jsonpath='{.spec.imageName}') || exit 1
 before=$(q "$primary" "$counts") || exit 1
-q "$primary" "select pg_switch_wal()" >/dev/null || exit 1   # the latest changes into an archived segment
-sleep 15                                                       # ... and archived (the archiver runs on its own)
-echo "live (tenants|users|files|versions|audit events): $before"
+# the latest changes into a segment of their own, then wait until the archiver has stored it outside the cluster
+seg=$(q "$primary" "select pg_walfile_name(pg_switch_wal())") || exit 1
+i=0; until [ "$(q "$primary" "select last_archived_wal >= '$seg' from pg_stat_archiver")" = t ]; do
+  i=$((i + 1)); [ "$i" -lt 60 ] || { echo "WAL $seg wasn't archived in 5 minutes: the backups store?" >&2; exit 1; }
+  sleep 5
+done
+after_switch=$(q "$primary" "$counts") || exit 1   # writes meanwhile: the restore may hold any count in between
+echo "live (tenants|users|files|versions|audit events): $before, after the switch: $after_switch"
 # the namespace denies all ingress (c1): CNPG's operator must reach the drill instance, as it does the live ones
 k apply -f - >/dev/null <<YAML || exit 1
 apiVersion: networking.k8s.io/v1
@@ -56,5 +61,10 @@ k wait --for=condition=Ready "cluster/$drill" --timeout=900s >/dev/null || { ech
 echo "restored in $(( $(date +%s) - start )) s"
 after=$(q "$drill-1" "$counts") || exit 1
 echo "restored (tenants|users|files|versions|audit events): $after"
-[ "$before" = "$after" ] || { echo "the restored data differs from the live data" >&2; exit 1; }
+between() {  # each of the restore's counts lies between the live ones before and after the switch
+  echo "$1 $2 $3" | awk '{n = split($1, a, "|"); split($2, b, "|"); split($3, r, "|")
+    for (i = 1; i <= n; i++) { lo = a[i] < b[i] ? a[i] : b[i]; hi = a[i] < b[i] ? b[i] : a[i]
+      if (r[i] + 0 < lo + 0 || r[i] + 0 > hi + 0) exit 1 } }'
+}
+between "$before" "$after_switch" "$after" || { echo "the restored data differs from the live data" >&2; exit 1; }
 echo "PASS: the backups outside the cluster restore, with every row"

@@ -6,6 +6,18 @@
 # The UI: `kubectl -n argocd port-forward svc/argocd-server 8090:80`, user admin, password
 # `kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d`.
 
+locals {
+  app_repo = "http://gitea:8080/bach/giodat.git" # Gitea on kind's network (kind-up.sh connects it)
+  in_kind  = "https://kubernetes.default.svc"
+  app_kinds = [ # what the overlay renders: a kind not here fails the sync, by design
+    { group = "", kind = "ConfigMap" }, { group = "", kind = "Service" }, { group = "", kind = "ServiceAccount" },
+    { group = "apps", kind = "Deployment" }, { group = "apps", kind = "StatefulSet" },
+    { group = "batch", kind = "CronJob" }, { group = "batch", kind = "Job" },
+    { group = "monitoring.coreos.com", kind = "PodMonitor" }, { group = "networking.k8s.io", kind = "Ingress" },
+    { group = "networking.k8s.io", kind = "NetworkPolicy" }, { group = "policy", kind = "PodDisruptionBudget" },
+  ]
+}
+
 resource "kubernetes_namespace_v1" "argocd" {
   metadata { name = "argocd" }
 }
@@ -47,25 +59,22 @@ resource "helm_release" "argocd_app" {
   namespace  = kubernetes_namespace_v1.argocd.metadata[0].name
   values = [yamlencode({
     projects = { giodat = {
-      namespace                = kubernetes_namespace_v1.argocd.metadata[0].name
-      description              = "The app on kind: only its namespaces, only the kinds the overlay renders, nothing cluster-wide"
-      sourceRepos              = ["http://gitea:8080/bach/giodat.git"]
-      destinations             = [{ server = "https://kubernetes.default.svc", namespace = "giodat" }, { server = "https://kubernetes.default.svc", namespace = "monitoring" }]
-      clusterResourceWhitelist = []
-      namespaceResourceWhitelist = [for k in ["ConfigMap", "Service", "ServiceAccount", "apps/Deployment", "apps/StatefulSet",
-        "batch/CronJob", "batch/Job", "monitoring.coreos.com/PodMonitor", "networking.k8s.io/Ingress",
-        "networking.k8s.io/NetworkPolicy", "policy/PodDisruptionBudget"] :
-      { group = length(split("/", k)) == 2 ? split("/", k)[0] : "", kind = reverse(split("/", k))[0] }]
+      namespace                  = kubernetes_namespace_v1.argocd.metadata[0].name
+      description                = "The app on kind: only its namespaces, only the kinds the overlay renders, nothing cluster-wide"
+      sourceRepos                = [local.app_repo]
+      destinations               = [{ server = local.in_kind, namespace = "giodat" }, { server = local.in_kind, namespace = "monitoring" }]
+      clusterResourceWhitelist   = []
+      namespaceResourceWhitelist = local.app_kinds
     } }
     applications = { giodat = {
       namespace = kubernetes_namespace_v1.argocd.metadata[0].name
       project   = "giodat"
       source = {
-        repoURL        = "http://gitea:8080/bach/giodat.git"
+        repoURL        = local.app_repo
         targetRevision = "lab"
         path           = "deploy/k8s/overlays/kind"
       }
-      destination = { server = "https://kubernetes.default.svc", namespace = "giodat" }
+      destination = { server = local.in_kind, namespace = "giodat" }
       syncPolicy = {
         automated   = { prune = true, selfHeal = true }
         syncOptions = ["ApplyOutOfSyncOnly=true"]

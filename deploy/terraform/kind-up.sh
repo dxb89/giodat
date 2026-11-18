@@ -17,7 +17,7 @@ docker tag giodat-dev-web:latest giodat-web:dev
 docker tag giodat-dev-admin-web:latest giodat-admin-web:dev
 docker tag giodat-dev-s3-event-adapter:latest giodat-adapter:dev
 # pushed to the lab's registry (deploy/registry), which the nodes pull from (the overlay's images, kind-registry.sh)
-docker compose -f deploy/registry/docker-compose.yml up -d --quiet-pull 2>/dev/null
+docker compose -f deploy/registry/docker-compose.yml up -d --quiet-pull
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 overlay=deploy/k8s/overlays/kind/kustomization.yaml
 cp "$overlay" "$tmp/overlay"
@@ -73,6 +73,9 @@ if [ "${AUTO_APPROVE:-}" = 1 ]; then terraform apply -auto-approve; else terrafo
 # Argo CD: look at `lab` now (it polls every 3 minutes), then wait for that commit synced (its hooks too: migrate
 # first) and every resource healthy (Deployments rolled out: new digests, new pods)
 a() { kubectl --context kind-lab -n argocd "$@"; }
+# auto-sync back on if someone paused it by hand (RUNBOOK): Terraform doesn't see that change (argocd.tf's values)
+a patch application giodat --type=merge -p '{"spec":{"syncPolicy":{"automated":{"prune":true,"selfHeal":true}}}}' \
+  >/dev/null
 a annotate application giodat argocd.argoproj.io/refresh=normal --overwrite >/dev/null
 want="$commit Succeeded Synced Healthy"
 i=0; until [ "$(a get application giodat -o jsonpath='{.status.operationState.syncResult.revision} {.status.operationState.phase} {.status.sync.status} {.status.health.status}')" = "$want" ]; do
@@ -84,4 +87,10 @@ i=0; until [ "$(a get application giodat -o jsonpath='{.status.operationState.sy
   i=$((i + 1)); [ "$i" -lt 180 ] || { echo "Argo CD didn't sync $commit healthy in 15 minutes: kubectl -n argocd get application giodat -o yaml" >&2; exit 1; }
   sleep 5
 done
+# now that the cluster runs the new digests, the builds they replaced go (each is new layers: the disk). A failed sync
+# returned above, so the running release keeps its images. shortcut: collected while the registry runs, safe while one
+# user pushes; with a second pusher (CI), stop the registry for it or use one with online collection. A tagged image
+# (an upgrade drill's previous release) stays
+docker exec giodat-registry-kind-registry-1 registry garbage-collect --delete-untagged /etc/distribution/config.yml \
+  >/dev/null
 echo "kind is up with this tree's code (lab = $(git rev-parse --short "$commit"))"

@@ -78,7 +78,9 @@ new index, swap, delete the old one (`curl -u giodat-admin -X DELETE localhost:9
 - A Service doesn't answer while its pods are ready: kube-proxy's log (`kubectl -n kube-system logs -l
   k8s-app=kube-proxy`). "Message too long" means it runs in iptables mode: `make kind-up` switches it to nftables.
 - To change something by hand for a test, pause auto-sync first (`kubectl -n argocd patch application giodat
-  --type=json -p '[{"op":"remove","path":"/spec/syncPolicy/automated"}]'`); `make kind-up` (Terraform) restores it.
+  --type=json -p '[{"op":"remove","path":"/spec/syncPolicy/automated"}]'`); `make kind-up` turns it back on
+  (Terraform doesn't notice the change), or `kubectl -n argocd patch application giodat --type=merge -p
+  '{"spec":{"syncPolicy":{"automated":{"prune":true,"selfHeal":true}}}}'`.
 
 ## Kind: reading a pod's logs after it's gone
 

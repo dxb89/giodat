@@ -795,7 +795,7 @@ def test_on_kind_the_apps_images_come_from_the_lab_registry_and_are_always_pulle
     overlay = yaml.safe_load((ROOT / "deploy/k8s/overlays/kind/kustomization.yaml").read_text())
     ours = {"giodat", "giodat-web", "giodat-admin-web", "giodat-adapter"}
     images = {i["name"]: i for i in overlay["images"]}
-    assert set(images) == {f"{n}:dev" for n in ours} or set(images) == ours
+    assert set(images) == ours
     assert all(i["newName"] == f"localhost:5001/{i['name'].split(':')[0]}" for i in images.values())
     always = [p for p in overlay["patches"] if "imagePullPolicy" in p["patch"]]
     targets = {(p["target"]["kind"], p["target"]["name"]) for p in always}
@@ -829,7 +829,8 @@ def test_on_kind_argo_cd_deploys_the_overlay_from_the_lab_branch_and_terraform_n
     # STATUS: kind closer to production, j (the user's choices: Gitea's `lab` branch, auto-sync, prune, self-heal)
     import re
     argo = ARGOCD.read_text()
-    assert 'repoURL        = "http://gitea:8080/bach/giodat.git"' in argo
+    assert re.search(r'app_repo\s*=\s*"http://gitea:8080/bach/giodat.git"', argo)
+    assert re.search(r"repoURL\s*=\s*local.app_repo", argo)
     assert 'targetRevision = "lab"' in argo and 'path           = "deploy/k8s/overlays/kind"' in argo
     assert re.search(r"automated\s*=\s*\{\s*prune\s*=\s*true,\s*selfHeal\s*=\s*true\s*\}", argo)
     assert "--load-restrictor LoadRestrictionsNone" in argo                 # the overlay reads the repo's config files
@@ -841,9 +842,10 @@ def test_on_kind_argo_cd_may_only_touch_the_apps_namespaces_and_nothing_cluster_
     import re
     argo = ARGOCD.read_text()
     (dest,) = re.findall(r"destinations\s*=\s*\[(.*?)\]\n", argo, re.S)
+    assert re.search(r'in_kind\s*=\s*"https://kubernetes.default.svc"', argo)
     assert set(re.findall(r'namespace = "([^"]+)"', dest)) == {"giodat", "monitoring"}
     assert re.search(r"clusterResourceWhitelist\s*=\s*\[\]", argo)
-    assert 'sourceRepos              = ["http://gitea:8080/bach/giodat.git"]' in argo
+    assert re.search(r"sourceRepos\s*=\s*\[local.app_repo\]", argo)
 
 
 def test_on_kind_the_setup_jobs_are_argo_hooks_migrate_before_the_rollout():
@@ -866,6 +868,9 @@ def test_kind_up_deploys_by_a_write_back_commit_to_lab_with_the_image_digests():
     up = (ROOT / "deploy/terraform/kind-up.sh").read_text()
     assert "commit-tree" in up and "refs/heads/lab" in up and "--force-with-lease" in up
     assert "digest:" in up and "rollout restart $apps" not in up            # a new digest rolls the app's pods
+    # every build pushes new layers: the replaced builds are deleted, or the lab registry fills the disk
+    # after the sync succeeded: a failed one keeps the running release's images
+    assert up.index("garbage-collect --delete-untagged") > up.index("Succeeded Synced Healthy")
 
 
 def test_on_kind_kube_proxy_runs_in_nftables_mode():
