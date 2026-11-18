@@ -87,7 +87,8 @@ after):
 A planned move is `kubectl cnpg promote` (the plugin) or a switchover, not a pod delete.
 
 **Backups** (DESIGN_LOG 40), through the **Barman Cloud plugin** (with cert-manager, both Terraform's; the
-cluster's `ObjectStore` is `giodat-pg-backups`): WAL streamed continuously and a base backup daily at 02:00 (from the replica,
+cluster's `ObjectStore` is `giodat-pg-backups`; each cluster generation in its own folder, `giodat-pg-<n>`:
+`pg_backup_generation`, bumped when the cluster is built fresh or restored): WAL streamed continuously and a base backup daily at 02:00 (from the replica,
 `prefer-standby`), kept 7 days, gzip, into `s3://pg-backups/giodat-pg` **outside the cluster** (DESIGN_LOG 51): the
 store of `deploy/pgbackups` (its own SeaweedFS on kind's Docker network, HTTPS with its own CA, reached as
 `https://pgbackups:8433`; on this machine `https://127.0.0.1:8435`), with CNPG's own key there (OpenBao's

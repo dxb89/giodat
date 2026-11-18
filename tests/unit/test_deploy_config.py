@@ -271,8 +271,14 @@ def test_on_kind_the_repointed_services_select_the_clusters_terraform_names():
     assert set(name) == set(tf)
     assert specs["elasticsearch"] == {"elasticsearch.k8s.elastic.co/cluster-name": name["elasticsearch.tf"]}
     assert specs["postgres"]["externalName"].startswith(name["postgres.tf"] + "-rw.")   # CNPG's primary Service
+    # `kafka`: Terraform's, not the app's: SeaweedFS (Terraform) needs the name before Argo CD deploys the app (on a
+    # fresh cluster its filer crash-looped on "lookup kafka: no such host" and the install timed out, 2026-11-18)
     kafka = yaml.safe_load((ROOT / "deploy/terraform/charts/kafka/values.yaml").read_text())["name"]
-    assert specs["kafka"]["externalName"].startswith(kafka + "-kafka-bootstrap.")       # Strimzi's bootstrap
+    kafka_tf = (ROOT / "deploy/terraform/kafka.tf").read_text()
+    assert re.search(r'external_name\s*=\s*"' + kafka + r'-kafka-bootstrap\.', kafka_tf)   # Strimzi's bootstrap
+    deleted = [yaml.safe_load(p["patch"]) for p in overlay["patches"] if "$patch: delete" in p["patch"]]
+    assert "kafka" not in specs and any(d["kind"] == "Service" and d["metadata"]["name"] == "kafka" for d in deleted)
+    assert "kubernetes_service_v1.kafka" in (ROOT / "deploy/terraform/seaweedfs.tf").read_text()
 
 
 def test_ci_jobs_run_only_on_labels_the_isolated_runner_offers():
@@ -854,18 +860,27 @@ def test_on_kind_argo_cd_may_only_touch_the_apps_namespaces_and_nothing_cluster_
 
 def test_on_kind_the_setup_jobs_are_argo_hooks_migrate_before_the_rollout():
     # a Job deletes itself after a while (ttl): as a plain resource auto-sync would recreate it for ever; as a hook it
-    # runs on each sync. Migrations before new code rolls out (invariant 16); storage and the index once it's there
+    # runs on each sync. In the Sync phase, in waves: what the Jobs need first (wave 0: their service accounts,
+    # ConfigMaps, Services, policies), then the hooks (wave 1: Argo waits for them), then every workload (wave 2):
+    # migrations before new code rolls out (invariant 16). Not PreSync: that runs before anything is applied, and on a
+    # fresh cluster the Jobs waited for service accounts that only the sync makes (2026-11-18)
     overlay = yaml.safe_load((ROOT / "deploy/k8s/overlays/kind/kustomization.yaml").read_text())
-    hooks = {}
+    hooks, waves = {}, {}
     for p in overlay["patches"]:
         t = p.get("target", {})
-        if t.get("kind") == "Job" and "argocd.argoproj.io" in p["patch"]:
+        if t.get("kind") == "Job" and "argocd.argoproj.io/hook" in p["patch"]:
             for name in t["name"].strip("^$()").split("|"):
                 hooks[name] = p["patch"]
+        elif (t.get("kind") in ("Deployment", "StatefulSet", "CronJob") and "name" not in t
+              and "sync-wave" in p["patch"]):
+            waves[t["kind"]] = p["patch"]
     assert set(hooks) == {"migrate", "db-login", "init-buckets", "init-es"}
     for name, patch in hooks.items():
-        phase = "PreSync" if name in {"migrate", "db-login"} else "Sync"
-        assert f"hook: {phase}" in patch and "hook-delete-policy: BeforeHookCreation" in patch, name
+        assert "hook: Sync" in patch and "hook-delete-policy: BeforeHookCreation" in patch, name
+        assert 'sync-wave: "1"' in patch, name
+    assert set(waves) == {"Deployment", "StatefulSet", "CronJob"}
+    assert all('argocd.argoproj.io/sync-wave: "2"' in patch for patch in waves.values())
+    assert "hook: PreSync" not in (ROOT / "deploy/k8s/overlays/kind/kustomization.yaml").read_text()
 
 
 def test_kind_up_deploys_by_a_write_back_commit_to_lab_with_the_image_digests():
@@ -1001,3 +1016,14 @@ def test_on_kind_the_edge_limits_each_address_before_the_api_does():
     traffic = (ROOT / "deploy/terraform/kind-traffic.py").read_text()
     pauses = [float(p) for p in re.findall(r'\("[a-z.]+", "/[^"]*", (?:True|False), ([0-9.]+)\)', traffic)]
     assert pauses and sum(2 / p for p in pauses) < mw["edge-ratelimit"]["rateLimit"]["average"]
+
+
+def test_on_kind_each_postgres_cluster_archives_under_its_own_generation():
+    # Barman refuses to archive into another cluster's history ("Expected empty archive"): a cluster built fresh or
+    # restored writes under a new server name, the old ones stay restorable (CNPG's practice; 2026-11-18's rebuild)
+    import re
+    pg = (ROOT / "deploy/terraform/postgres.tf").read_text()
+    assert re.search(r'serverName\s*=\s*"giodat-pg-\$\{var\.pg_backup_generation\}"', pg)
+    assert 'variable "pg_backup_generation"' in (ROOT / "deploy/terraform/variables.tf").read_text()
+    drill = (ROOT / "deploy/terraform/kind-restore-drill.sh").read_text()
+    assert "serverName: giodat-pg}" not in drill and "serverName: $server" in drill   # the live cluster's, read

@@ -172,15 +172,29 @@ patches:
   - target: {kind: CronJob, name: "^(dlq-replay|orphan-sweep)$"}
     patch: |-
       - {op: replace, path: /spec/jobTemplate/spec/template/spec/containers/0/imagePullPolicy, value: Always}
-  # Argo CD hooks (argocd.tf): run on each sync, the previous run deleted first; as plain resources the Jobs' ttl would
-  # make auto-sync recreate them for ever. Migrations and the login before the new pods (invariant 16: a failed
-  # migration stops the rollout); storage and the index during the sync, once Argo has started what they need
-  - target: {kind: Job, name: "^(migrate|db-login)$"}
+  # Argo CD's order (argocd.tf), all in the Sync phase: what the setup Jobs need first (wave 0: their service accounts,
+  # ConfigMaps, Services, policies), then the Jobs as hooks (wave 1: run on every sync, the previous run deleted first;
+  # Argo waits for them), then every workload (wave 2). So migrations and the login run before the new pods (invariant
+  # 16: a failed migration stops the rollout); storage and the index are set up before anything uses them. Not
+  # PreSync: that runs before anything is applied, and on a fresh cluster the Jobs waited for their accounts.
+  - target: {kind: Job, name: "^(migrate|db-login|init-buckets|init-es)$"}
     patch: |-
-      - {op: add, path: /metadata/annotations, value: {argocd.argoproj.io/hook: PreSync, argocd.argoproj.io/hook-delete-policy: BeforeHookCreation}}
-  - target: {kind: Job, name: "^(init-buckets|init-es)$"}
+      - {op: add, path: /metadata/annotations, value: {argocd.argoproj.io/hook: Sync, argocd.argoproj.io/sync-wave: "1", argocd.argoproj.io/hook-delete-policy: BeforeHookCreation}}
+  - target: {kind: Deployment}
     patch: |-
-      - {op: add, path: /metadata/annotations, value: {argocd.argoproj.io/hook: Sync, argocd.argoproj.io/hook-delete-policy: BeforeHookCreation}}
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: every-deployment, annotations: {argocd.argoproj.io/sync-wave: "2"}}
+  - target: {kind: StatefulSet}
+    patch: |-
+      apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: {name: every-statefulset, annotations: {argocd.argoproj.io/sync-wave: "2"}}
+  - target: {kind: CronJob}
+    patch: |-
+      apiVersion: batch/v1
+      kind: CronJob
+      metadata: {name: every-cronjob, annotations: {argocd.argoproj.io/sync-wave: "2"}}
   # the accounts of the base's workloads this layer replaces (operators and charts bring their own)
   - patch: |-
       $patch: delete
@@ -388,9 +402,12 @@ patches:
       apiVersion: apps/v1
       kind: StatefulSet
       metadata: {name: kafka, namespace: giodat}
-  - target: {kind: Service, name: kafka}
-    patch: |-
-      - {op: replace, path: /spec, value: {type: ExternalName, externalName: giodat-kafka-bootstrap.giodat.svc.cluster.local}}
+  # `kafka` is Terraform's (kafka.tf: SeaweedFS needs it before the app exists)
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Service
+      metadata: {name: kafka, namespace: giodat}
   - patch: |-
       $patch: delete
       apiVersion: batch/v1

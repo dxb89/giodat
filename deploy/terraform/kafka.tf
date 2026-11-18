@@ -1,5 +1,5 @@
-# Kafka through the Strimzi operator (DESIGN_LOG 35, 41). The kind overlay deletes the base's StatefulSet and makes its
-# `kafka` Service a name for Strimzi's bootstrap Service. Every client logs in on 9093 (SCRAM over TLS, its own
+# Kafka through the Strimzi operator (DESIGN_LOG 35, 41). The kind overlay deletes the base's StatefulSet and its
+# `kafka` Service; Terraform makes `kafka` a name for Strimzi's bootstrap Service (below). Every client logs in on 9093 (SCRAM over TLS, its own
 # KafkaUser); 9092 is SeaweedFS's alone. Topics are KafkaTopic resources (the overlay drops the init-topics Job).
 
 resource "helm_release" "strimzi_operator" {
@@ -25,4 +25,18 @@ resource "helm_release" "kafka" {
   values     = [yamlencode({ for k, v in jsondecode(file("${path.module}/../../kafka/access.json")) : k => v if k != "_" })]
   timeout    = 900                             # a first install's ACL hook waits for Kafka and its admin user
   depends_on = [helm_release.strimzi_operator] # its CRDs first
+}
+
+# `kafka`, the name every client uses (compose's), for Strimzi's bootstrap Service. Terraform's, not the app's: SeaweedFS
+# (seaweedfs.tf) sends its filer's events here and needs the name before Argo CD deploys the app (on a fresh cluster
+# the filer crash-looped on "no such host" and its install timed out, 2026-11-18). The overlay deletes the base's.
+resource "kubernetes_service_v1" "kafka" {
+  metadata {
+    name      = "kafka"
+    namespace = kubernetes_namespace_v1.giodat.metadata[0].name
+  }
+  spec {
+    type          = "ExternalName"
+    external_name = "giodat-kafka-bootstrap.giodat.svc.cluster.local"
+  }
 }

@@ -77,6 +77,20 @@ new index, swap, delete the old one (`curl -u giodat-admin -X DELETE localhost:9
   gitea kind gitea-server-1`; `make kind-up` does it).
 - A Service doesn't answer while its pods are ready: kube-proxy's log (`kubectl -n kube-system logs -l
   k8s-app=kube-proxy`). "Message too long" means it runs in iptables mode: `make kind-up` switches it to nftables.
+- A sync stuck "waiting for completion of hook …" (a hook Job that can never succeed): end the operation first.
+  Patching the Application's status doesn't (the controller rewrites it), and deleting the hook Jobs hangs on Argo's
+  finalizer while the operation waits on them. Terminate it through Argo's API (what `argocd app terminate-op` does):
+  ```bash
+  kubectl -n argocd port-forward svc/argocd-server 8090:80 &
+  TOK=$(kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d \
+    | python3 -c 'import json,sys; print(json.dumps({"username": "admin", "password": sys.stdin.read()}))' \
+    | curl -s -X POST localhost:8090/api/v1/session -H 'Content-Type: application/json' -d @- \
+    | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+  curl -X DELETE -H 'Content-Type: application/json' -H "Authorization: Bearer $TOK" \
+    localhost:8090/api/v1/applications/giodat/operation        # 200; the phase becomes Failed, "Operation terminated"
+  kill %1; unset TOK
+  ```
+  Then fix the cause, delete the hook Jobs if they're left, and `make kind-up`.
 - To change something by hand for a test, pause auto-sync first (`kubectl -n argocd patch application giodat
   --type=json -p '[{"op":"remove","path":"/spec/syncPolicy/automated"}]'`); `make kind-up` turns it back on
   (Terraform doesn't notice the change), or `kubectl -n argocd patch application giodat --type=merge -p
@@ -146,12 +160,18 @@ spec:
     - name: origin
       plugin:                           # the Barman Cloud plugin, from the ObjectStore the backups use
         name: barman-cloud.cloudnative-pg.io
-        parameters: {barmanObjectName: giodat-pg-backups, serverName: giodat-pg}
+        parameters: {barmanObjectName: giodat-pg-backups, serverName: giodat-pg-2}   # the generation to restore
 YAML
 # compare with the live cluster, then remove the drill: kubectl -n giodat delete cluster.postgresql.cnpg.io giodat-pg-drill
 # a row written just before the drill is there only once its WAL segment is archived (up to ~2 min): wait for it in
-# s3://pg-backups/giodat-pg/giodat-pg/wals/ first
+# s3://pg-backups/giodat-pg/giodat-pg-<generation>/wals/ first
 ```
+
+**Every cluster archives under its own generation** (`pg_backup_generation`, deploy/terraform/variables.tf:
+`giodat-pg-<n>`; generation 1, until 2026-11-18, was plain `giodat-pg`). After a restore, or after building the
+cluster fresh, bump it before the new cluster archives: Barman refuses to write into another cluster's history
+("Expected empty archive" in the backup sidecar's log, `PostgresWalArchivingFailing` fires). The older generations
+stay in the store, restorable by their names.
 
 A base backup can only be restored if every WAL segment from its start was archived: "WAL file ... does not exist"
 means it began before archiving worked (on the lab, the first segments after enabling backups were lost while the

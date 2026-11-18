@@ -71,7 +71,8 @@ resource "helm_release" "postgres" {
       plugins = [{ # the WAL archiver: the plugin, into the ObjectStore the chart makes from `backups`
         name          = "barman-cloud.cloudnative-pg.io"
         isWALArchiver = true
-        parameters    = { barmanObjectName = "giodat-pg-backups" }
+        # its own folder per cluster generation (variables.tf): never another cluster's history
+        parameters = { barmanObjectName = "giodat-pg-backups", serverName = "giodat-pg-${var.pg_backup_generation}" }
       }]
       resources = { requests = { cpu = "100m", memory = "256Mi" }, limits = { memory = "1Gi" } }
     }

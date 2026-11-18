@@ -18,6 +18,8 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 primary=$(k get cluster giodat-pg -o jsonpath='{.status.currentPrimary}') || exit 1
 image=$(k get cluster giodat-pg -o jsonpath='{.spec.imageName}') || exit 1
+# the live cluster's folder in the store (its generation: variables.tf pg_backup_generation)
+server=$(k get cluster giodat-pg -o jsonpath='{.spec.plugins[0].parameters.serverName}') && [ -n "$server" ] || exit 1
 before=$(q "$primary" "$counts") || exit 1
 # the latest changes into a segment of their own, then wait until the archiver has stored it outside the cluster
 seg=$(q "$primary" "select pg_walfile_name(pg_switch_wal())") || exit 1
@@ -54,7 +56,7 @@ spec:
     - name: origin
       plugin:
         name: barman-cloud.cloudnative-pg.io
-        parameters: {barmanObjectName: giodat-pg-backups, serverName: giodat-pg}
+        parameters: {barmanObjectName: giodat-pg-backups, serverName: $server}
 YAML
 start=$(date +%s)
 k wait --for=condition=Ready "cluster/$drill" --timeout=900s >/dev/null || { echo "the drill cluster never became ready" >&2; exit 1; }

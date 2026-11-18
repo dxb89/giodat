@@ -5,10 +5,12 @@ order. Each one says what it does, the commands, and how to check it worked befo
 why it's built that way: `README.md` in this folder and `docs/DESIGN_LOG.md`. Recovering from an outage:
 `docs/RUNBOOK.md`.
 
-> **How current this is.** Every command here is what the repo's scripts do today (2026-11-18). The whole path
-> from an empty machine was last walked on 2026-11-11, before the lab registry, Argo CD and the edge's HTTPS were
-> added. Their pieces have been applied to the running lab many times since, but not from zero. If a step fails,
-> look in "When something goes wrong" at the end, then the RUNBOOK.
+> **How current this is.** Parts 6 and 8-11 were walked on 2026-11-18 by deleting the lab's cluster and building it
+> again from this guide (the outside services, Terraform's state and Gitea kept): it found four things, all fixed
+> here and in the repo (the seed pod's chmod, SeaweedFS needing the `kafka` name before the app existed, the setup
+> Jobs waiting for accounts the sync hadn't made, Postgres's backups needing a new generation). Parts 1-5 and 7 on
+> an empty machine (a new OpenBao, a new state) were last walked on 2026-11-11. If a step fails, look in "When
+> something goes wrong" at the end, then the RUNBOOK.
 
 Conventions: `$` lines run as your normal user. Lines with `sudo` are the only ones that change the system. The repo
 is cloned at `~/Documents/giodat` (any path works; use yours wherever this guide writes it).
@@ -428,13 +430,13 @@ YAML
 kubectl -n giodat wait --for=condition=Ready pod/seed --timeout=300s
 kubectl -n giodat exec -i seed -- tar -C /models -xf - < /tmp/models.tar
 kubectl -n giodat exec -i seed -- tar -C /clamav -xf - < /tmp/clamav.tar
-kubectl -n giodat exec seed -- chmod -R a+rwX /models /clamav
+kubectl -n giodat exec seed -- find /models /clamav -mindepth 1 -exec chmod a+rwX {} +   # the contents: their pods run as other users
 kubectl -n giodat delete pod seed
 rm /tmp/models.tar /tmp/clamav.tar
 ```
 
 (The seed pod runs non-root because the namespace enforces Pod Security `restricted`. kind's new volumes are
-world-writable, so it can write them.)
+world-writable, so it can write them; their top folders stay root's, so only what's inside gets the chmod.)
 
 ### Check Part 9
 
@@ -488,7 +490,9 @@ make kind-e2e                      # API (31), web app (13) and admin consoles (
 make kind-rollout-check            # the APIs and web apps restart under traffic: 0 failed requests
 ```
 
-Wait until the nodes are quiet before running the suites right after a `kind-up`
+On a cluster that was just built, the first run can fail a few browser tests (an ask waits for the local model's
+first, cold answer; storage is still settling): run `make kind-e2e` again before looking further (2026-11-18: 3
+failed on the first run, all 13 passed on the second). Wait until the nodes are quiet before running the suites right after a `kind-up`
 (`kubectl top nodes`: under ~60% CPU). Tests that ask the local model or wait for indexing fail on time limits while
 the post-deploy restarts still use the CPU.
 
@@ -502,13 +506,14 @@ the post-deploy restarts still use the CPU.
 them through port-forwards, as the tests do:
 
 ```bash
-for f in api:8000:8000 web:3001:3001 admin-web:3000:3000 seaweedfs-s3:8333:8333 files-proxy:8334:8334; do
+for f in api:8000:8000 web:3001:3001 admin-web:3000:3000 operator-web:3002:3000 seaweedfs-s3:8333:8333 files-proxy:8334:8334; do
   IFS=: read -r s l r <<IN
 $f
 IN
   kubectl -n giodat port-forward "svc/$s" "$l:$r" >/dev/null 2>&1 &
 done
-# then http://localhost:3001 (the user app, dev login) and http://localhost:3000 (the tenant console);
+# then http://localhost:3001 (the user app, dev login), http://localhost:3000 (the tenant console) and
+# http://localhost:3002 (the operator console: it reaches api-internal inside the cluster, which needs no forward);
 # stop them with: kill $(jobs -p)
 ```
 
@@ -549,6 +554,9 @@ on kind refuses new shards below 10 GB free and blocks writes below 3 GB (its wa
 | `terraform plan` fails with "no matches for kind" on a new cluster | an operator's CRDs aren't there yet: Part 8's targeted apply first |
 | `terraform` can't reach the state, or "permission denied" from OpenBao | run `deploy/tfstate/setup.sh` / `deploy/openbao/setup.sh` (after a reboot both are needed), then source the env files |
 | "unable to create session key: disk quota exceeded" when containers start | the kernel key quota (Part 1.4); with compose and kind both up, `docker compose stop` |
+| `make kind-up`: "Helm release error … context deadline exceeded" on its first run | images still downloading (`kubectl get pods -A`: ContainerCreating, events "Pulling"): wait until they're pulled, then `make kind-up` again |
+| `make kind-up`: "installation failed … cannot re-use a name that is still in use" | an earlier install of that release timed out: Helm kept it, Terraform didn't. On a new cluster (nothing in it yet): `helm -n <namespace> uninstall <release>`, then `make kind-up` again |
+| The backup sidecar logs "Expected empty archive" (PostgresWalArchivingFailing) | the cluster was rebuilt or restored: bump `pg_backup_generation` (variables.tf), `make kind-up` (RUNBOOK "Postgres lost") |
 | `make kind-up` waits 15 minutes on Argo CD | `kubectl -n argocd get application giodat -o yaml` (`status.conditions`, `operationState.message`); RUNBOOK "Kind: Argo CD doesn't sync" |
 | A Service doesn't answer while its pods are ready | kube-proxy's log; RUNBOOK (the same entry) |
 | Elasticsearch yellow, a replica unassigned | RUNBOOK "Kind: Elasticsearch stays yellow" |

@@ -15,6 +15,26 @@ reboot: its "Daily use" (OpenBao must be unsealed before any kind work). Last ve
 **Pushing:** `main` only by the user; `make kind-up` pushes `lab` (the user's standing OK). The Gitea runner on this
 machine is stopped (the user's choice); CI waits for the isolated runner VM (`deploy/ci-runner`), so pushed runs queue.
 
+**Next task (the user, 2026-11-18): Next.js 16**, not started. Both web apps run Next 15.5.28, which bundles
+PostCSS 8.4.31: `npm audit --omit=dev` reports four PostCSS advisories (high: `</style>` XSS, source-map file reads)
+and Next (moderate) through it; build-time only, on our own CSS, so not exploitable here; the only fix is Next 16
+(16.4.6). Touches: `middleware.ts` becomes `proxy.ts` (Node runtime by default: invariant 15), async-only request
+APIs, caching defaults, the ESLint config, next-auth v5 beta's support for 16 (check first). Proof: `make web-test`,
+`make kind-e2e`, `make kind-oidc-refresh-check` (sign-in), the dependency scan clean.
+
+**The fresh-cluster walk (2026-11-18):** the lab's cluster deleted and built again by `deploy/terraform/SETUP.md`
+Parts 6, 8-11 (OpenBao, the state, Gitea and the backups store kept). Found and fixed: the seed pod's chmod on the
+volumes' root-owned folders; SeaweedFS (Terraform) waiting for the `kafka` name that only the app (Argo) made: the
+alias is Terraform's now; the setup Jobs as PreSync hooks waiting for their service accounts, which the sync makes:
+now Sync hooks in wave 1 between what they need (wave 0) and every workload (wave 2), migrations still first; a timed
+out first install left a Helm release Terraform didn't know (`helm uninstall`, then again: SETUP's troubleshooting);
+Postgres refused to archive into the old cluster's history: each cluster generation archives under its own name now
+(`pg_backup_generation`, 2 since), the old one restorable. A stuck Argo operation needs its API's terminate call
+(RUNBOOK). After the fixes: Argo synced healthy, `/readyz` ok through the edge, `make kind-e2e` 31, 13, 6 (13 on the
+second run: the first failed 3 while the local model and storage warmed up); generation 2's first base backup, then
+`make kind-restore-drill` from it (every row, 100 s); `make kind-load-probe` HELD (357 fast 429s; the edge 679 of
+1,200); `make kind-rollout-check` 1,590 answered, 0 failed.
+
 ## Kind closer to production (2026-11-12 to 2026-11-18)
 
 The user's request: make the kind lab resemble production so it's useful as the dev stack. Each item its own

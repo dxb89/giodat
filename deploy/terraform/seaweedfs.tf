@@ -55,5 +55,5 @@ resource "helm_release" "seaweedfs" {
       annotations = { "reloader.stakater.com/auto" = "true" }
     })
   })]
-  depends_on = [helm_release.secrets, helm_release.kafka]
+  depends_on = [helm_release.secrets, helm_release.kafka, kubernetes_service_v1.kafka] # the filer's events go to `kafka`
 }

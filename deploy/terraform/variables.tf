@@ -37,3 +37,14 @@ variable "sso" {
   type        = bool
   default     = false
 }
+
+variable "pg_backup_generation" {
+  description = <<-EOT
+    The Postgres cluster's generation in the backups store: it archives as giodat-pg-<this> (postgres.tf). Bump it
+    whenever the cluster is built fresh or restored from backups: Barman refuses to write into another cluster's
+    history ("Expected empty archive"; PostgresWalArchivingFailing fires). The old generations stay restorable.
+    Generation 1 (until 2026-11-18) archived as plain giodat-pg.
+  EOT
+  type        = number
+  default     = 2
+}
