@@ -346,8 +346,10 @@ version); there is no "unlimited" value.
   CI's `e2e.yml`.
 - **Disk on the dev VM** (2026-11-18: 58 GB free of 295, 80%): the kind nodes keep every image they replaced (first
   `kind load`'s records, since the registry the old digests: 17-21 GB per node) and Docker 29's builds leave cache and
-  dangling images; `make kind-up` cleans all three each run since e383cb7 (32 GB freed). The rest of the disk is
-  outside the lab (the user's to free).
+  dangling images; `make kind-up` cleans all three each run since e383cb7 (32 GB freed). 2026-11-18, later: 11 GB more
+  (67 GB free, 77%), nothing that needs a rebuild or a download: host-Docker copies of kind's platform images (the
+  nodes pull through the lab's caches), the old `search-dev-*` images, `clamav:stable`, minikube's cache. The rest
+  of the disk is outside the lab (the user's to free).
 - **Search quality:** `make search-eval` (12 docs EN/DE, 22 queries). Baseline 2026-11-03, hit@1 keyword 55% / vector
   86% / hybrid 82%; cross-lingual 0 / 50 / 50%. Open: hybrid trails vector alone (RRF gives a wrong keyword match
   equal weight), and "Wie viele Urlaubstage habe ich?" misses the English leave policy in every mode. Grow the
