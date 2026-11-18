@@ -1,4 +1,4 @@
-.PHONY: kind-up kind-e2e kind-load-ingest kind-oidc-refresh-check kind-rollout-check kind-restore-drill kind-upgrade-drill up down test test-fast lint typecheck check e2e search-eval load-ingest load-probe oidc-refresh-check ollama-seed logs web-test web-e2e admin-e2e alerts-test lock migrate
+.PHONY: kind-up kind-e2e kind-load-ingest kind-oidc-refresh-check kind-rollout-check kind-restore-drill kind-upgrade-drill kind-load-probe up down test test-fast lint typecheck check e2e search-eval load-ingest load-probe oidc-refresh-check ollama-seed logs web-test web-e2e admin-e2e alerts-test lock migrate
 kind-up:       # the dev stack (kind, DESIGN_LOG 56): build, push to the lab registry, clean, apply (asks; AUTO_APPROVE=1
                # doesn't), push this tree as `lab` and wait for Argo CD's sync (deploy/terraform/SETUP.md: a new machine)
 	deploy/terraform/kind-up.sh
@@ -12,6 +12,8 @@ kind-rollout-check:  # the APIs and web apps restart under traffic through the i
 	deploy/terraform/kind-rollout-check.sh
 kind-restore-drill:  # Postgres restored from the backups outside the cluster into a new cluster, its rows compared
 	deploy/terraform/kind-restore-drill.sh
+kind-load-probe:  # the overload probe through the edge (HTTPS, Traefik, both API replicas): 429/503 fast, never 500; ~3 min
+	deploy/terraform/kind-load-probe.sh
 kind-upgrade-drill:  # back to the previous release's images (PREVIOUS=<ref>, default Gitea's main), then this tree, under traffic
 	PREVIOUS=$(PREVIOUS) deploy/terraform/kind-upgrade-drill.sh
 up: lock       # compose: the second stack (its own features, CI, before a release)

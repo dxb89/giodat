@@ -27,7 +27,10 @@ BUDGET_S = {"search": 10.0, "ask": float(os.environ.get("LLM_TIMEOUT_S") or "30"
 # compare, this absolute line holds
 REJECT_P95_S = 2.0
 BURSTS = [  # (endpoint, users, requests, parallel connections)
-    ("search", 5, 400, 64),
+    # search: 2 users, 32 connections each, past the per-user burst of 30: the limiter must answer the rest at once,
+    # however fast the stack is. 5 users (13 each) overloaded compose but not kind: there each search took 8-10 s, so
+    # a user's bucket refilled faster than it was spent and the burst only made answers slow (2026-11-18)
+    ("search", 2, 400, 64),
     ("ask", 3, 60, 30),
 ]
 DOCS = {

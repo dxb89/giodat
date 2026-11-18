@@ -327,7 +327,7 @@ def create_app(container: Container) -> FastAPI:
         return JSONResponse({"error": "internal", "message": "internal server error"}, status_code=500)
 
     @app.get("/healthz", tags=["ops"], summary="Liveness: the process is up (restart it if not)")
-    def healthz():
+    async def healthz():  # on the event loop, not a worker thread: answers while every thread is on slow work
         return {"ok": True}
 
     @app.get("/readyz", tags=["ops"], summary="Readiness: can this instance serve traffic?")

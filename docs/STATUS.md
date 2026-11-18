@@ -163,6 +163,15 @@ Behaviour under overload (2026-11-07, `make load-probe`): 400 searches from 5 us
 186 x 200 and 214 x 429 (96 by the per-user or per-tenant limit, 118 by the per-IP limit), slowest 1.44 s, 429s at p95 0.59 s; 60
 questions from 3 users over 30 connections answered 15 x 200 (5 per user, as configured) and 45 x 429 by the per-user or
 per-tenant limit, p95 0.29 s; every 429 with Retry-After, no timeout, no 500; `/readyz` ok and a fresh user served afterwards.
+On kind (2026-11-18): the probe first broke the API instead: 64 connections through a port-forward pin one pod,
+its `/healthz` queued behind the busy worker threads, the 5 s liveness check failed and the kubelet restarted a pod
+that was only busy (72 connection errors, the ask part never ran). `/healthz` now answers on the event loop (a unit
+test fills every worker thread). Then the search burst never reached a user's limit: kind's searches took 8-10 s
+under load, so each user's bucket refilled faster than it was spent (5 users, 13 connections each); the burst now
+puts 32 connections on each of 2 users, past the burst of 30. Through the edge (`make kind-load-probe`: HTTPS,
+Traefik, both API replicas): HELD, 310 fast 429s (search 135 x 200 at p95 7.2 s, 265 x 429; ask 2 answered, 13
+quoted while the model was busy, 45 x 429), no restart, recovered. Through the port-forward (one pod): one search at
+10.03 s against the 10 s budget, a measure of one pod, not what users meet.
 Capacity numbers and a soak run wait for a production-like environment.
 Behaviour under load (2026-11-06, `make load-ingest`): 600 files (6.2 MB) from 40 users of one tenant, uploaded in
 111 s; the backlog drained in 808 s, over STUCK_AFTER_S x MAX_STAGE_ATTEMPTS (300 s with the scaled-down

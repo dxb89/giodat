@@ -134,7 +134,7 @@ Request bodies are JSON only (file bytes go to storage directly) and at most 1 M
 
 | Endpoint | Meaning | Use for |
 |---|---|---|
-| `GET /healthz` | the process is up | liveness probe (restart when failing) |
+| `GET /healthz` | the process is up; answered on the event loop, so it answers while every worker thread is busy (an overloaded instance stays alive) | liveness probe (restart when failing) |
 | `GET /readyz` | this instance can serve traffic; per-dependency status | readiness probe / load balancer health check |
 
 `/readyz` checks Postgres, Elasticsearch, Kafka, object storage and Redis (when it's the rate-limit backend). The checks run in parallel with a timeout (`READY_TIMEOUT_S`, 1 s), and results are cached for `READY_CACHE_S` (2 s) so frequent probes don't load the dependencies.

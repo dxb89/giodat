@@ -965,3 +965,14 @@ def test_kind_up_removes_the_images_no_container_uses_from_the_nodes():
     # can't empty. Images a pod needs later come back from the lab registry or the pull-through caches (no internet)
     up = (ROOT / "deploy/terraform/kind-up.sh").read_text()
     assert "crictl rmi --prune" in up and "import-" not in up        # the old `kind load` recipe went with it
+
+
+def test_on_kind_the_overload_probe_runs_through_the_edge_too():
+    # `make kind-e2e ARGS=load-probe` goes through a port-forward: one API pod, no Traefik. The edge variant meets the
+    # overload as users do: HTTPS through Traefik to both replicas, the lab CA verified, the same probe
+    probe = (ROOT / "deploy/terraform/kind-load-probe.sh").read_text()
+    assert "E2E_API_URL=https://api.giodat.test:8088" in probe and "REQUESTS_CA_BUNDLE=" in probe
+    assert 'runpy.run_path("tests/e2e/load_probe.py"' in probe
+    # the setup's uploads go to storage's port-forward: it must answer first (a race lost on a busy machine)
+    assert probe.index("until curl -s -o /dev/null localhost:8333") < probe.index("runpy.run_path")
+    assert "kind-load-probe:" in (ROOT / "Makefile").read_text()

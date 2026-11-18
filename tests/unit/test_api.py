@@ -19,6 +19,45 @@ def test_health(api):
     assert api.get("/healthz").json() == {"ok": True}
 
 
+def test_liveness_answers_while_every_api_thread_is_busy(c):
+    # an overloaded API (every worker thread on a slow search) must still answer /healthz: queued behind the work, the
+    # kubelet's liveness check timed out and restarted a pod that was only busy (the load probe on kind, 2026-11-18),
+    # which makes an overload worse. /readyz may wait: going unready under load is how a pod sheds traffic
+    import asyncio
+    import threading
+
+    import anyio
+    import anyio.to_thread
+    app = create_app(c)
+    release = threading.Event()
+
+    sent: dict[str, int] = {}
+
+    async def scenario() -> None:
+        anyio.to_thread.current_default_thread_limiter().total_tokens = 1   # API_THREADS=1, all of it taken below
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(anyio.to_thread.run_sync, release.wait)
+            await anyio.sleep(0.05)
+
+            async def receive():
+                return {"type": "http.request", "body": b"", "more_body": False}
+
+            async def send(message):
+                if message["type"] == "http.response.start":
+                    sent["status"] = message["status"]
+            scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "GET",
+                     "scheme": "http", "path": "/healthz", "raw_path": b"/healthz", "root_path": "",
+                     "query_string": b"", "server": ("test", 80), "client": ("127.0.0.1", 1), "headers": []}
+            try:
+                with anyio.fail_after(2):
+                    await app(scope, receive, send)
+            finally:
+                release.set()
+
+    asyncio.run(scenario())
+    assert sent["status"] == 200
+
+
 @pytest.mark.parametrize("headers", [{"X-User-Id": "", "X-Tenant-Id": ""},
                                      {"X-User-Id": "a b", "X-Tenant-Id": "acme"},
                                      {"X-User-Id": "alice", "X-Tenant-Id": "x" * 65}])
