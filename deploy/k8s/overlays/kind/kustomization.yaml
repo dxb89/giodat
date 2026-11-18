@@ -170,6 +170,15 @@ patches:
   - target: {kind: CronJob, name: "^(dlq-replay|orphan-sweep)$"}
     patch: |-
       - {op: replace, path: /spec/jobTemplate/spec/template/spec/containers/0/imagePullPolicy, value: Always}
+  # Argo CD hooks (argocd.tf): run on each sync, the previous run deleted first; as plain resources the Jobs' ttl would
+  # make auto-sync recreate them for ever. Migrations and the login before the new pods (invariant 16: a failed
+  # migration stops the rollout); storage and the index during the sync, once Argo has started what they need
+  - target: {kind: Job, name: "^(migrate|db-login)$"}
+    patch: |-
+      - {op: add, path: /metadata/annotations, value: {argocd.argoproj.io/hook: PreSync, argocd.argoproj.io/hook-delete-policy: BeforeHookCreation}}
+  - target: {kind: Job, name: "^(init-buckets|init-es)$"}
+    patch: |-
+      - {op: add, path: /metadata/annotations, value: {argocd.argoproj.io/hook: Sync, argocd.argoproj.io/hook-delete-policy: BeforeHookCreation}}
   # the accounts of the base's workloads this layer replaces (operators and charts bring their own)
   - patch: |-
       $patch: delete

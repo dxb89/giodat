@@ -43,20 +43,10 @@ resource "helm_release" "traefik" {
     # entrypoint; plain HTTP isn't exposed (a second mapping, for an HTTP-to-HTTPS redirect, needs a new cluster)
     ports        = { web = { expose = { default = false } }, websecure = { nodePort = 30080, expose = { default = true } } }
     ingressClass = { enabled = true, isDefaultClass = false, name = "traefik" }
+    # the Ingress's status says where it's reached (a cloud load balancer writes its address there): Argo CD counts an
+    # Ingress without one as never ready. A NodePort Service has none to publish: this machine's, which kind maps
+    providers = { kubernetesIngress = { publishedService = { enabled = false }, ingressEndpoint = { ip = "127.0.0.1" } } }
   })]
-}
-
-# The app: deploy/k8s/overlays/kind (the base, minus what this layer owns). The generators read the repo's own config
-# files outside that directory, hence the load restrictor (the same flag as `kubectl kustomize` in deploy/k8s).
-data "kustomization_build" "app" {
-  path = "${path.module}/../k8s/overlays/kind"
-  kustomize_options { load_restrictor = "none" }
-}
-
-# The provider's documented order: namespaces and CRDs first, then everything, then webhooks. No Secret comes this
-# way: Terraform owns them all (tests/unit/test_deploy_config.py), so none shows unmasked in a plan.
-locals {
-  app = data.kustomization_build.app
 }
 
 # the namespace's `default` account (every namespace has one): mounts no API token, for any pod that names no account
@@ -66,26 +56,17 @@ resource "kubernetes_default_service_account_v1" "giodat" {
   automount_service_account_token = false
 }
 
-resource "kustomization_resource" "p0" {
-  for_each = local.app.ids_prio[0]
-  manifest = local.app.manifests[each.value]
-  depends_on = [helm_release.secrets, helm_release.elasticsearch, helm_release.postgres, helm_release.kafka, helm_release.valkey,
-    helm_release.monitoring,       # the overlay's PodMonitors need its CRDs
-    kubernetes_config_map_v1.llm,  # the APIs read it (envFrom, not optional)
-    kubernetes_manifest.llm_keys,  # and its key, synced first (llm.tf)
-    kubernetes_config_map_v1.auth, # how each app signs people in (auth.tf)
-    kubernetes_manifest.oidc_clients,
-  kubernetes_manifest.edge_issuer] # the Ingress asks it for its certificate
+# The app is Argo CD's since 2026-11-18 (argocd.tf): Terraform forgets what it applied, leaving it running for Argo
+# to adopt (remove these blocks and the kustomization provider once every state has been applied past them)
+removed {
+  from = kustomization_resource.p0
+  lifecycle { destroy = false }
 }
-
-resource "kustomization_resource" "p1" {
-  for_each   = local.app.ids_prio[1]
-  manifest   = local.app.manifests[each.value]
-  depends_on = [kustomization_resource.p0]
+removed {
+  from = kustomization_resource.p1
+  lifecycle { destroy = false }
 }
-
-resource "kustomization_resource" "p2" {
-  for_each   = local.app.ids_prio[2]
-  manifest   = local.app.manifests[each.value]
-  depends_on = [kustomization_resource.p1]
+removed {
+  from = kustomization_resource.p2
+  lifecycle { destroy = false }
 }

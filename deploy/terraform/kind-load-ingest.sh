@@ -12,6 +12,9 @@ tmp=$(mktemp -d)
 pids=""
 # the original, before anything changes: without it there is nothing to restore, so nothing is touched
 k get configmap app-config -o json > "$tmp/app-config.json" || { rm -rf "$tmp"; exit 1; }
+# app-config is Argo CD's (argocd.tf): its self-heal would undo the run's settings, so auto-sync pauses for the run
+argo() { kubectl --context kind-lab -n argocd "$@"; }
+argo get application giodat -o jsonpath='{.spec.syncPolicy.automated}' > "$tmp/automated" || { rm -rf "$tmp"; exit 1; }
 # Reloader rolls the app when app-config changes: wait until the running API has the wanted STUCK_AFTER_S, then for
 # every rollout to finish
 settle() {
@@ -33,10 +36,15 @@ print(json.dumps([{"op": "replace", "path": f"/data/{k}", "value": orig[k]} if k
 PY
   settle "$(uv run python -c 'import json,sys; print(json.load(open(sys.argv[1]))["data"].get("STUCK_AFTER_S", ""))' \
     "$tmp/app-config.json")"
+  [ ! -s "$tmp/automated" ] || argo patch application giodat --type=merge \
+    -p "{\"spec\":{\"syncPolicy\":{\"automated\":$(cat "$tmp/automated")}}}" >/dev/null
+  echo "app-config is back, Argo CD's auto-sync too"
   rm -rf "$tmp"
 }
 trap restore EXIT
 trap 'exit 130' INT TERM HUP
+[ ! -s "$tmp/automated" ] || argo patch application giodat --type=json \
+  -p '[{"op": "remove", "path": "/spec/syncPolicy/automated"}]' >/dev/null || exit 1   # already paused: nothing to do
 uv run python - <<'PY' | k patch configmap app-config --type=merge -p "$(cat)" >/dev/null
 import json
 import yaml

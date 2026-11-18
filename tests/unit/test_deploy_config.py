@@ -820,3 +820,57 @@ def test_on_kind_pod_logs_go_to_loki_and_the_collector_reads_no_secrets():
     (policy,) = [d for d in docs if d["metadata"]["name"] == "monitoring-from-itself-only"]
     allowed = policy["spec"]["ingress"][0]["from"][0]["podSelector"]["matchExpressions"][0]["values"]
     assert "alloy" in allowed
+
+
+ARGOCD = ROOT / "deploy/terraform/argocd.tf"
+
+
+def test_on_kind_argo_cd_deploys_the_overlay_from_the_lab_branch_and_terraform_no_longer_applies_it():
+    # STATUS: kind closer to production, j (the user's choices: Gitea's `lab` branch, auto-sync, prune, self-heal)
+    import re
+    argo = ARGOCD.read_text()
+    assert 'repoURL        = "http://gitea:8080/bach/giodat.git"' in argo
+    assert 'targetRevision = "lab"' in argo and 'path           = "deploy/k8s/overlays/kind"' in argo
+    assert re.search(r"automated\s*=\s*\{\s*prune\s*=\s*true,\s*selfHeal\s*=\s*true\s*\}", argo)
+    assert "--load-restrictor LoadRestrictionsNone" in argo                 # the overlay reads the repo's config files
+    assert 'resource "kustomization_resource"' not in (ROOT / "deploy/terraform/main.tf").read_text()
+
+
+def test_on_kind_argo_cd_may_only_touch_the_apps_namespaces_and_nothing_cluster_wide():
+    # a commit to `lab` can't grant itself cluster roles or reach another namespace (security class 2 and 16)
+    import re
+    argo = ARGOCD.read_text()
+    (dest,) = re.findall(r"destinations\s*=\s*\[(.*?)\]\n", argo, re.S)
+    assert set(re.findall(r'namespace = "([^"]+)"', dest)) == {"giodat", "monitoring"}
+    assert re.search(r"clusterResourceWhitelist\s*=\s*\[\]", argo)
+    assert 'sourceRepos              = ["http://gitea:8080/bach/giodat.git"]' in argo
+
+
+def test_on_kind_the_setup_jobs_are_argo_hooks_migrate_before_the_rollout():
+    # a Job deletes itself after a while (ttl): as a plain resource auto-sync would recreate it for ever; as a hook it
+    # runs on each sync. Migrations before new code rolls out (invariant 16); storage and the index once it's there
+    overlay = yaml.safe_load((ROOT / "deploy/k8s/overlays/kind/kustomization.yaml").read_text())
+    hooks = {}
+    for p in overlay["patches"]:
+        t = p.get("target", {})
+        if t.get("kind") == "Job" and "argocd.argoproj.io" in p["patch"]:
+            for name in t["name"].strip("^$()").split("|"):
+                hooks[name] = p["patch"]
+    assert set(hooks) == {"migrate", "db-login", "init-buckets", "init-es"}
+    for name, patch in hooks.items():
+        phase = "PreSync" if name in {"migrate", "db-login"} else "Sync"
+        assert f"hook: {phase}" in patch and "hook-delete-policy: BeforeHookCreation" in patch, name
+
+
+def test_kind_up_deploys_by_a_write_back_commit_to_lab_with_the_image_digests():
+    up = (ROOT / "deploy/terraform/kind-up.sh").read_text()
+    assert "commit-tree" in up and "refs/heads/lab" in up and "--force-with-lease" in up
+    assert "digest:" in up and "rollout restart $apps" not in up            # a new digest rolls the app's pods
+
+
+def test_on_kind_kube_proxy_runs_in_nftables_mode():
+    # iptables-nft can't enlarge its netlink buffer in rootless Docker (SO_SNDBUFFORCE refused, no fallback): past
+    # ~300 NAT rules every sync failed "Message too long" and new Services got no routes (2026-11-18). nft falls back
+    kind = yaml.safe_load((ROOT / "deploy/terraform/kind.yaml").read_text())
+    assert kind["networking"]["kubeProxyMode"] == "nftables"                # new clusters
+    assert "mode: nftables" in (ROOT / "deploy/terraform/kind-up.sh").read_text()   # and the existing one

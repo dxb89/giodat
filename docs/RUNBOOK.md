@@ -68,6 +68,18 @@ to upload again.
 The same procedure fixes an index that drifted (stale ACLs, chunks of deleted files): rebuild into a
 new index, swap, delete the old one (`curl -u giodat-admin -X DELETE localhost:9200/<old>`: as the admin user, curl asks for its password).
 
+## Kind: Argo CD doesn't sync, or a Service has no route
+
+`kubectl -n argocd get application giodat -o yaml`: `status.conditions` and `operationState.message` say why.
+- A hook failed (`migrate` first): its Job's log in Loki (`{pod=~"migrate-.*"}`); fix, `make kind-up` again.
+- "Failed to load target state": Argo can't render `lab` (a kustomize error: `kubectl kustomize
+  --load-restrictor LoadRestrictionsNone deploy/k8s/overlays/kind`) or reach Gitea (`docker network connect --alias
+  gitea kind gitea-server-1`; `make kind-up` does it).
+- A Service doesn't answer while its pods are ready: kube-proxy's log (`kubectl -n kube-system logs -l
+  k8s-app=kube-proxy`). "Message too long" means it runs in iptables mode: `make kind-up` switches it to nftables.
+- To change something by hand for a test, pause auto-sync first (`kubectl -n argocd patch application giodat
+  --type=json -p '[{"op":"remove","path":"/spec/syncPolicy/automated"}]'`); `make kind-up` (Terraform) restores it.
+
 ## Kind: reading a pod's logs after it's gone
 
 `kubectl logs` loses a pod's logs when a rollout or a crash replaces it. On kind they're in Loki for 7 days

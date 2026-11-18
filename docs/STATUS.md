@@ -102,7 +102,11 @@ work: `deploy/openbao/setup.sh` (unseal after a reboot), the outside stores up (
    - **i. Log aggregation: DONE 2026-11-18** (logging.tf): Loki (single binary, 7 days) and Alloy on every node, every
      namespace's pod logs; Grafana's Loki data source. Verified: a request's line found by its X-Request-Id
      (`| json | trace_id=...`); a pod replaced by a rollout still has its 79 lines; 49 apps in 11 namespaces.
-   - **j. GitOps with Argo CD.**
+   - **j. GitOps with Argo CD: DONE 2026-11-18** (argocd.tf, DESIGN_LOG 58): Argo CD deploys Gitea's `lab` branch
+     (the user may push `main` only; `make kind-up` pushes `lab`: this tree + a write-back commit pinning the image
+     digests), auto-sync with prune and self-heal, the setup Jobs as hooks (migrate PreSync). Found: kube-proxy's
+     iptables syncs failed past ~300 NAT rules in rootless Docker; now nftables mode. Left: drop the `removed`
+     blocks and the kustomization provider (main.tf, versions.tf) now the state is past them.
    - **k. Kafka and Elasticsearch on three nodes each** (failover drills only; heavy RAM).
 
 ## Verified (2026-11-01; updated 2026-11-11)

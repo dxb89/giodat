@@ -277,6 +277,18 @@ The services connect through CNPG's Pooler `giodat-pg-pooler-rw` (PgBouncer 1.25
 instance (`giodat-pg-r`: app-db's `read_url`, `DATABASE_READ_URL`). The statement timeout is the login role's
 (`db-login`: PgBouncer refuses the per-connection one). `migrate` and `db-login` use `postgres`, the primary directly.
 
+## GitOps: Argo CD (2026-11-18)
+
+`argocd.tf`: Argo CD deploys the app (the overlay) from the `lab` branch of the lab's Gitea, auto-sync with prune and
+self-heal; Terraform no longer applies it. `make kind-up` builds and pushes the images, commits this tree (committed
+or not) on top of HEAD with the overlay's images pinned to their digests, force-pushes it as `lab`, applies
+Terraform, and waits until Argo has synced that commit and everything is healthy. Your branch, index and working tree
+aren't touched; `main` isn't pushed. The setup Jobs are hooks: `db-login` and `migrate` before the rollout,
+`init-buckets` and `init-es` during it. Argo's project allows only `giodat` and `monitoring` and the kinds the overlay
+renders. A kubectl change to the app's resources is reverted within seconds: pause auto-sync for an experiment
+(RUNBOOK). The UI: `kubectl -n argocd port-forward svc/argocd-server 8090:80`, user `admin`, password from the
+`argocd-initial-admin-secret` Secret. kube-proxy runs in nftables mode (DESIGN_LOG 58).
+
 ## Logs: Loki and Alloy (2026-11-18)
 
 `logging.tf`: every pod's logs, every namespace, in Loki (one process with its own 5 GiB volume, kept 7 days), so a

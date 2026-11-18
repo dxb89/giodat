@@ -4,6 +4,10 @@
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 name: lab
+networking:
+  # iptables-nft can't enlarge its netlink buffer in rootless Docker: past ~300 NAT rules kube-proxy's syncs fail
+  # ("Message too long") and new Services get no routes; nft can (2026-11-18, STATUS j)
+  kubeProxyMode: nftables
 nodes:
   - role: control-plane
     # the ingress controller's NodePort, reachable only from this machine (8080 is Gitea's; rootless Docker can't
