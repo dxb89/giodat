@@ -311,6 +311,9 @@ def test_search_rate_limit_returns_429():
         responses = list(pool.map(lambda _: c.call("GET", "/v1/search", params={"q": "x"}), range(60)))
     codes = [r.status_code for r in responses]
     assert 200 in codes and 429 in codes
+    # the per-user limiter's 429, not the IP guard's (all the suite's traffic comes from one forwarded address)
+    messages = {r.json().get("message") for r in responses if r.status_code == 429}
+    assert any(m.startswith("rate limit exceeded") for m in messages), messages   # the IP guard says otherwise
     # check a 429 we got, not a fresh call: the bucket refills a token every 0.5 s, so
     # any pause before another call (a busy stack) can rightly let it through
     limited = responses[codes.index(429)]

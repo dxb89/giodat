@@ -20,9 +20,10 @@ Still to do, in this order:
    checked by kind-up.sh, the docs). Kept as they are (judgement): sharing code between the kind-*.sh scripts,
    kind-up.sh's restart list, the APIs' egress to any public host on 443 (commented). The follow-up's own review
    is next.
-2. **Compose as the second stack** for 586a634 onwards (the app's code changed: OLLAMA_API_KEY/CA, plain text,
-   the runbook tools): stop kind, `make up`, `make e2e`, `make web-e2e`, `make admin-e2e`, stop compose. The run
-   started on 2026-11-12 was lost (its log was in /tmp).
+2. **Compose as the second stack: DONE 2026-11-18** (kind stopped, then started again): `make up`, `make e2e` 31,
+   `make web-e2e` 13, `make admin-e2e` 6 on the code through ec50777. The reviews of 0714e0b..ec50777 are closed
+   (the last found two things, fixed in the commit after ec50777: kind-limits.sh refuses a host too small for a node's
+   limit and checks each kubelet came back, the rate-limit test tells the per-user limiter from the IP guard).
 3. Then the user picks from the later items (d, f-k below).
 
 Kind is the dev stack (DESIGN_LOG
