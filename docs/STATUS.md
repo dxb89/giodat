@@ -80,7 +80,12 @@ work: `deploy/openbao/setup.sh` (unseal after a reboot), the outside stores up (
      tier does. A production finding for k.
    Later, recorded for the user to pick:
    - **d. HTTPS at the edge** (cert-manager is installed: a lab CA ClusterIssuer; the web apps on https).
-   - **f. A local image registry** (kind's local-registry pattern; images pulled by digest; ends `kind load`).
+   - **f. The lab's registry and pull-through caches: DONE 2026-11-18** (deploy/registry, kind-registry.sh, 327070f):
+     the app's images pushed to the lab's registry and pulled by every pod (Always), as production pulls them;
+     docker.io, quay.io, ghcr.io and registry.k8s.io cached (an image's first pull 17 s, the next node's 1.7 s: the
+     slow link crossed once). Tags, not per-build digests (with j). The Gitea runner on this machine is stopped (the
+     user's choice: its e2e job would start compose beside kind; `docker update --restart=always gitea-runner-1 &&
+     docker start gitea-runner-1` undoes it); CI waits for the isolated runner VM.
    - **g. An upgrade drill:** the previous release, then this one rolled in under traffic (invariant 16).
    - **h. A restore drill:** Postgres from the backups store into a fresh cluster, the data checked.
    - **i. Log aggregation** (Loki/Alloy; logs by trace id), ~0.5 GB RAM.
