@@ -79,7 +79,14 @@ work: `deploy/openbao/setup.sh` (unseal after a reboot), the outside stores up (
      disruptions: draining a node blocks on them, stopping one takes search or the pipeline down whatever the web
      tier does. A production finding for k.
    Later, recorded for the user to pick:
-   - **d. HTTPS at the edge** (cert-manager is installed: a lab CA ClusterIssuer; the web apps on https).
+   - **d. HTTPS at the edge: DONE 2026-11-18** (edge.tf): cert-manager issues and renews the Ingress's certificate
+     (api, app, admin.giodat.test) from a lab CA (`giodat-edge` ClusterIssuer); Traefik serves only HTTPS on the one
+     mapped port (https://<host>.giodat.test:8088); plain HTTP reaches no app. Verified: all three hosts 200 over
+     HTTPS against the lab CA, `make kind-rollout-check` over HTTPS 6,336 answered 0 failed, `make kind-e2e` 31, 13, 6.
+     Left (d2): the web apps themselves served under their https origins (AUTH_URL, NEXT_PUBLIC_* and the CSP origins
+     are baked for localhost port-forwards, invariant 14; storage and downloads behind their own Ingress hosts): that's
+     what would catch secure-cookie and mixed-content bugs; and an HTTP-to-HTTPS redirect (a second port mapping: a
+     new cluster).
    - **f. The lab's registry and pull-through caches: DONE 2026-11-18** (deploy/registry, kind-registry.sh, 327070f):
      the app's images pushed to the lab's registry and pulled by every pod (Always), as production pulls them;
      docker.io, quay.io, ghcr.io and registry.k8s.io cached (an image's first pull 17 s, the next node's 1.7 s: the

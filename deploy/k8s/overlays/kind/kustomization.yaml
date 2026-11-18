@@ -592,6 +592,9 @@ patches:
   - target: {kind: Ingress, name: public}
     patch: |-
       - {op: replace, path: /spec/ingressClassName, value: traefik}
+      - {op: add, path: /metadata/annotations, value: {}}
+      - {op: add, path: /metadata/annotations/cert-manager.io~1cluster-issuer, value: giodat-edge}
+      - {op: add, path: /spec/tls, value: [{hosts: [api.giodat.test, app.giodat.test, admin.giodat.test], secretName: public-tls}]}
   # Redis: Terraform's Valkey (redis.tf); the base's has no password
   - patch: |-
       $patch: delete

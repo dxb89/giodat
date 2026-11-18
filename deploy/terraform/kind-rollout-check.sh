@@ -9,20 +9,28 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
 k() { kubectl --context kind-lab -n giodat "$@"; }
 stop=$(mktemp)
+ca=$(mktemp)
 load=""
-cleanup() { echo stop > "$stop"; [ -z "$load" ] || wait "$load" 2>/dev/null; rm -f "$stop"; }
+cleanup() { echo stop > "$stop"; [ -z "$load" ] || wait "$load" 2>/dev/null; rm -f "$stop" "$ca"; }
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
-uv run python - "$stop" <<'PY' &
-import sys, threading, time
+# HTTPS at the edge (STATUS: d): the lab CA cert-manager signed the Ingress's certificate with
+kubectl --context kind-lab -n cert-manager get secret giodat-edge-ca -o jsonpath='{.data.ca\.crt}' | base64 -d > "$ca" \
+  || exit 1
+uv run python - "$stop" "$ca" <<'PY' &
+import socket, sys, threading, time
 import requests
+_resolve = socket.getaddrinfo
+def resolve(host, *a, **kw):   # *.giodat.test is this machine's kind (no /etc/hosts entry needed); SNI keeps the name
+    return _resolve("127.0.0.1" if str(host).endswith(".giodat.test") else host, *a, **kw)
+socket.getaddrinfo = resolve
 results = {"ok": 0, "failed": 0, "errors": {}}
 targets = [("api.giodat.test", "/readyz"), ("app.giodat.test", "/login"), ("admin.giodat.test", "/login")]
 def worker(host, path):
     s = requests.Session()
     while not open(sys.argv[1]).read().startswith("stop"):
         try:
-            r = s.get("http://127.0.0.1:8088" + path, headers={"Host": host}, timeout=10, allow_redirects=False)
+            r = s.get(f"https://{host}:8088{path}", verify=sys.argv[2], timeout=10, allow_redirects=False)
             ok, key = r.status_code == 200, f"{host} {r.status_code}"
         except Exception as e:
             ok, key = False, f"{host} {type(e).__name__}"

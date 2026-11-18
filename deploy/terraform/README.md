@@ -116,7 +116,8 @@ kubectl -n giodat wait --for=condition=Ready pod/seed && kubectl -n giodat exec 
 terraform apply
 ```
 
-**Check it:** `curl -H "Host: api.giodat.test" http://127.0.0.1:8088/readyz` ("ok", every dependency); the
+**Check it:** `curl --resolve api.giodat.test:8088:127.0.0.1 --cacert <(kubectl -n cert-manager get secret
+giodat-edge-ca -o jsonpath='{.data.ca\.crt}' | base64 -d) https://api.giodat.test:8088/readyz` (HTTPS only: `edge.tf`) ("ok", every dependency); the
 operator console and `api-internal` are not routed (404: invariant 11). The stack tests use compose's ports, so
 forward them as in `deploy/k8s/README.md` (storage from `seaweedfs-s3`: `seaweedfs` is only a DNS name here, which
 port-forward can't use) and pass the JWT key from OpenBao: `E2E_JWT_SECRET=$(docker exec -e BAO_TOKEN

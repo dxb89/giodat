@@ -200,8 +200,23 @@ def test_on_kind_the_ingress_nodeport_is_the_one_kind_maps_to_the_host():
     import re
     kind = yaml.safe_load((ROOT / "deploy/terraform/kind.yaml").read_text())
     mapped = {m["containerPort"] for n in kind["nodes"] for m in n.get("extraPortMappings", [])}
-    node_port = re.search(r"web\s*=\s*\{\s*nodePort\s*=\s*(\d+)", (ROOT / "deploy/terraform/main.tf").read_text())
+    main = (ROOT / "deploy/terraform/main.tf").read_text()
+    # the one mapped port is Traefik's TLS entrypoint (STATUS: kind closer to production, d): HTTPS only at the edge
+    node_port = re.search(r"websecure\s*=\s*\{[^}]*nodePort\s*=\s*(\d+)", main)
     assert node_port and mapped == {int(node_port.group(1))}
+    assert re.search(r"web\s*=\s*\{\s*expose\s*=\s*\{\s*default\s*=\s*false", main)   # no plain HTTP
+
+
+def test_on_kind_the_edge_serves_https_with_a_certificate_cert_manager_issues_for_every_host():
+    overlay = yaml.safe_load((ROOT / "deploy/k8s/overlays/kind/kustomization.yaml").read_text())
+    (patch,) = [p for p in overlay["patches"] if p.get("target") == {"kind": "Ingress", "name": "public"}]
+    ops = {op["path"]: op["value"] for op in yaml.safe_load(patch["patch"])}
+    hosts = {r["host"] for r in yaml.safe_load((ROOT / "deploy/k8s/base/ingress.yaml").read_text())["spec"]["rules"]}
+    (tls,) = ops["/spec/tls"]
+    assert set(tls["hosts"]) == hosts and tls["secretName"]
+    assert ops["/metadata/annotations/cert-manager.io~1cluster-issuer"] == "giodat-edge"
+    edge = (ROOT / "deploy/terraform/edge.tf").read_text()
+    assert 'name = "giodat-edge"' in edge and "isCA" in edge
 
 
 ES_ROLES = json.loads((ROOT / "es/roles.json").read_text())        # who may do what: the one definition

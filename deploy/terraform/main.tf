@@ -38,8 +38,10 @@ resource "helm_release" "traefik" {
   namespace        = "traefik"
   create_namespace = true
   values = [yamlencode({
-    service      = { spec = { type = "NodePort" } }
-    ports        = { web = { nodePort = 30080 }, websecure = { expose = { default = false } } }
+    service = { spec = { type = "NodePort" } }
+    # HTTPS only (STATUS: kind closer to production, d): the one port kind maps (kind.yaml: 8088 here) is the TLS
+    # entrypoint; plain HTTP isn't exposed (a second mapping, for an HTTP-to-HTTPS redirect, needs a new cluster)
+    ports        = { web = { expose = { default = false } }, websecure = { nodePort = 30080, expose = { default = true } } }
     ingressClass = { enabled = true, isDefaultClass = false, name = "traefik" }
   })]
 }
@@ -72,7 +74,8 @@ resource "kustomization_resource" "p0" {
     kubernetes_config_map_v1.llm,  # the APIs read it (envFrom, not optional)
     kubernetes_manifest.llm_keys,  # and its key, synced first (llm.tf)
     kubernetes_config_map_v1.auth, # how each app signs people in (auth.tf)
-  kubernetes_manifest.oidc_clients]
+    kubernetes_manifest.oidc_clients,
+  kubernetes_manifest.edge_issuer] # the Ingress asks it for its certificate
 }
 
 resource "kustomization_resource" "p1" {
