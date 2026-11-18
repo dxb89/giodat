@@ -30,7 +30,8 @@ GIODAT_TEST_BACKENDS=memory uv run pytest tests/unit tests/integration   # fast,
 # verify changes there first. Compose is the second: when a change touches compose or its own features (load-ingest,
 # the OIDC mock, CI's e2e.yml), and before a release. ONE AT A TIME (the machine can't hold both): stop kind
 # (`docker stop lab-control-plane lab-worker lab-worker2`) before `make up`, `docker compose stop` before kind.
-make kind-up                                 # build, load, clean, terraform apply (AUTO_APPROVE=1: no prompt), roll
+make kind-up                                 # build, push to the lab registry, push this tree as `lab`, terraform apply
+                                             # (AUTO_APPROVE=1: no prompt), wait for Argo CD's sync (DESIGN_LOG 58)
 make kind-e2e                                # the three suites below against kind, through port-forwards (ARGS="search-eval
                                              # load-probe": other targets the same way)
 make kind-load-ingest / kind-oidc-refresh-check   # load-ingest and oidc-refresh-check on kind (refresh: TF_VAR_sso=true)
