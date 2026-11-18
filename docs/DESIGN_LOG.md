@@ -965,5 +965,9 @@ what ran was never a commit, and nothing reverted a manual change. The user's ch
   host). New Services silently got no routes. `nft` falls back to SO_SNDBUF (up to `wmem_max`) and updates
   incrementally: kind.yaml sets `kubeProxyMode: nftables`, `kind-up` switches an older cluster. Traefik publishes
   127.0.0.1 in the Ingress's status (Argo counts an Ingress without an address as never ready).
+- **Known limits, kept:** the overlay needs kustomize's `LoadRestrictionsNone` (it reads repo files outside its
+  folder), which also lets a `lab` commit read files on Argo's repo server (its TLS key) into a ConfigMap: fine while
+  only the user pushes `lab`; the fix is the overlay's files under `deploy/k8s/` and no flag. And `kind-up` pushes
+  untracked files not in `.gitignore` too (it lists them): a stray file with a secret would reach Gitea.
 
 ## Known gaps (see docs/STATUS.md)
