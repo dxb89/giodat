@@ -303,10 +303,14 @@ def test_auth_rejects_spoofed_headers_and_bad_tokens():
 
 
 def test_search_rate_limit_returns_429():
+    # all at once, more than the burst (30 per user): one after another, a slow stack (kind under its CPU cap)
+    # answered so slowly that the bucket refilled (a token every 0.5 s) and nothing was limited
+    from concurrent.futures import ThreadPoolExecutor
     c = Client()
-    responses = [c.call("GET", "/v1/search", params={"q": "x"}) for _ in range(40)]
+    with ThreadPoolExecutor(max_workers=20) as pool:
+        responses = list(pool.map(lambda _: c.call("GET", "/v1/search", params={"q": "x"}), range(60)))
     codes = [r.status_code for r in responses]
-    assert codes[0] == 200 and 429 in codes  # default burst is 30 per user
+    assert 200 in codes and 429 in codes
     # check a 429 we got, not a fresh call: the bucket refills a token every 0.5 s, so
     # any pause before another call (a busy stack) can rightly let it through
     limited = responses[codes.index(429)]
