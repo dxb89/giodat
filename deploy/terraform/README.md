@@ -277,6 +277,19 @@ The services connect through CNPG's Pooler `giodat-pg-pooler-rw` (PgBouncer 1.25
 instance (`giodat-pg-r`: app-db's `read_url`, `DATABASE_READ_URL`). The statement timeout is the login role's
 (`db-login`: PgBouncer refuses the per-connection one). `migrate` and `db-login` use `postgres`, the primary directly.
 
+## Logs: Loki and Alloy (2026-11-18)
+
+`logging.tf`: every pod's logs, every namespace, in Loki (one process with its own 5 GiB volume, kept 7 days), so a
+pod a rollout replaced, or one that crashed, can still be read. Alloy runs on every node, the control plane too, and
+tails the kubelet's files (`/var/log/pods`); its account may only list pods (the chart's default reads every Secret
+in the cluster). Labels: `namespace`, `app`, `pod`, `container`; the app's JSON fields are parsed when you query.
+In Grafana (Explore, data source Loki), or `kubectl -n monitoring port-forward svc/loki 3100:3100`:
+
+    {namespace="giodat", app="api"} | json | trace_id="<the X-Request-Id of a response>"
+    {namespace="giodat"} | json | level="error"
+
+A trace id follows a request through the outbox into the workers, so one query shows a file's whole path.
+
 ## Monitoring: kube-prometheus-stack (2026-11-12)
 
 Compose's Prometheus had no counterpart here: no alert fired on kind. `monitoring.tf` installs kube-prometheus-stack
@@ -285,8 +298,8 @@ Grafana, kube-state-metrics, node-exporter) and metrics-server in `kube-system` 
 compose's file, `observability/alerts.yml`, loaded as it is; `WorkerDown` also reads kube-state-metrics, because a
 worker without a pod leaves no target to report down. The overlay's `monitoring.yaml` names what it scrapes with
 compose's job names (`api`, `workers`, and `kafka`: Strimzi's Kafka Exporter, switched on in `charts/kafka`), and
-lets only Prometheus's pods reach the metrics port; inside `monitoring` only Prometheus, Alertmanager and Grafana open
-connections, so no pod elsewhere reaches Alertmanager's unauthenticated API (a silence would mute the security
+lets only Prometheus's pods reach the metrics port; inside `monitoring` only Prometheus, Alertmanager, Grafana and
+Alloy (pushing logs) open connections, so no pod elsewhere reaches Alertmanager's unauthenticated API (a silence would mute the security
 alerts). node-exporter runs on the host network, as its chart requires: no policy applies to it. The scheduler,
 controller manager, etcd and kube-proxy aren't scraped: kind binds them to localhost. Alertmanager mails every alert
 (resolved ones too) to `ops@giodat.lab` through the overlay's Mailpit, a mail catcher standing in for the team's

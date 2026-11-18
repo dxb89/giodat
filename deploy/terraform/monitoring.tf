@@ -149,6 +149,8 @@ resource "helm_release" "monitoring" {
       # the sidecars look in this namespace only (security class 13: a chart's RBAC read, not trusted)
       rbac    = { namespaced = true }
       sidecar = { dashboards = { searchNamespace = null }, datasources = { searchNamespace = null } }
+      # every pod's logs (logging.tf), beside the metrics
+      additionalDataSources = [{ name = "Loki", type = "loki", url = "http://loki:3100", access = "proxy" }]
     }
     # compose's alert rules, the same file (observability/alerts.yml)
     additionalPrometheusRulesMap = {

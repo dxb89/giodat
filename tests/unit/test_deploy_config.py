@@ -803,3 +803,20 @@ def test_on_kind_the_apps_images_come_from_the_lab_registry_and_are_always_pulle
     assert all("value: Always" in p["patch"] for p in always)
     up = (ROOT / "deploy/terraform/kind-up.sh").read_text()
     assert "docker push" in up and "kind load" not in up and "kind-registry.sh" in up
+
+
+def test_on_kind_pod_logs_go_to_loki_and_the_collector_reads_no_secrets():
+    # STATUS: kind closer to production, i: every pod's logs, kept after the pod is gone, searchable in Grafana
+    import re
+    logging = (ROOT / "deploy/terraform/logging.tf").read_text()
+    monitoring = (ROOT / "deploy/terraform/monitoring.tf").read_text()
+    assert 'type = "loki"' in monitoring and "http://loki:3100" in monitoring        # Grafana's data source
+    assert "http://loki:3100/loki/api/v1/push" in logging                            # Alloy's destination
+    # the collector discovers pods and reads their log files: no Secret, ConfigMap or node API (security class 13)
+    resources = {r for m in re.findall(r"resources\s*=\s*\[([^\]]*)\]", logging) for r in re.findall(r'"([^"]+)"', m)}
+    assert resources == {"pods"} and "nonResourceURLs" not in logging
+    # Alloy may reach Loki inside `monitoring`, whose ingress is otherwise its own servers only
+    docs = [d for d in yaml.safe_load_all((ROOT / "deploy/k8s/overlays/kind/monitoring.yaml").read_text()) if d]
+    (policy,) = [d for d in docs if d["metadata"]["name"] == "monitoring-from-itself-only"]
+    allowed = policy["spec"]["ingress"][0]["from"][0]["podSelector"]["matchExpressions"][0]["values"]
+    assert "alloy" in allowed

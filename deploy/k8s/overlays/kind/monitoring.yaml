@@ -63,7 +63,8 @@ spec:
           podSelector: {matchLabels: {app.kubernetes.io/name: prometheus}}
       ports: [{port: metrics}]
 ---
-# Inside `monitoring`, only Prometheus, Alertmanager and Grafana open connections (scrapes, alerts, queries, mail);
+# Inside `monitoring`, only Prometheus, Alertmanager, Grafana and Alloy open connections (scrapes, alerts, queries,
+# mail, logs pushed to Loki);
 # no pod elsewhere reaches its unauthenticated APIs (a silence would mute the security alerts). Port-forwards still
 # work (they don't pass through the pod network). node-exporter runs on the host network: no policy applies to it.
 apiVersion: networking.k8s.io/v1
@@ -77,7 +78,7 @@ spec:
   ingress:
     - from:
         - podSelector:
-            matchExpressions: [{key: app.kubernetes.io/name, operator: In, values: [prometheus, alertmanager, grafana]}]
+            matchExpressions: [{key: app.kubernetes.io/name, operator: In, values: [prometheus, alertmanager, grafana, alloy]}]
 ---
 # Where alerts go (monitoring.tf: Alertmanager's email receiver): a mail catcher stands in for the team's mailbox in the
 # lab. Read it with `kubectl -n monitoring port-forward svc/mailpit 8025:8025` (http://localhost:8025). No internet.

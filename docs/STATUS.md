@@ -99,7 +99,9 @@ work: `deploy/openbao/setup.sh` (unseal after a reboot), the outside stores up (
      versions, 6,457 audit events, the same as live); the drill cluster, its volume and its policy removed after.
      Found on the way: the daily backup of 2026-11-17 failed ("instance manager was restarted during backup": the VM's
      suspend); the next day's succeeded. Alerted since 2026-11-18: PostgresBackupFailed, PostgresBackupStale, PostgresWalArchivingFailing (CNPG's metrics, scraped on kind).
-   - **i. Log aggregation** (Loki/Alloy; logs by trace id), ~0.5 GB RAM.
+   - **i. Log aggregation: DONE 2026-11-18** (logging.tf): Loki (single binary, 7 days) and Alloy on every node, every
+     namespace's pod logs; Grafana's Loki data source. Verified: a request's line found by its X-Request-Id
+     (`| json | trace_id=...`); a pod replaced by a rollout still has its 79 lines; 49 apps in 11 namespaces.
    - **j. GitOps with Argo CD.**
    - **k. Kafka and Elasticsearch on three nodes each** (failover drills only; heavy RAM).
 

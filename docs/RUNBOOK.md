@@ -68,6 +68,11 @@ to upload again.
 The same procedure fixes an index that drifted (stale ACLs, chunks of deleted files): rebuild into a
 new index, swap, delete the old one (`curl -u giodat-admin -X DELETE localhost:9200/<old>`: as the admin user, curl asks for its password).
 
+## Kind: reading a pod's logs after it's gone
+
+`kubectl logs` loses a pod's logs when a rollout or a crash replaces it. On kind they're in Loki for 7 days
+(deploy/terraform/README.md "Logs"): `{pod="<name>"}`, or follow a request with `| json | trace_id="<id>"`.
+
 ## Postgres lost: restore from backup
 
 Postgres holds files, versions, shares, tenants, quota and the audit log. Restore it from your
