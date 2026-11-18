@@ -208,3 +208,50 @@ tests:
           - exp_labels: {severity: ticket}
             exp_annotations:
               summary: "A closed billing period of a linked tenant has waited over a day to reach the billing provider: provider down or refusing (giodat_billing_push_failed_total, housekeeping's logs), or BILLING_PROVIDER unset"
+
+  # Postgres backups (kind: CNPG and its Barman Cloud plugin; compose has no such series, so nothing fires there)
+  - interval: 1m
+    input_series:
+      # the plugin's last success (2026-11-18 01:00), CNPG's last failure: before it, then a newer failure at 30m
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{pod="giodat-pg-1"}'
+        values: '1794963600x60'
+      - series: 'cnpg_collector_last_failed_backup_timestamp{pod="giodat-pg-1"}'
+        values: '1794909761x29 1794970000x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: PostgresBackupFailed
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: PostgresBackupFailed
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations:
+              summary: "The latest Postgres backup failed (no successful one since): the restore point is getting old. RUNBOOK \"Postgres lost\", the cluster's Backup resources"
+  - interval: 1m
+    input_series:
+      # the last success at the start (promtool's clock starts at the epoch), none for 28 hours since
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{pod="giodat-pg-1"}'
+        values: '0x1700'
+    alert_rule_test:
+      - eval_time: 20h
+        alertname: PostgresBackupStale
+        exp_alerts: []
+      - eval_time: 28h
+        alertname: PostgresBackupStale
+        exp_alerts:
+          - exp_labels: {severity: ticket}
+            exp_annotations:
+              summary: "No successful Postgres backup for over 26 hours (the schedule is daily): check the scheduled backup and the backups store"
+  - interval: 1m
+    input_series:
+      - series: 'cnpg_collector_pg_wal_archive_status{pod="giodat-pg-1", value="ready"}'
+        values: '0 5 12x20'
+      - series: 'cnpg_pg_stat_archiver_failed_count{pod="giodat-pg-1"}'
+        values: '0x22'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: PostgresWalArchivingFailing
+        exp_alerts:
+          - exp_labels: {severity: page, pod: giodat-pg-1}
+            exp_annotations:
+              summary: "giodat-pg-1 can't archive its WAL (failures, or segments piling up): point-in-time recovery stops at the last archived one. Check the backups store (deploy/pgbackups) and the backup sidecar's log"

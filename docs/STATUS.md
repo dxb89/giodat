@@ -98,7 +98,7 @@ work: `deploy/openbao/setup.sh` (unseal after a reboot), the outside stores up (
      outside the cluster alone restored in 60 s with every row (2,099 tenants, 2,635 users, 2,156 files, 2,382
      versions, 6,457 audit events, the same as live); the drill cluster, its volume and its policy removed after.
      Found on the way: the daily backup of 2026-11-17 failed ("instance manager was restarted during backup": the VM's
-     suspend); the next day's succeeded. No alert covers a failed backup yet (a rule on CNPG's metrics would).
+     suspend); the next day's succeeded. Alerted since 2026-11-18: PostgresBackupFailed, PostgresBackupStale, PostgresWalArchivingFailing (CNPG's metrics, scraped on kind).
    - **i. Log aggregation** (Loki/Alloy; logs by trace id), ~0.5 GB RAM.
    - **j. GitOps with Argo CD.**
    - **k. Kafka and Elasticsearch on three nodes each** (failover drills only; heavy RAM).

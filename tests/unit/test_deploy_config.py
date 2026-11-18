@@ -609,7 +609,9 @@ def test_kind_monitoring_scrapes_what_compose_does_with_the_same_rules_and_job_n
     # compose's jobs (observability/prometheus.yml), which the rules select on (job="workers", job="kafka")
     compose_jobs = {j["job_name"] for j in yaml.safe_load((ROOT / "observability/prometheus.yml").read_text())
                     ["scrape_configs"]}
-    assert {job(m) for m in monitors.values()} == compose_jobs == {"api", "workers", "kafka"}
+    # kind scrapes what compose does, plus what only kind has (CNPG's Postgres: the backup alerts)
+    assert {job(m) for m in monitors.values()} == compose_jobs | {"postgres"}
+    assert compose_jobs == {"api", "workers", "kafka"}
     rules = (ROOT / "observability/alerts.yml").read_text()
     assert set(re.findall(r'job="(\w+)"', rules)) <= compose_jobs
     # the overlay's own resources get no namespace from the base: each names it (else: `default`)

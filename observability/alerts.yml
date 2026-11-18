@@ -166,3 +166,28 @@ groups:
         labels: {severity: ticket}
         annotations:
           summary: "A closed billing period of a linked tenant has waited over a day to reach the billing provider: provider down or refusing (giodat_billing_push_failed_total, housekeeping's logs), or BILLING_PROVIDER unset"
+
+      # Postgres backups (kind: CNPG with the Barman Cloud plugin; compose has no such series). CNPG's own "last
+      # available" doesn't follow the plugin's backups: the plugin's success time against CNPG's failure time
+      - alert: PostgresBackupFailed
+        expr: max(cnpg_collector_last_failed_backup_timestamp) > max(barman_cloud_cloudnative_pg_io_last_available_backup_timestamp)
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "The latest Postgres backup failed (no successful one since): the restore point is getting old. RUNBOOK \"Postgres lost\", the cluster's Backup resources"
+
+      - alert: PostgresBackupStale
+        expr: time() - max(barman_cloud_cloudnative_pg_io_last_available_backup_timestamp) > 26 * 3600
+        for: 30m
+        labels: {severity: ticket}
+        annotations:
+          summary: "No successful Postgres backup for over 26 hours (the schedule is daily): check the scheduled backup and the backups store"
+
+      - alert: PostgresWalArchivingFailing
+        expr: |
+          max by (pod) (cnpg_collector_pg_wal_archive_status{value="ready"}) > 10
+          or max by (pod) (increase(cnpg_pg_stat_archiver_failed_count[15m])) > 0
+        for: 15m
+        labels: {severity: page}
+        annotations:
+          summary: "{{ $labels.pod }} can't archive its WAL (failures, or segments piling up): point-in-time recovery stops at the last archived one. Check the backups store (deploy/pgbackups) and the backup sidecar's log"

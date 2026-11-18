@@ -114,3 +114,18 @@ metadata:
 spec:
   selector: {app.kubernetes.io/name: mailpit}
   ports: [{name: smtp, port: 1025, targetPort: smtp}, {name: http, port: 8025, targetPort: http}]
+---
+# Postgres (CNPG): its backup and WAL-archiving metrics (the Postgres* alerts in observability/alerts.yml; compose has
+# no CNPG, so they never fire there)
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: postgres
+  namespace: giodat
+spec:
+  selector:
+    matchLabels: {cnpg.io/cluster: giodat-pg, cnpg.io/podRole: instance}
+  podMetricsEndpoints:
+    - port: metrics
+      relabelings:
+        - {action: replace, targetLabel: job, replacement: postgres}
