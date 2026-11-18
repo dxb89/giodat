@@ -1,4 +1,4 @@
-.PHONY: kind-up kind-e2e kind-load-ingest kind-oidc-refresh-check kind-rollout-check kind-restore-drill up down test test-fast lint typecheck check e2e search-eval load-ingest load-probe oidc-refresh-check ollama-seed logs web-test web-e2e admin-e2e alerts-test lock migrate
+.PHONY: kind-up kind-e2e kind-load-ingest kind-oidc-refresh-check kind-rollout-check kind-restore-drill kind-upgrade-drill up down test test-fast lint typecheck check e2e search-eval load-ingest load-probe oidc-refresh-check ollama-seed logs web-test web-e2e admin-e2e alerts-test lock migrate
 kind-up:       # the dev stack (kind, DESIGN_LOG 56): build, load, clean, apply (asks; AUTO_APPROVE=1 doesn't), roll
 	deploy/terraform/kind-up.sh
 kind-e2e:      # the stack tests against kind, through port-forwards (stopped however it ends); other targets the same
@@ -11,6 +11,8 @@ kind-rollout-check:  # the APIs and web apps restart under traffic through the i
 	deploy/terraform/kind-rollout-check.sh
 kind-restore-drill:  # Postgres restored from the backups outside the cluster into a new cluster, its rows compared
 	deploy/terraform/kind-restore-drill.sh
+kind-upgrade-drill:  # back to the previous release's images (PREVIOUS=<ref>, default Gitea's main), then this tree, under traffic
+	PREVIOUS=$(PREVIOUS) deploy/terraform/kind-upgrade-drill.sh
 up: lock       # compose: the second stack (its own features, CI, before a release)
 	docker compose up -d --build
 	docker compose restart pgbouncer   # it would keep a recreated Postgres's old address (pgbouncer.ini)

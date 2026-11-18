@@ -1,0 +1,62 @@
+"""Requests through kind's edge until a stop file says stop (make kind-rollout-check, make kind-upgrade-drill).
+
+Usage: kind-traffic.py STOP_FILE CA_FILE [TOKEN]. Without a token: the routed apps' health and login pages; with one,
+also a signed-in user's API reads that reach Postgres and Elasticsearch (the old and the new code during an upgrade).
+Only a 200 counts as answered; exits 1 if any request failed or none was answered.
+"""
+import socket
+import sys
+import threading
+import time
+from typing import Any
+
+import requests
+
+_resolve = socket.getaddrinfo
+
+
+def resolve(host: str | bytes | None, port: str | int | None, *a: Any, **kw: Any) -> Any:
+    # *.giodat.test is this machine's kind (no /etc/hosts entry needed); SNI keeps the name
+    if isinstance(host, str) and host.endswith(".giodat.test"):
+        host = "127.0.0.1"
+    return _resolve(host, port, *a, **kw)
+
+
+setattr(socket, "getaddrinfo", resolve)  # noqa: B010 (a module function replaced: not an attribute ty knows to assign)
+stop_file, ca = sys.argv[1], sys.argv[2]
+token = sys.argv[3] if len(sys.argv) > 3 else ""
+counts: dict[str, int] = {"ok": 0, "failed": 0}
+errors: dict[str, int] = {}
+lock = threading.Lock()
+# (host, path, signed in, pause between requests: the signed-in reads stay under the per-user limits)
+targets = [("api.giodat.test", "/readyz", False, 0.05), ("app.giodat.test", "/login", False, 0.05),
+           ("admin.giodat.test", "/login", False, 0.05)]
+if token:
+    targets += [("api.giodat.test", "/v1/files?limit=20", True, 0.5), ("api.giodat.test", "/v1/me", True, 0.5),
+                ("api.giodat.test", "/v1/search?q=report", True, 3.0)]
+
+
+def worker(host: str, path: str, signed_in: bool, pause: float) -> None:
+    s = requests.Session()
+    if signed_in:
+        s.headers["Authorization"] = f"Bearer {token}"
+    while not open(stop_file).read().startswith("stop"):
+        try:
+            r = s.get(f"https://{host}:8088{path}", verify=ca, timeout=10, allow_redirects=False)
+            ok, key = r.status_code == 200, f"{host}{path.split('?')[0]} {r.status_code}"
+        except Exception as e:
+            ok, key = False, f"{host}{path.split('?')[0]} {type(e).__name__}"
+        with lock:
+            counts["ok" if ok else "failed"] += 1
+            if not ok:
+                errors[key] = errors.get(key, 0) + 1
+        time.sleep(pause)
+
+
+threads = [threading.Thread(target=worker, args=t) for t in targets for _ in range(2)]
+for t in threads:
+    t.start()
+for t in threads:
+    t.join()
+print(f"requests: {counts['ok']} answered, {counts['failed']} failed {errors}")
+sys.exit(1 if counts["failed"] or not counts["ok"] else 0)

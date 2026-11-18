@@ -93,7 +93,18 @@ work: `deploy/openbao/setup.sh` (unseal after a reboot), the outside stores up (
      slow link crossed once). Tags, not per-build digests (with j). The Gitea runner on this machine is stopped (the
      user's choice: its e2e job would start compose beside kind; `docker update --restart=always gitea-runner-1 &&
      docker start gitea-runner-1` undoes it); CI waits for the isolated runner VM.
-   - **g. An upgrade drill:** the previous release, then this one rolled in under traffic (invariant 16).
+   - **g. An upgrade drill: IN PROGRESS 2026-11-18** (`make kind-upgrade-drill`, kind-upgrade-drill.sh; kind-deploy.sh
+     and kind-traffic.py shared with kind-up / the rollout check). First run FAILED, two real findings to work on:
+     1. the previous release's adapter image (Gitea main, 2026-11-07) runs as root: today's runAsNonRoot refuses it
+        (CreateContainerConfigError), so the rollback never got healthy. The drill mixes old images with today's
+        manifests (the old release predates kind's overlay): decide whether to skip the adapter's rollback, or pick
+        a PREVIOUS that already has the non-root adapter, or accept that old images can't meet today's hardening.
+     2. during the rollback, /v1/search answered 500 517 times (old code against today's index or settings?) and
+        /readyz 503 17 times: find the cause in Loki ({namespace="giodat", app="api"} | json | level="error",
+        around 2026-11-18 04:15-04:30 UTC). A 500 breaks invariant 16's promise, so it matters.
+     After the failed run kind was left partly on the previous images: `make kind-up` restores this tree (started
+     at the session's end; check `kubectl -n argocd get application giodat`). Then: fix, rerun, docs (README,
+     DESIGN_LOG, CLAUDE.md commands line), review (ponytail-review, code-review), commit.
    - **h. A restore drill: DONE 2026-11-18** (`make kind-restore-drill`): a new CNPG cluster bootstrapped from the store
      outside the cluster alone restored in 60 s with every row (2,099 tenants, 2,635 users, 2,156 files, 2,382
      versions, 6,457 audit events, the same as live); the drill cluster, its volume and its policy removed after.

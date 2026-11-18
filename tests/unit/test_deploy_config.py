@@ -867,11 +867,23 @@ def test_on_kind_the_setup_jobs_are_argo_hooks_migrate_before_the_rollout():
 
 def test_kind_up_deploys_by_a_write_back_commit_to_lab_with_the_image_digests():
     up = (ROOT / "deploy/terraform/kind-up.sh").read_text()
-    assert "commit-tree" in up and "refs/heads/lab" in up and "--force-with-lease" in up
-    assert "digest:" in up and "rollout restart $apps" not in up            # a new digest rolls the app's pods
-    # every build pushes new layers: the replaced builds are deleted, or the lab registry fills the disk
-    # after the sync succeeded: a failed one keeps the running release's images
-    assert up.index("garbage-collect --delete-untagged") > up.index("Succeeded Synced Healthy")
+    deploy = (ROOT / "deploy/terraform/kind-deploy.sh").read_text()
+    assert "kind-deploy.sh dev" in up and "rollout restart $apps" not in up   # a new digest rolls the app's pods
+    assert "commit-tree" in deploy and "refs/heads/lab" in deploy and "--force-with-lease" in deploy
+    assert "digest: $digest" in deploy
+    # every build pushes new layers: the replaced builds are deleted, after the sync succeeded (a failed one keeps the
+    # running release's images)
+    assert deploy.index("garbage-collect --delete-untagged") > deploy.index("Succeeded Synced Healthy")
+
+
+def test_the_upgrade_drill_rolls_back_to_the_previous_release_then_forward_under_signed_in_traffic():
+    # STATUS: kind closer to production, g. Invariant 16: the previous release's code runs against this release's
+    # schema (migrations are expand-only), then this one rolls in; no request may fail
+    drill = (ROOT / "deploy/terraform/kind-upgrade-drill.sh").read_text()
+    assert "kind-traffic.py" in drill and "Bearer" not in drill and "token" in drill   # the reads, signed in
+    back, forward = drill.index("kind-deploy.sh previous"), drill.index("kind-up.sh")
+    assert back < forward
+    assert "kind-upgrade-drill:" in (ROOT / "Makefile").read_text()
 
 
 def test_on_kind_kube_proxy_runs_in_nftables_mode():
