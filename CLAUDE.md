@@ -109,17 +109,20 @@ behaviour. Then run the unit + integration suite, `make lint` and `make typechec
 a second `staff` issuer for the operator console); `seaweedfs/` (per-service identities `s3.json`, CORS, lifecycle
 rules); `es/` (index mapping); `adapter/` (SeaweedFS filer events → S3-style events); `files-proxy/` (nginx download
 origin); `observability/` (Prometheus config + alert rules); `deploy/edge-nginx.conf` (example edge, untested);
-`deploy/k8s` (Kustomize manifests, practice) + `deploy/terraform` (kind + Terraform, applies `deploy/k8s/overlays/kind`)
-+ `deploy/openbao` (the lab's secret manager; ESO makes the cluster's Secrets from it) + `deploy/tfstate` (Terraform's
-state bucket) + `deploy/pgbackups` (the backups store) + `deploy/llm` (the model service, reached like Claude's API) +
-`deploy/oidc` (the IdP): the stores and services outside the cluster, each on kind's Docker network.
+`deploy/k8s` (Kustomize manifests) + `deploy/terraform` (kind: Terraform for the platform, Argo CD deploys
+`deploy/k8s/overlays/kind` from Gitea's `lab` branch; `SETUP.md` sets it up on a new machine) + `deploy/registry` (the
+lab's registry and pull-through caches) + `deploy/openbao` (the lab's secret manager; ESO makes the cluster's Secrets
+from it) + `deploy/tfstate` (Terraform's state bucket) + `deploy/pgbackups` (the backups store) + `deploy/llm` (the
+model service, reached like Claude's API) + `deploy/oidc` (the IdP): the stores and services outside the cluster, each
+on kind's Docker network.
 
 **Locks and CI:** `uv.lock`, `package-lock.json`, `adapter/requirements.txt` (hashed); `renovate.json`;
 `.github/workflows/ci.yml` (locks, unit + integration with Postgres, npm checks) and `e2e.yml` (stack + Playwright),
 both on the disposable runner VM only (`deploy/ci-runner`: one job per boot, reset after each; never a developer's machine).
 
 **Docs:** `README.md` (user-facing), `docs/DESIGN_LOG.md` (why), `docs/RUNBOOK.md` (outages), `docs/STATUS.md`
-(verified / open), `docs/DESIGN_REVIEW_2026-11.md`.
+(verified / open), `docs/DESIGN_REVIEW_2026-11.md`; the folder READMEs (`deploy/terraform`, `deploy/k8s`,
+`deploy/ci-runner`, `apps/web/e2e`) and `deploy/terraform/SETUP.md` (the kind dev stack on a new machine).
 
 ## Invariants — do not break these
 
@@ -424,6 +427,11 @@ number of security findings.
   entry no longer matches, propose the edit to the user and commit it with the change. Never add or change a term
   without the user's agreement. A list there (like End's outcomes) is taken from the code that decides it, not
   from memory.
+- **Keep the docs current, every change** (the user, 2026-11-18): before committing, check the docs the change could
+  have made stale (this file, `README.md`, `docs/STATUS.md`, `docs/RUNBOOK.md`, the folder READMEs, `deploy/terraform/
+  SETUP.md`): commands and steps that no longer work, numbers and states it changed (a DONE item, a count, a version),
+  "next steps" it finished. Fix them in the same commit; say on the "Verified:" line which docs were checked.
+  `docs/DESIGN_LOG.md` entries are history: add a new one, don't rewrite old ones.
 - Test names state the behaviour (`test_a_file_that_fails_every_time_ends_failed_even_during_a_backlog`), so a
   failure explains itself.
 - Commit messages say what changed, why, and a "Verified:" line with what actually ran (suites, stack tests, a

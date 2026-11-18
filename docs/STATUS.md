@@ -4,127 +4,106 @@ What has been checked, what hasn't, and what's next. Moved out of CLAUDE.md (202
 rules there stay short. Entries are history: numbers (test counts, timings) are as of their date.
 Update this file when something gets verified, found unverified, or a task opens or closes.
 
-## RESUME HERE (2026-11-12): the work in flight
+## Current state (2026-11-18)
 
-Read with DESIGN_LOG 54-57. Update this section as items finish; remove it when nothing is in flight.
+Nothing in flight. **Kind is the dev stack** (DESIGN_LOG 56): `AUTO_APPROVE=1 make kind-up` deploys this tree (Argo CD
+syncs Gitea's `lab` branch), `make kind-e2e` runs the stack tests; compose is the second stack (its own features, CI,
+before a release). **One stack at a time** (the machine can't hold both): `docker stop lab-control-plane lab-worker
+lab-worker2` before `make up`, `docker compose stop` before kind. A new machine: `deploy/terraform/SETUP.md`; after a
+reboot: its "Daily use" (OpenBao must be unsealed before any kind work). Last verified on e383cb7: `make kind-e2e` 31,
+13, 6, `make kind-rollout-check` 0 failed; Postgres's primary is `giodat-pg-2` since a failover on 2026-11-18.
+**Pushing:** `main` only by the user; `make kind-up` pushes `lab` (the user's standing OK). The Gitea runner on this
+machine is stopped (the user's choice); CI waits for the isolated runner VM (`deploy/ci-runner`), so pushed runs queue.
 
-**Last stop (2026-11-13), the user's subscription limit.** Kind is up and healthy (it lost cross-node pod traffic
-after the VM resumed: fixed by restarting its node containers, RUNBOOK "Kind: names stop resolving after the machine
-resumed"); compose is stopped. **Kind is capped at 26 GB and 5 CPUs** (`deploy/terraform/kind-limits.sh`, 2026-11-18: the host stays responsive). **Only one stack runs at a time** (the user: the machine can't hold both: stop kind
-with `docker stop lab-control-plane lab-worker lab-worker2` before `make up`, `docker compose stop` before kind).
-Still to do, in this order:
-1. **The code reviews owed** for 0714e0b..b9d1707: DONE 2026-11-18 (both axes); their findings fixed in the
-   follow-up commit (the refresh check restores the web app's replica count, the rollout check fails on a stuck
-   rollout and counts 200 only, a 120 s grace period for in-flight asks, kind-load-ingest touches nothing without a
-   backup, SSO's settings change only after its client secrets synced, no Ollama key over plain http, kind's subnet
-   checked by kind-up.sh, the docs). Kept as they are (judgement): sharing code between the kind-*.sh scripts,
-   kind-up.sh's restart list, the APIs' egress to any public host on 443 (commented). The follow-up's own review
-   is next.
-2. **Compose as the second stack: DONE 2026-11-18** (kind stopped, then started again): `make up`, `make e2e` 31,
-   `make web-e2e` 13, `make admin-e2e` 6 on the code through ec50777. The reviews of 0714e0b..ec50777 are closed
-   (the last found two things, fixed in the commit after ec50777: kind-limits.sh refuses a host too small for a node's
-   limit and checks each kubelet came back, the rate-limit test tells the per-user limiter from the IP guard).
-3. Then the user picks from the later items (d, f-k below).
+## Kind closer to production (2026-11-12 to 2026-11-18)
 
-Kind is the dev stack (DESIGN_LOG
-56): `make kind-up` (`AUTO_APPROVE=1`: the user's standing OK for kind applies), `make kind-e2e`. Before any kind
-work: `deploy/openbao/setup.sh` (unseal after a reboot), the outside stores up (`deploy/tfstate`, `deploy/pgbackups`,
-`deploy/llm/setup.sh`, `docker compose -f deploy/oidc/docker-compose.yml up -d`), then `. ~/.config/giodat/openbao/env
-&& . ~/.config/giodat/tfstate/env && . ~/.config/giodat/llm/env` for terraform. Compose stays stopped while kind runs
-(its Postgres alone for `TEST_DATABASE_URL`). The host's kernel key limits were raised by the user (2,000 keys:
-`/etc/sysctl.d/90-rootless-docker-keys.conf`). Nothing is pushed: pushing to Gitea waits for the user.
-1. **SSO on kind: DONE 2026-11-12** (DESIGN_LOG 57). With `TF_VAR_sso=true`: every app on its issuer (api, web,
-   admin-web: `default`; api-internal with `staff-`, operator-web: `staff`); `make kind-oidc-refresh-check` passed (a
-   user signed in through the IdP outside the cluster, both web pods served every burst, all 200, signed in across
-   two rotations, exactly 2 refresh requests at the IdP, no failures). Switched back (sso=false: the stack tests use
-   the dev login), `make kind-e2e` 31, 13, 6. Found: the seed must run once for `oidc` (an apply waits for its
-   ExternalSecret), the mock IdP logs requests only at DEBUG.
-2. **`make kind-load-ingest`: done 2026-11-12, HELD:** 600 uploads, 542 seen waiting past the 300 s threshold,
-   backlog drained in 884 s with every file indexed, `used_bytes` equal to the bytes uploaded; the reconciler
-   classed waiting files as backlog 1,197 times (none failed). app-config restored afterwards.
-3. **Kind closer to production** (the user's request, 2026-11-12; reviewed against the live cluster). Chosen to
-   build first: **a, b, c, e**. Each its own commit, test-first, applied to kind and verified with `make kind-e2e`:
-   - **a. Pod Security Admission `restricted`: DONE 2026-11-12** (enforce, warn, audit on `giodat`). Fixed what the
-     server's dry run refused: ClamAV as clamav (uid 100, its daemons started directly, no capabilities), Strimzi's
-     restricted provider, the Kafka ACL Job's security context, the S3 gateway's logs on emptyDir. The dry run now
-     refuses nothing; a deploy test applies the same rules to every pod template in the repo; `make kind-e2e` 31, 13,
-     6 (the EICAR scan included).
-   - **b. One service account per app, no API token: DONE 2026-11-12.** 33 accounts in base/serviceaccounts.yaml
-     (each workload its own, automountServiceAccountToken false), `default` set by Terraform
-     (kubernetes_default_service_account_v1: it exists in every namespace), the overlay drops the accounts of the
-     base workloads it replaces, the Kafka ACL Job mounts none. Running pods with a token: only operator-made ones
-     (CNPG's instances and pooler, Strimzi's entity operator and broker); whether Strimzi's broker needs one is a
-     follow-up. Deploy test; `make kind-e2e` 31, 13, 6.
-   - **c1. Default-deny ingress: DONE 2026-11-12** (overlays/kind/networkpolicies.yaml): nothing in `giodat` is
-     reached unless allowed; each allow names its callers (api: Traefik and the two customer web apps; api-internal:
-     operator-web only; the web apps: Traefik; ClamAV: the scan stage; the embedder: the APIs and the index stage;
-     Valkey, the S3 gateway, the pooler, Elasticsearch: the app's pods and the jobs that use them; Postgres: the
-     pooler, its instances, CNPG's operator, the APIs' replica reads, migrate and db-login). The metrics policy no
-     longer opens port 8000 to everyone. Checked: /readyz ok, Postgres healthy and archiving, Elasticsearch green,
-     Prometheus's 13 app targets up, a throwaway pod blocked from ClamAV and api-internal, `make kind-e2e` 31, 13, 6.
-   - **c2. Default-deny egress for the app's own pods: DONE 2026-11-12.** Every app pod, tool and setup Job may
-     reach only DNS, Jaeger and what its role calls (the APIs: Postgres, Kafka, Elasticsearch, the S3 gateway, Valkey,
-     the embedder, and outside the cluster the model service, the IdP and HTTPS for Claude's API; the workers the
-     same stores plus ClamAV and the extractor; the web apps: the APIs, Valkey, the IdP). Operator-made pods, ClamAV
-     (signature updates) and the embedder keep open egress. Checked: /readyz with every dependency, an answer from the
-     model service (not degraded), the API blocked from the internet on :80, a worker blocked from the internet,
-     `make kind-e2e` 31, 13, 6.
-   - **e. Two copies of the APIs and web apps: DONE 2026-11-12.** replicas 2, one per node where possible
-     (topology spread, ScheduleAnyway), rollouts that never drop below them (maxUnavailable 0, maxSurge 1), a
-     PodDisruptionBudget each (minAvailable 1), a 15 s preStop pause (the Service and ingress drop the pod first;
-     5 s until the upgrade drill, g).
-     `make kind-rollout-check` (traffic through the ingress while all five restart): **before, 24 failed requests
-     (502s, timeouts); after, 4,702 answered, 0 failed.** No sticky sessions needed (Valkey shares the web apps'
-     refreshes: the user's point, DESIGN_LOG 38; the stale comment is gone). `make kind-e2e` 31, 13, 6.
-     **Node-failure drill not run, and why:** Elasticsearch and Kafka are single-node, their budgets allow 0
-     disruptions: draining a node blocks on them, stopping one takes search or the pipeline down whatever the web
-     tier does. A production finding for k.
-   Later, recorded for the user to pick:
-   - **d. HTTPS at the edge: DONE 2026-11-18** (edge.tf): cert-manager issues and renews the Ingress's certificate
-     (api, app, admin.giodat.test) from a lab CA (`giodat-edge` ClusterIssuer); Traefik serves only HTTPS on the one
-     mapped port (https://<host>.giodat.test:8088); plain HTTP reaches no app. Verified: all three hosts 200 over
-     HTTPS against the lab CA, `make kind-rollout-check` over HTTPS 6,336 answered 0 failed, `make kind-e2e` 31, 13, 6.
-     Left (d2): the web apps themselves served under their https origins (AUTH_URL, NEXT_PUBLIC_* and the CSP origins
-     are baked for localhost port-forwards, invariant 14; storage and downloads behind their own Ingress hosts): that's
-     what would catch secure-cookie and mixed-content bugs; and an HTTP-to-HTTPS redirect (a second port mapping: a
-     new cluster).
-   - **f. The lab's registry and pull-through caches: DONE 2026-11-18** (deploy/registry, kind-registry.sh, 327070f):
-     the app's images pushed to the lab's registry and pulled by every pod (Always), as production pulls them;
-     docker.io, quay.io, ghcr.io and registry.k8s.io cached (an image's first pull 17 s, the next node's 1.7 s: the
-     slow link crossed once). Tags, not per-build digests (with j). The Gitea runner on this machine is stopped (the
-     user's choice: its e2e job would start compose beside kind; `docker update --restart=always gitea-runner-1 &&
-     docker start gitea-runner-1` undoes it); CI waits for the isolated runner VM.
-   - **g. An upgrade drill: DONE 2026-11-18** (`make kind-upgrade-drill [PREVIOUS=<ref>]`, DESIGN_LOG 59): back to the
-     previous release's images under traffic (signed-in reads), then this tree. With 9fb9aeb (before metering's
-     schema): the old code served every read on the new schema; the rollouts dropped requests until two fixes, a 15 s
-     pre-stop pause and lenient API liveness (5 s, a startup probe). Then 0 failed of 17,637. A release before
-     9fb9aeb (2026-11-12) can't run on kind (Gitea's `main` of 2026-11-07: its adapter ran as root, its API had no
-     ES_CA_CERT); the default works from the next release on. Open:
-     - `migrate` applying a migration while old code serves isn't exercised (the drill starts on the new schema),
-       and the traffic only reads: a database at the previous schema and writing traffic would cover both;
-     - readiness drops both API pods when Postgres answers slower than 1 s (a starved node): by design (invariant
-       11b), noted;
-     - the drill's `upgrade-drill` tenant stays in the database.
-   - **h. A restore drill: DONE 2026-11-18** (`make kind-restore-drill`): a new CNPG cluster bootstrapped from the store
-     outside the cluster alone restored in 60 s with every row (2,099 tenants, 2,635 users, 2,156 files, 2,382
-     versions, 6,457 audit events, the same as live); the drill cluster, its volume and its policy removed after.
-     Found on the way: the daily backup of 2026-11-17 failed ("instance manager was restarted during backup": the VM's
-     suspend); the next day's succeeded. Alerted since 2026-11-18: PostgresBackupFailed, PostgresBackupStale,
-     PostgresWalArchivingFailing (CNPG's metrics, scraped on kind).
-   - **i. Log aggregation: DONE 2026-11-18** (logging.tf): Loki (single binary, 7 days) and Alloy on every node, every
-     namespace's pod logs; Grafana's Loki data source. Verified: a request's line found by its X-Request-Id
-     (`| json | trace_id=...`); a pod replaced by a rollout still has its 79 lines; 49 apps in 11 namespaces.
-   - **j. GitOps with Argo CD: DONE 2026-11-18** (argocd.tf, DESIGN_LOG 58): Argo CD deploys Gitea's `lab` branch
-     (`lab` may be pushed without asking, `main` only by the user; `make kind-up` pushes `lab`: this tree + a write-back
-     commit pinning the image
-     digests), auto-sync with prune and self-heal, the setup Jobs as hooks (migrate PreSync). Found: kube-proxy's
-     iptables syncs failed past ~300 NAT rules in rootless Docker; now nftables mode.
-   - **k. Kafka and Elasticsearch on three nodes each: TRIED AND REVERTED 2026-11-18** (DESIGN_LOG 60): it worked
-     (quorums of 3, every partition in sync, the index with a replica), but this machine's 6 CPUs can't run it with
-     the local model during the stack tests (the ask and version tests failed on time, twice); back to one node each,
-     the user's choice. Needs a bigger machine (or the model elsewhere). Kept: ES's free-space watermarks, the index's
-     auto_expand_replicas, kind-up's Docker 29 cleanup, kind-limits in MiB. Postgres failed over to giodat-pg-2 on the
-     way (the API server starved by an ordering mistake): healthy, the replica giodat-pg-1.
+The user's request: make the kind lab resemble production so it's useful as the dev stack. Each item its own
+commit(s), test-first, verified on kind with `make kind-e2e`. Also on kind since: **SSO** (2026-11-12, DESIGN_LOG 57:
+`TF_VAR_sso=true`, every app on its issuer, `make kind-oidc-refresh-check` passed: one refresh request per rotation,
+signed in across two rotations; the stack tests use the dev login) and **`make kind-load-ingest`** (2026-11-12, held:
+600 uploads, the backlog drained in 884 s, every file indexed, `used_bytes` equal to the bytes uploaded, the
+reconciler classing waiting files as backlog 1,197 times and failing none).
+
+- **a. Pod Security Admission `restricted`: DONE 2026-11-12** (enforce, warn, audit on `giodat`). Fixed what the
+  server's dry run refused: ClamAV as clamav (uid 100, its daemons started directly, no capabilities), Strimzi's
+  restricted provider, the Kafka ACL Job's security context, the S3 gateway's logs on emptyDir. The dry run now
+  refuses nothing; a deploy test applies the same rules to every pod template in the repo; `make kind-e2e` 31, 13,
+  6 (the EICAR scan included).
+- **b. One service account per app, no API token: DONE 2026-11-12.** 33 accounts in base/serviceaccounts.yaml
+  (each workload its own, automountServiceAccountToken false), `default` set by Terraform
+  (kubernetes_default_service_account_v1: it exists in every namespace), the overlay drops the accounts of the
+  base workloads it replaces, the Kafka ACL Job mounts none. Running pods with a token: only operator-made ones
+  (CNPG's instances and pooler, Strimzi's entity operator and broker); whether Strimzi's broker needs one is a
+  follow-up. Deploy test; `make kind-e2e` 31, 13, 6.
+- **c1. Default-deny ingress: DONE 2026-11-12** (overlays/kind/networkpolicies.yaml): nothing in `giodat` is
+  reached unless allowed; each allow names its callers (api: Traefik and the two customer web apps; api-internal:
+  operator-web only; the web apps: Traefik; ClamAV: the scan stage; the embedder: the APIs and the index stage;
+  Valkey, the S3 gateway, the pooler, Elasticsearch: the app's pods and the jobs that use them; Postgres: the
+  pooler, its instances, CNPG's operator, the APIs' replica reads, migrate and db-login). The metrics policy no
+  longer opens port 8000 to everyone. Checked: /readyz ok, Postgres healthy and archiving, Elasticsearch green,
+  Prometheus's 13 app targets up, a throwaway pod blocked from ClamAV and api-internal, `make kind-e2e` 31, 13, 6.
+- **c2. Default-deny egress for the app's own pods: DONE 2026-11-12.** Every app pod, tool and setup Job may
+  reach only DNS, Jaeger and what its role calls (the APIs: Postgres, Kafka, Elasticsearch, the S3 gateway, Valkey,
+  the embedder, and outside the cluster the model service, the IdP and HTTPS for Claude's API; the workers the
+  same stores plus ClamAV and the extractor; the web apps: the APIs, Valkey, the IdP). Operator-made pods, ClamAV
+  (signature updates) and the embedder keep open egress. Checked: /readyz with every dependency, an answer from the
+  model service (not degraded), the API blocked from the internet on :80, a worker blocked from the internet,
+  `make kind-e2e` 31, 13, 6.
+- **e. Two copies of the APIs and web apps: DONE 2026-11-12.** replicas 2, one per node where possible
+  (topology spread, ScheduleAnyway), rollouts that never drop below them (maxUnavailable 0, maxSurge 1), a
+  PodDisruptionBudget each (minAvailable 1), a 15 s preStop pause (the Service and ingress drop the pod first;
+  5 s until the upgrade drill, g).
+  `make kind-rollout-check` (traffic through the ingress while all five restart): **before, 24 failed requests
+  (502s, timeouts); after, 4,702 answered, 0 failed.** No sticky sessions needed (Valkey shares the web apps'
+  refreshes: the user's point, DESIGN_LOG 38; the stale comment is gone). `make kind-e2e` 31, 13, 6.
+  **Node-failure drill not run, and why:** Elasticsearch and Kafka are single-node, their budgets allow 0
+  disruptions: draining a node blocks on them, stopping one takes search or the pipeline down whatever the web
+  tier does. A production finding for k.
+- **d. HTTPS at the edge: DONE 2026-11-18** (edge.tf): cert-manager issues and renews the Ingress's certificate
+  (api, app, admin.giodat.test) from a lab CA (`giodat-edge` ClusterIssuer); Traefik serves only HTTPS on the one
+  mapped port (https://<host>.giodat.test:8088); plain HTTP reaches no app. Verified: all three hosts 200 over
+  HTTPS against the lab CA, `make kind-rollout-check` over HTTPS 6,336 answered 0 failed, `make kind-e2e` 31, 13, 6.
+  Left (d2): the web apps themselves served under their https origins (AUTH_URL, NEXT_PUBLIC_* and the CSP origins
+  are baked for localhost port-forwards, invariant 14; storage and downloads behind their own Ingress hosts): that's
+  what would catch secure-cookie and mixed-content bugs; and an HTTP-to-HTTPS redirect (a second port mapping: a
+  new cluster).
+- **f. The lab's registry and pull-through caches: DONE 2026-11-18** (deploy/registry, kind-registry.sh, 327070f):
+  the app's images pushed to the lab's registry and pulled by every pod (Always), as production pulls them;
+  docker.io, quay.io, ghcr.io and registry.k8s.io cached (an image's first pull 17 s, the next node's 1.7 s: the
+  slow link crossed once). Tags, not per-build digests (with j). The Gitea runner on this machine is stopped (the
+  user's choice: its e2e job would start compose beside kind; `docker update --restart=always gitea-runner-1 &&
+  docker start gitea-runner-1` undoes it); CI waits for the isolated runner VM.
+- **g. An upgrade drill: DONE 2026-11-18** (`make kind-upgrade-drill [PREVIOUS=<ref>]`, DESIGN_LOG 59): back to the
+  previous release's images under traffic (signed-in reads), then this tree. With 9fb9aeb (before metering's
+  schema): the old code served every read on the new schema; the rollouts dropped requests until two fixes, a 15 s
+  pre-stop pause and lenient API liveness (5 s, a startup probe). Then 0 failed of 17,637. A release before
+  9fb9aeb (2026-11-12) can't run on kind (Gitea's `main` of 2026-11-07: its adapter ran as root, its API had no
+  ES_CA_CERT); the default works from the next release on. Open:
+  - `migrate` applying a migration while old code serves isn't exercised (the drill starts on the new schema),
+    and the traffic only reads: a database at the previous schema and writing traffic would cover both;
+  - readiness drops both API pods when Postgres answers slower than 1 s (a starved node): by design (invariant
+    11b), noted;
+  - the drill's `upgrade-drill` tenant stays in the database.
+- **h. A restore drill: DONE 2026-11-18** (`make kind-restore-drill`): a new CNPG cluster bootstrapped from the store
+  outside the cluster alone restored in 60 s with every row (2,099 tenants, 2,635 users, 2,156 files, 2,382
+  versions, 6,457 audit events, the same as live); the drill cluster, its volume and its policy removed after.
+  Found on the way: the daily backup of 2026-11-17 failed ("instance manager was restarted during backup": the VM's
+  suspend); the next day's succeeded. Alerted since 2026-11-18: PostgresBackupFailed, PostgresBackupStale,
+  PostgresWalArchivingFailing (CNPG's metrics, scraped on kind).
+- **i. Log aggregation: DONE 2026-11-18** (logging.tf): Loki (single binary, 7 days) and Alloy on every node, every
+  namespace's pod logs; Grafana's Loki data source. Verified: a request's line found by its X-Request-Id
+  (`| json | trace_id=...`); a pod replaced by a rollout still has its 79 lines; 49 apps in 11 namespaces.
+- **j. GitOps with Argo CD: DONE 2026-11-18** (argocd.tf, DESIGN_LOG 58): Argo CD deploys Gitea's `lab` branch
+  (`lab` may be pushed without asking, `main` only by the user; `make kind-up` pushes `lab`: this tree + a write-back
+  commit pinning the image
+  digests), auto-sync with prune and self-heal, the setup Jobs as hooks (migrate PreSync). Found: kube-proxy's
+  iptables syncs failed past ~300 NAT rules in rootless Docker; now nftables mode.
+- **k. Kafka and Elasticsearch on three nodes each: TRIED AND REVERTED 2026-11-18** (DESIGN_LOG 60): it worked
+  (quorums of 3, every partition in sync, the index with a replica), but this machine's 6 CPUs can't run it with
+  the local model during the stack tests (the ask and version tests failed on time, twice); back to one node each,
+  the user's choice. Needs a bigger machine (or the model elsewhere). Kept: ES's free-space watermarks, the index's
+  auto_expand_replicas, kind-up's Docker 29 cleanup, kind-limits in MiB. Postgres failed over to giodat-pg-2 on the
+  way (the API server starved by an ordering mistake): healthy, the replica giodat-pg-1.
 
 ## Verified (2026-11-01; updated 2026-11-11)
 
@@ -200,7 +179,7 @@ Ingress exposes the public API and the two public web apps, not the operator con
 production; not in CI.
 Terraform on kind (2026-11-11, `deploy/terraform`, DESIGN_LOG 32-45): practice, not production; not in CI. Where each
 piece stands (each step ended with the stack tests passing on the cluster: `make e2e` 31, web 13, admin 5):
-- **The cluster:** 3 kind nodes; Terraform applies the app from `deploy/k8s/overlays/kind`; Traefik's Ingress serves
+- **The cluster:** 3 kind nodes; Terraform applied the app from `deploy/k8s/overlays/kind` (Argo CD since 2026-11-18); Traefik's Ingress serves
   the public API and the two public web apps (the operator console and `api-internal` not routed); kind's network
   plugin enforces the NetworkPolicies.
 - **Elasticsearch** through ECK (DESIGN_LOG 33): security and TLS on, one user per job (no password 401, each user
@@ -316,11 +295,9 @@ version); there is no "unlimited" value.
   runs it on the local Gitea, so nothing proposes updates yet. The admin consoles' CSP (`form-action 'self'`) hasn't
   been run against SSO (`docker-compose.oidc.yml`): with JavaScript on, the sign-in redirect is a client navigation
   (fine); a no-JS form POST redirecting to the IdP would be blocked. Exact-version images without a digest (TEI,
-  Jaeger, Elasticsearch, the exporter) are pinned by version only. On this machine, container starts sometimes fail
-  once with "unable to create session key: disk quota exceeded" (the kernel's per-user key quota under rootless
-  Docker, 200 keys, one per container; raising `kernel.keys.maxkeys` is a host change, not made). With compose and
-  kind both up the quota is full and retries don't help (2026-11-12, kind's migrate Job): `docker compose stop` frees
-  it.
+  Jaeger, Elasticsearch, the exporter) are pinned by version only. Container starts failed with "unable to create session key:
+  disk quota exceeded" (the kernel's per-user key quota under rootless Docker, 200 keys, one per container): the user
+  raised it to 2,000 on 2026-11-12 (`/etc/sysctl.d/90-rootless-docker-keys.conf`; SETUP.md Part 1.4).
 - **Usage metering for billing** (DESIGN_LOG 53; GLOSSARY "Billing"): built 2026-11-12 (steps 1-5 and the review
   follow-up): AI tokens per model and seats rolled up daily, the close (catching up missed months), adjustments, the
   purged-user placeholder, retention, the push (closed rows as the queue; the `file` provider stands in), the API,
@@ -334,10 +311,12 @@ version); there is no "unlimited" value.
   mail through Mailpit, resolved mail too, MalwareUploaded on the EICAR upload), ask through a model service outside
   the cluster (DESIGN_LOG 55: `llm_backend` = ollama, answered in 8 s; Claude's key goes to OpenBao `llm`), `make
   search-eval` (the same numbers as compose: hit@1 55/86/82%, cross-lingual 0/50/50%) and `make load-probe` (held:
-  429s, never a timeout or 500) through `make kind-e2e ARGS=...`. In flight: SSO, load-ingest (above). Compose-only:
+  429s, never a timeout or 500) through `make kind-e2e ARGS=...`. SSO and load-ingest since ("Kind closer to production"). Compose-only:
   CI's `e2e.yml`.
-- **Disk on the dev VM** (2026-11-12, 21 GB left): `kind load` leaves every replaced image in each node; the cleanup
-  is now part of `deploy/terraform/README.md` step 2. 28 GB freed (old node images, minikube's leftovers, build cache).
+- **Disk on the dev VM** (2026-11-18: 58 GB free of 295, 80%): the kind nodes keep every image they replaced (first
+  `kind load`'s records, since the registry the old digests: 17-21 GB per node) and Docker 29's builds leave cache and
+  dangling images; `make kind-up` cleans all three each run since e383cb7 (32 GB freed). The rest of the disk is
+  outside the lab (the user's to free).
 - **Search quality:** `make search-eval` (12 docs EN/DE, 22 queries). Baseline 2026-11-03, hit@1 keyword 55% / vector
   86% / hybrid 82%; cross-lingual 0 / 50 / 50%. Open: hybrid trails vector alone (RRF gives a wrong keyword match
   equal weight), and "Wie viele Urlaubstage habe ich?" misses the English leave policy in every mode. Grow the

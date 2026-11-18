@@ -65,10 +65,15 @@ The full map, with the rules for each part, is in `CLAUDE.md` ("Layout", "Layere
 | `packages/shared` | TypeScript shared by the web apps: API client, formatting, types, the upload engine, sign-in helpers (dev tokens, OIDC refresh) |
 | `apps/web` | end-user Next.js app (http://localhost:3001) |
 | `apps/admin-web` | admin console, deployed twice: tenant console (http://localhost:3000) and operator console (http://localhost:3002) |
-| `adapter/`, `files-proxy/`, `pgbouncer/`, `seaweedfs/`, `es/`, `observability/`, `deploy/` | storage events → S3-style events, the download origin, the connection pooler's config, storage identities and lifecycle rules, the index mapping, Prometheus config and alerts, an example edge proxy, the Kubernetes practice sandboxes (`deploy/k8s`: the Kustomize manifests; `deploy/terraform`: kind + Terraform, which applies them) |
+| `adapter/`, `files-proxy/`, `pgbouncer/`, `seaweedfs/`, `es/`, `observability/`, `deploy/` | storage events → S3-style events, the download origin, the connection pooler's config, storage identities and lifecycle rules, the index mapping, Prometheus config and alerts, an example edge proxy, the Kubernetes practice lab and dev stack (`deploy/k8s`: the Kustomize manifests; `deploy/terraform`: kind, Terraform for the platform, Argo CD for the app; its `SETUP.md` sets it up on a new machine) |
 | `docs/` | `DESIGN_LOG.md` (why), `RUNBOOK.md` (outages), `STATUS.md` (verified, open), the design review |
 
 ## Run
+
+Two stacks, one at a time (the dev machine can't hold both):
+- **kind, the dev stack** (closest to production: TLS, operators, a secret manager, network policies, monitoring,
+  GitOps): `AUTO_APPROVE=1 make kind-up`, then `make kind-e2e`. Setting it up on a new machine: `deploy/terraform/SETUP.md`.
+- **compose**, the second: for compose's own features and before a release, below.
 
 ```bash
 make up                             # generates lock files if missing, then docker compose up --build
@@ -428,6 +433,7 @@ docker compose up -d --build
 make e2e                                   # = E2E_API_URL=http://localhost:8000 uv run pytest tests/e2e -m e2e
 make web-e2e                               # Playwright: the web app in a real browser
 make admin-e2e                             # Playwright: tenant console (:3000) + operator console (:3002)
+make kind-e2e                              # the same three suites against the kind lab, through port-forwards
 ```
 
 Run e2e from the host, as your own user (no sudo): presigned URLs are signed for `localhost:8333`.

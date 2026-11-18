@@ -1,10 +1,11 @@
 # Kubernetes practice sandbox (minikube)
 
-The manifests here are the app's one description. Since 2026-11-11 they run on a kind cluster built by Terraform
-(`deploy/terraform/README.md`); the minikube cluster below was deleted then, and its steps stay as the explanation.
+The manifests here are the app's one description. Since 2026-11-11 they run on a kind cluster (Terraform for the
+platform, Argo CD for the app since 2026-11-18: `deploy/terraform/README.md`; a new machine: `deploy/terraform/SETUP.md`);
+the minikube cluster below was deleted then, and its steps stay as the explanation of the manifests.
 
-**Practice, not production.** A local cluster to learn Kubernetes on this project; Docker Compose stays the dev
-stack and what CI's stack tests use. Nothing here is supported or tested in CI yet. The rules still apply: the
+**Practice, not production.** Kind is the dev stack since 2026-11-12 (compose the second; CI's stack tests still use
+compose). Nothing here is supported or tested in CI yet. The rules still apply: the
 invariants in `CLAUDE.md` (credentials per service, the no-egress extractor of `docs/DESIGN_LOG.md` 28) hold here
 too.
 
@@ -161,5 +162,5 @@ settings refuse that backend without one. Set it on the two APIs' Deployments.
 
 ## Later
 
-Not done here: Prometheus and the alerts; NetworkPolicies for the other services (only the extractor has one);
-Helm or Kustomize overlays per environment; a real secret store.
+Not done on minikube, done since on kind (`deploy/k8s/overlays/kind`, `deploy/terraform`): Prometheus and the alerts,
+default-deny NetworkPolicies for every service, an overlay per environment, a real secret store (OpenBao).

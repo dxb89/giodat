@@ -11,7 +11,7 @@ networking:
 nodes:
   - role: control-plane
     # the ingress controller's NodePort, reachable only from this machine (8080 is Gitea's; rootless Docker can't
-    # bind below 1024): http://app.giodat.test:8088 etc.
+    # bind below 1024): https://app.giodat.test:8088 etc. (HTTPS only: edge.tf)
     extraPortMappings:
       - {containerPort: 30080, hostPort: 8088, listenAddress: 127.0.0.1, protocol: TCP}
   - role: worker

@@ -1,124 +1,35 @@
-# Terraform on kind: the local production imitation
+# Kind: the dev stack, the local production imitation
 
-**Practice, not production.** A 3-node kind cluster, with Terraform owning the platform and the app applied from
-our Kustomize manifests (`docs/DESIGN_LOG.md` 32). Compose stays the dev stack and what CI tests; `deploy/k8s`
-explains the manifests themselves (written for minikube, the cluster before this one). No `sudo` anywhere; run one stack at a time (`docker compose stop`).
+**The dev stack since 2026-11-12** (DESIGN_LOG 56): verify changes here first, compose second. **Practice, not
+production.** A 3-node kind cluster in rootless Docker: Terraform owns the platform, Argo CD deploys the app from our
+Kustomize manifests (DESIGN_LOG 58), and the stores a production cluster keeps outside itself (secrets, state,
+backups, the model service, the IdP) run outside it here too. `deploy/k8s` explains the manifests themselves. No `sudo`
+in daily use; run one stack at a time (`docker compose stop` before kind, `docker stop lab-control-plane lab-worker
+lab-worker2` before compose).
+
+**Setting it up on a new machine:** [`SETUP.md`](SETUP.md), step by step. **Every day:** `AUTO_APPROVE=1 make kind-up`
+(deploy this tree), `make kind-e2e` (the stack tests), the other `make kind-*` targets (CLAUDE.md's command list).
 
 | Layer | Owned by | Where |
 |---|---|---|
-| The cluster | the kind CLI (production: an infra layer, EKS etc.) | `kind.yaml` |
-| Namespace, ingress controller (Traefik) | Terraform | `main.tf` |
+| The cluster (3 nodes, kube-proxy in nftables mode), its caps (26 GB, 5 CPUs) | the kind CLI, `kind-limits.sh` (production: an infra layer, EKS etc.) | `kind.yaml` |
+| Images: the lab's registry, pull-through caches for the public registries | a compose project on kind's network; `kind-registry.sh` points the nodes at it | `deploy/registry` |
+| Ingress (Traefik, HTTPS only on 127.0.0.1:8088), its certificate (cert-manager, a lab CA) | Terraform | `main.tf`, `edge.tf` |
 | Every credential's value | OpenBao, outside the cluster; ESO makes the Secrets, Reloader restarts their users | `deploy/openbao`, `secrets.tf`, `charts/secrets` |
-| Elasticsearch: the ECK operator, the cluster (security and TLS on), one user per job | Terraform (Elastic's charts) | `elasticsearch.tf` |
-| Postgres: the CloudNativePG operator, a primary and a replica | Terraform (CloudNativePG's charts) | `postgres.tf` |
-| Kafka: the Strimzi operator, one KRaft node | Terraform (Strimzi's chart + our `charts/kafka`) | `kafka.tf` |
-| The app (every Deployment, StatefulSet, Job, the Ingress, the extractor's NetworkPolicy) | Kustomize, applied by Terraform | `deploy/k8s/base` via `deploy/k8s/overlays/kind` |
-
-## On another computer (the whole checklist)
-
-1. **Once, with sudo:** Docker (rootless or not) on cgroup v2, for rootless with the `cpu memory pids` controllers
-   delegated (`cat /sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/cgroup.controllers`); the
-   kernel modules `ip_tables iptable_nat ip6_tables ip6table_nat` (`lsmod`); the inotify limits (`deploy/k8s/README.md`
-   step 1); for rootless Docker on a network whose DNS containers can't reach, `dns` in `~/.config/docker/daemon.json`.
-   About 8 CPUs, 24-32 GB RAM, 60 GB free disk.
-2. **Tools** into `~/.local/bin`, checksum-checked ("The tools" below): kind, kubectl, helm, terraform; plus uv and
-   Node 24 for the stack tests.
-3. **The repo:** `git clone` (never copy `.terraform/`, or the other machine's state bucket: they describe its
-   cluster). `terraform init` (in the steps below, once the state bucket of step 4 exists) downloads the providers,
-   checked against the committed lock file.
-4. **The cluster, then OpenBao** (the secret manager; it joins kind's Docker network, so the cluster comes first):
-   `kind create cluster --config deploy/terraform/kind.yaml`, then `deploy/openbao/setup.sh` (its own CA, started,
-   initialised, unsealed; `~/.config/giodat/openbao/init.json` holds that machine's unseal key and root token: never
-   copy it to another machine, never commit it). In every shell that runs Terraform or the CLI:
-   `. ~/.config/giodat/openbao/env`. After each reboot, `deploy/openbao/setup.sh` again (it unseals).
-   **Then the state bucket:** `deploy/tfstate/setup.sh` (keys, certificate, a versioned bucket on 127.0.0.1:8433), and
-   `. ~/.config/giodat/tfstate/env` in the same shells: Terraform keeps its state there, never in a local file.
-   **Then the backups store:** `deploy/pgbackups/setup.sh` (after OpenBao: CNPG's key goes there; the store joins
-   kind's network, so the cluster first). After each reboot, both setup scripts again.
-5. **Compose once** (`make up`, then `docker compose stop`): it builds the app and web images and downloads the
-   embedding model into a volume the seed step copies from.
-6. **The steps below**, in order. On a good network the nodes pull the public and operator images themselves: only
-   the four `giodat*` images need `kind load`. On a poor one, load those too, as archives: the base's (step 2) and
-   the operators' (`docker.elastic.co/eck/eck-operator:3.5.0`, `ghcr.io/cloudnative-pg/cloudnative-pg:1.30.1`,
-   `ghcr.io/cloudnative-pg/postgresql:16`, `quay.io/strimzi/operator:1.3.1`, `quay.io/strimzi/kafka:1.3.1-kafka-4.2.1`,
-   `ghcr.io/cloudnative-pg/plugin-barman-cloud:v0.16.0` and `-sidecar:v0.16.0`; cert-manager's four `quay.io/jetstack/cert-manager-*:v1.21.3`,
-   which this Docker couldn't export: `docker exec <node> crictl pull <image>` on each node).
-
-## Up (verified 2026-11-11)
-
-```bash
-# 1. the cluster (context kind-lab); kind's own network plugin enforces NetworkPolicies (checked with
-#    deploy/k8s/checks: with the deny policy a pod reached nothing, not by name, IP or the internet)
-kind create cluster --config deploy/terraform/kind.yaml
-
-# (with ECK: also its operator image, docker.elastic.co/eck/eck-operator:3.5.0, the same way)
-# 2. the images, from your local Docker (nothing pulled by the nodes; this network breaks big downloads).
-#    The web and adapter images are compose's builds: `make up` once first (then `docker compose stop`).
-docker build -t giodat:dev . && docker tag giodat-dev-web:latest giodat-web:dev \
-  && docker tag giodat-dev-admin-web:latest giodat-admin-web:dev && docker tag giodat-dev-s3-event-adapter:latest giodat-adapter:dev
-# one platform per archive: `kind load docker-image` fails on multi-platform images ("content digest ... not found")
-for i in $(grep -h "image:" deploy/k8s/base/*.yaml | awk '{print $NF}' | sort -u); do
-  docker save --platform linux/amd64 -o /tmp/img.tar "$i" && kind load image-archive --name lab /tmp/img.tar; done
-# after every load or deploy, each node keeps the images it replaced (60 GB on 2026-11-12, 32 GB on 2026-11-18): drop
-# those no container uses (make kind-up does it each time). Never prune the untagged `kindest/node` Docker image: the
-# nodes run on it.
-for n in $(kind get nodes --name lab); do docker exec "$n" crictl rmi --prune >/dev/null; done
-# and Docker's build cache, which every rebuild grows: what wasn't used for two days goes (Docker 29 dropped the
-# keep-storage flag)
-docker builder prune -f --filter until=48h
-
-# 3. OpenBao's plumbing (and the namespace) first, then its credentials: new random ones on a new machine
-. ~/.config/giodat/openbao/env && . ~/.config/giodat/tfstate/env
-cd deploy/terraform && terraform init && terraform apply -target=kubernetes_namespace_v1.giodat \
-  -target=vault_mount.giodat -target=vault_kubernetes_auth_backend_role.eso -target=vault_kubernetes_auth_backend_config.kind \
-  -target=kubernetes_cluster_role_binding_v1.eso_token_review -target=kubernetes_config_map_v1.openbao_ca \
-  -target=helm_release.external_secrets -target=helm_release.reloader
-cd ../.. && python3 deploy/openbao/seed.py && cd deploy/terraform
-
-# 5. seed the embedder's model and ClamAV's signatures (their downloads break here): create the claims under the
-#    names the StatefulSets' volumeClaimTemplates use (they adopt them), fill them from compose's volume and the
-#    ClamAV image, then remove the seed pod
-docker run --rm -v giodat-dev_embeddings-models:/m:ro --entrypoint tar busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec -C /m -cf - . > /tmp/models.tar
-docker run --rm --entrypoint tar clamav/clamav:1.5.4@sha256:45fe5149fbee5a46509c9848ef20d0c354b7b2323c9369f285939a37cf33422a -C /var/lib/clamav -cf - . > /tmp/clamav.tar
-kubectl -n giodat apply -f - <<'YAML'
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata: {name: models-embeddings-0, labels: {app: embeddings}}
-spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 2Gi}}}
----
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata: {name: db-clamav-0, labels: {app: clamav}}
-spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}
----
-apiVersion: v1
-kind: Pod
-metadata: {name: seed}
-spec:
-  containers:
-    - {name: seed, image: busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec, command: [sleep, "3600"],
-       volumeMounts: [{name: models, mountPath: /models}, {name: clamav, mountPath: /clamav}]}
-  volumes:
-    - {name: models, persistentVolumeClaim: {claimName: models-embeddings-0}}
-    - {name: clamav, persistentVolumeClaim: {claimName: db-clamav-0}}
-YAML
-kubectl -n giodat wait --for=condition=Ready pod/seed && kubectl -n giodat exec -i seed -- tar -C /models -xf - < /tmp/models.tar \
-  && kubectl -n giodat exec -i seed -- tar -C /clamav -xf - < /tmp/clamav.tar \
-  && kubectl -n giodat exec seed -- chmod -R a+rwX /models /clamav && kubectl -n giodat delete pod seed
-
-# 6. everything else: 66 objects (67 with the namespace); ~3 min until every pod runs. A saved plan file
-#    (-out) holds the secrets in plain text too.
-terraform apply
-```
+| Terraform's state | a versioned, locked bucket outside the cluster | `deploy/tfstate` |
+| Elasticsearch: the ECK operator, one node (security and TLS on), one user per job | Terraform (Elastic's charts) | `elasticsearch.tf` |
+| Postgres: the CloudNativePG operator, a primary and a replica, PgBouncer, backups outside the cluster | Terraform (CloudNativePG's charts) | `postgres.tf`, `deploy/pgbackups` |
+| Kafka: the Strimzi operator, one KRaft node, a user per service | Terraform (Strimzi's chart + our `charts/kafka`) | `kafka.tf` |
+| Valkey, SeaweedFS | Terraform (their charts) | `redis.tf`, `seaweedfs.tf` |
+| Monitoring (Prometheus, Alertmanager, Grafana, Mailpit), logs (Loki, Alloy) | Terraform | `monitoring.tf`, `logging.tf` |
+| What answers ask (extractive, Claude, or the local model outside the cluster); sign-in (dev login or the IdP outside) | Terraform switches (`llm_backend`, `sso`) | `llm.tf` + `deploy/llm`, `auth.tf` + `deploy/oidc` |
+| Argo CD and its project | Terraform | `argocd.tf` |
+| The app (every Deployment, StatefulSet, Job, Service, the Ingress, the NetworkPolicies) | Argo CD, from Gitea's `lab` branch (`make kind-up` pushes it) | `deploy/k8s/base` via `deploy/k8s/overlays/kind` |
 
 **Check it:** `curl --resolve api.giodat.test:8088:127.0.0.1 --cacert <(kubectl -n cert-manager get secret
-giodat-edge-ca -o jsonpath='{.data.ca\.crt}' | base64 -d) https://api.giodat.test:8088/readyz` (HTTPS only: `edge.tf`) ("ok", every dependency); the
-operator console and `api-internal` are not routed (404: invariant 11). The stack tests use compose's ports, so
-forward them as in `deploy/k8s/README.md` (storage from `seaweedfs-s3`: `seaweedfs` is only a DNS name here, which
-port-forward can't use) and pass the JWT key from OpenBao: `E2E_JWT_SECRET=$(docker exec -e BAO_TOKEN
-giodat-openbao-openbao-1 bao kv get -mount=giodat -field=jwt-secret api-auth) make e2e`, then
-`make web-e2e` and `make admin-e2e`. Verified 2026-11-11 (first apply): 30, 13 and 5 passed (31, 13, 5 since); a second `terraform plan`: "No
-changes".
+giodat-edge-ca -o jsonpath='{.data.ca\.crt}' | base64 -d) https://api.giodat.test:8088/readyz` ("ok", every
+dependency); the operator console and `api-internal` are not routed (404: invariant 11). The stack tests: `make
+kind-e2e` (compose's ports forwarded to the cluster's services, the JWT key from OpenBao).
 
 ## Elasticsearch through ECK (2026-11-11)
 
@@ -157,12 +68,13 @@ The CloudNativePG operator runs `giodat-pg`: Postgres 16 (compose's major versio
 replica; it promotes the replica when the primary goes. The overlay deletes the base's StatefulSet and makes the
 `postgres` Service a name (`ExternalName`) for CNPG's `giodat-pg-rw`, a DNS alias for a Service whose stable IP the operator
 always routes to the primary, so every `DATABASE_URL` stays. `migrate` still runs as the owner (`postgres`, CNPG's superuser access, the password from
-OpenBao's `giodat/postgres`); the services log in as `giodat` (db-login Job, member of `giodat_app`). Backups (base
-backups + WAL to the object store) are a later step.
+OpenBao's `giodat/postgres`); the services log in as `giodat` (db-login Job, member of `giodat_app`). Backups: below.
+Which instance is the primary changes with a failover (`giodat-pg-2` since 2026-11-18): read it from the cluster.
 
 ```bash
 kubectl -n giodat get cluster.postgresql.cnpg.io giodat-pg      # instances, ready, the current primary
-kubectl -n giodat exec giodat-pg-1 -c postgres -- psql -U postgres -d search -c 'select pg_is_in_recovery()'
+kubectl -n giodat exec "$(kubectl -n giodat get cluster giodat-pg -o jsonpath='{.status.currentPrimary}')" -c postgres \
+  -- psql -U postgres -d search -c 'select pg_is_in_recovery()'
 ```
 
 **Failover, measured 2026-11-11** (39 files before and after, the API recovering by itself, the stack tests green
@@ -194,7 +106,8 @@ while); it's a name for `giodat-pg-rw` since: the same crash, the API ready afte
 ## Kafka through Strimzi (2026-11-11)
 
 The Strimzi operator runs `giodat`: Kafka 4.2.1, one KRaft node that is both controller and broker (compose's
-shape, replication factor 1), plain listener on 9092 (no auth yet: STATUS). Its custom resources (`Kafka`,
+shape, replication factor 1; three were tried and didn't fit this machine: DESIGN_LOG 60), every client logged in
+(below). Its custom resources (`Kafka`,
 `KafkaNodePool`) are a small chart in the repo, `charts/kafka`, which Terraform installs with `helm_release`: a
 `kubernetes_manifest` would need Strimzi's CRDs at plan time, before the operator that brings them exists. The
 overlay deletes the base's StatefulSet and makes the `kafka` Service a name for `giodat-kafka-bootstrap`, so
@@ -202,7 +115,7 @@ brokers advertise their own pod names.
 
 **Hardened** (DESIGN_LOG 41): every client logs in on `kafka:9093` as its own user (SCRAM-SHA-512) over TLS from
 Strimzi's CA, and each user's ACLs allow only its topics and consumer group: who may do what is `kafka/access.json`,
-the one definition (Terraform passes it to `charts/kafka`; compose's turn is next). Topics are `KafkaTopic` resources
+the one definition (Terraform passes it to `charts/kafka`; compose's `kafka-setup` reads it too). Topics are `KafkaTopic` resources
 (the overlay drops the init-topics Job); users are `KafkaUser` resources, their passwords generated by Strimzi's user
 operator into a Secret of the same name. SeaweedFS can't log in (its notifier has no SASL): `9092` is its own
 listener, reachable only from its pod (Strimzi's NetworkPolicy) and the anonymous user may only write
@@ -214,6 +127,10 @@ SeaweedFS's; the stack tests pass.
 ```bash
 kubectl -n giodat get kafka,kafkanodepool          # ready, version; the node pool's replicas
 ```
+
+Its controller quorum is static: Strimzi can't grow or shrink it in place. Changing the node count means re-forming
+the cluster at an idle moment (RUNBOOK "Kind: Kafka has to be re-formed"). When `charts/kafka` changes, bump its
+version in `Chart.yaml`: Terraform compares the version, not the files.
 
 ## Credentials: OpenBao, ESO, Reloader (2026-11-11)
 
@@ -332,14 +249,7 @@ kubectl -n monitoring port-forward svc/kps-grafana 3030:80             # user ad
 . ~/.config/giodat/openbao/env && docker exec -e BAO_TOKEN giodat-openbao-openbao-1 bao kv get -mount=giodat -field=admin_password grafana
 ```
 
-Its images, loaded like the others in step 2 on a slow network (`docker pull --platform linux/amd64`, then
-`docker save` + `kind load image-archive`): `quay.io/prometheus/prometheus:v3.16.0-distroless`,
-`quay.io/prometheus/alertmanager:v0.35.0`, `quay.io/prometheus-operator/prometheus-operator:v0.95.2`,
-`quay.io/prometheus-operator/prometheus-config-reloader:v0.95.2`, `docker.io/grafana/grafana:13.3.1-distroless`,
-`quay.io/kiwigrid/k8s-sidecar:2.14.3`, `quay.io/prometheus/node-exporter:v1.12.1-distroless`,
-`registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.20.0`; Grafana, `registry.k8s.io/metrics-server/
-metrics-server:v0.9.0` and `axllent/mailpit:v1.29.6` don't export for one platform from this Docker (a 15 KB archive, "content digest not found"):
-`docker exec <node> crictl pull <image>` on each node instead.
+Its images come through the lab's pull-through caches like every other (below).
 
 ## What answers "ask": an outside model service (2026-11-12)
 
@@ -391,8 +301,9 @@ docker.io, quay.io, ghcr.io and registry.k8s.io: each third-party image crosses 
 and every rebuilt cluster gets the local copy (measured: 17 s the first pull, 1.7 s the next node). Unused cached
 layers expire after 7 days. `kind-registry.sh` points each node's containerd at them (config_path and a hosts.toml
 per registry); a cache that's down falls back to the upstream registry. Docker Hub is pulled anonymously (its
-limit: 100 pulls per 6 hours, now rarely reached). Digests per build (the stricter production form) come with GitOps
-(STATUS: j). Step 2's `kind load` remains only for a cluster created before the registry.
+limit: 100 pulls per 6 hours, now rarely reached). The deployed images are pinned by digest in the `lab` commit
+(GitOps, below). Each deploy leaves the replaced digests in the nodes: `make kind-up` removes the images no container
+uses (`crictl rmi --prune`), and the registry's own unreferenced builds after a healthy sync.
 
 ## The tools
 
@@ -457,7 +368,8 @@ kind delete cluster --name lab               # everything, including the data
   `*_by_query` calls make first (that takes `maintenance`); sharing failed with 403 and the stack test caught it.
   Elasticsearch re-read the roles Secret within about a minute, no restart.
 - **The image is part of the change:** the cluster ran a `giodat:dev` built before the credentials code, so the
-  app sent none (401) though its pods had them. Rebuild, `kind load`, restart.
+  app sent none (401) though its pods had them. Since GitOps the deployed digest is in the `lab` commit, so a stale
+  image shows there.
 - **An operator can undo what it doesn't own:** Strimzi's user operator removes the ACLs of principals that have no
   `KafkaUser`, so the anonymous ACL vanished within minutes and SeaweedFS's events were refused (uploads still
   finished: `complete` queues the check itself, but the storage event no longer raced ahead, which a stack test
@@ -467,9 +379,11 @@ kind delete cluster --name lab               # everything, including the data
   (or `IdempotentWrite`); the APIs only ping, so they no longer make a producer at all (an admin client pings).
 - **A local chart changes only with its version:** Terraform compares the chart's version, not its files: bump it.
 - **Jobs that delete themselves show as drift:** the setup Jobs remove themselves 10 minutes after finishing
-  (`ttlSecondsAfterFinished`), so a later plan wants to create them again; applying runs migrate and the setup
-  again, harmlessly (they're idempotent). That is the intended "every deploy migrates".
+  (`ttlSecondsAfterFinished`), so Terraform kept wanting to create them again. Under Argo CD they're sync hooks
+  instead (`migrate` and `db-login` before the rollout): "every deploy migrates" by design.
 
-## Next practice steps
+## Open
 
-Kafka: the same logins and ACLs in compose (from `kafka/access.json`); three brokers. Postgres: backups outside the cluster. Then remote state (a local S3 bucket), and Argo CD for the app.
+What's left and why: `docs/STATUS.md` ("Kind closer to production", "Tasks"): the web apps under their https
+origins (d2), the upgrade drill's gaps (migrate under old code, writes), a node-failure drill and three-node Kafka and
+Elasticsearch (both need a bigger machine), OpenBao's lab shortcuts.
