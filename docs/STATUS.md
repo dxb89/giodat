@@ -94,7 +94,11 @@ work: `deploy/openbao/setup.sh` (unseal after a reboot), the outside stores up (
      user's choice: its e2e job would start compose beside kind; `docker update --restart=always gitea-runner-1 &&
      docker start gitea-runner-1` undoes it); CI waits for the isolated runner VM.
    - **g. An upgrade drill:** the previous release, then this one rolled in under traffic (invariant 16).
-   - **h. A restore drill:** Postgres from the backups store into a fresh cluster, the data checked.
+   - **h. A restore drill: DONE 2026-11-18** (`make kind-restore-drill`): a new CNPG cluster bootstrapped from the store
+     outside the cluster alone restored in 60 s with every row (2,099 tenants, 2,635 users, 2,156 files, 2,382
+     versions, 6,457 audit events, the same as live); the drill cluster, its volume and its policy removed after.
+     Found on the way: the daily backup of 2026-11-17 failed ("instance manager was restarted during backup": the VM's
+     suspend); the next day's succeeded. No alert covers a failed backup yet (a rule on CNPG's metrics would).
    - **i. Log aggregation** (Loki/Alloy; logs by trace id), ~0.5 GB RAM.
    - **j. GitOps with Argo CD.**
    - **k. Kafka and Elasticsearch on three nodes each** (failover drills only; heavy RAM).

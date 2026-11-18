@@ -72,7 +72,10 @@ new index, swap, delete the old one (`curl -u giodat-admin -X DELETE localhost:9
 
 Postgres holds files, versions, shares, tenants, quota and the audit log. Restore it from your
 backups (the managed service's point-in-time recovery; compose has none: a lost `pg-data` volume
-means starting over). After restoring to time T:
+means starting over). On the kind lab the restore is rehearsed: `make kind-restore-drill` bootstraps a new CNPG
+cluster from the store outside the cluster (`deploy/pgbackups`: the latest base backup plus the archived WAL; its
+`bootstrap.recovery` with the Barman Cloud plugin's `externalClusters` entry is the recipe for a real restore) and
+compares its rows with the live ones (2026-11-18: identical, restored in 60 s). After restoring to time T:
 
 1. Stop every app service first, so nothing writes to the old database meanwhile.
 2. `python -m giodat migrate --status` must show nothing pending or changed; `migrate` brings a
