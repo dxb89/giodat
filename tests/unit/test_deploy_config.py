@@ -893,6 +893,9 @@ def test_the_upgrade_drill_rolls_back_to_the_previous_release_then_forward_under
     assert '[ -n "$secret" ]' in drill               # a sealed OpenBao stops the drill, not 401s on every request
     # this tree's images are built before the traffic: a build on the same machine starved the pods mid-rollout
     assert drill.index("docker build -q -t giodat:dev .") < drill.index("kind-traffic.py")
+    up = (ROOT / "deploy/terraform/kind-up.sh").read_text()   # the same builds, or kind-up finds nothing cached
+    assert "docker build -q -t giodat:dev ." in up and "docker compose build -q web admin-web s3-event-adapter" in up
+    assert "docker compose build -q web admin-web s3-event-adapter" in drill
     # /readyz's 503 is a pod leaving the rotation on purpose, not a failed request: the traffic never counts it
     traffic = (ROOT / "deploy/terraform/kind-traffic.py").read_text()
     paths = re.findall(r'\("[a-z.]+", "(/[^"]*)"', traffic)

@@ -71,7 +71,8 @@ work: `deploy/openbao/setup.sh` (unseal after a reboot), the outside stores up (
      `make kind-e2e` 31, 13, 6.
    - **e. Two copies of the APIs and web apps: DONE 2026-11-12.** replicas 2, one per node where possible
      (topology spread, ScheduleAnyway), rollouts that never drop below them (maxUnavailable 0, maxSurge 1), a
-     PodDisruptionBudget each (minAvailable 1), a 15 s preStop pause (the Service and ingress drop the pod first; 5 s until the upgrade drill, g).
+     PodDisruptionBudget each (minAvailable 1), a 15 s preStop pause (the Service and ingress drop the pod first;
+     5 s until the upgrade drill, g).
      `make kind-rollout-check` (traffic through the ingress while all five restart): **before, 24 failed requests
      (502s, timeouts); after, 4,702 answered, 0 failed.** No sticky sessions needed (Valkey shares the web apps'
      refreshes: the user's point, DESIGN_LOG 38; the stale comment is gone). `make kind-e2e` 31, 13, 6.
@@ -95,24 +96,27 @@ work: `deploy/openbao/setup.sh` (unseal after a reboot), the outside stores up (
      docker start gitea-runner-1` undoes it); CI waits for the isolated runner VM.
    - **g. An upgrade drill: DONE 2026-11-18** (`make kind-upgrade-drill [PREVIOUS=<ref>]`, DESIGN_LOG 59): back to the
      previous release's images under traffic (signed-in reads), then this tree. With 9fb9aeb (before metering's
-     schema): the old code served every read on the new schema (reads only); the rollouts dropped requests until two fixes, a
-     15 s pre-stop pause and lenient API liveness (5 s, a startup probe). Then 0 failed of 17,637. A release before
+     schema): the old code served every read on the new schema; the rollouts dropped requests until two fixes, a 15 s
+     pre-stop pause and lenient API liveness (5 s, a startup probe). Then 0 failed of 17,637. A release before
      9fb9aeb (2026-11-12) can't run on kind (Gitea's `main` of 2026-11-07: its adapter ran as root, its API had no
-     ES_CA_CERT); the default works from the next release on. Open (the code-review): `migrate` applying a migration
-     while old code serves isn't exercised (the drill starts on the new schema) and the traffic only reads: a
-     database at the previous schema and writing traffic would cover both; the drill's `upgrade-drill` tenant stays
-     in the database. Open: readiness drops both API pods when Postgres answers slower than
-     1 s (a starved node): by design (invariant 11b), noted.
+     ES_CA_CERT); the default works from the next release on. Open:
+     - `migrate` applying a migration while old code serves isn't exercised (the drill starts on the new schema),
+       and the traffic only reads: a database at the previous schema and writing traffic would cover both;
+     - readiness drops both API pods when Postgres answers slower than 1 s (a starved node): by design (invariant
+       11b), noted;
+     - the drill's `upgrade-drill` tenant stays in the database.
    - **h. A restore drill: DONE 2026-11-18** (`make kind-restore-drill`): a new CNPG cluster bootstrapped from the store
      outside the cluster alone restored in 60 s with every row (2,099 tenants, 2,635 users, 2,156 files, 2,382
      versions, 6,457 audit events, the same as live); the drill cluster, its volume and its policy removed after.
      Found on the way: the daily backup of 2026-11-17 failed ("instance manager was restarted during backup": the VM's
-     suspend); the next day's succeeded. Alerted since 2026-11-18: PostgresBackupFailed, PostgresBackupStale, PostgresWalArchivingFailing (CNPG's metrics, scraped on kind).
+     suspend); the next day's succeeded. Alerted since 2026-11-18: PostgresBackupFailed, PostgresBackupStale,
+     PostgresWalArchivingFailing (CNPG's metrics, scraped on kind).
    - **i. Log aggregation: DONE 2026-11-18** (logging.tf): Loki (single binary, 7 days) and Alloy on every node, every
      namespace's pod logs; Grafana's Loki data source. Verified: a request's line found by its X-Request-Id
      (`| json | trace_id=...`); a pod replaced by a rollout still has its 79 lines; 49 apps in 11 namespaces.
    - **j. GitOps with Argo CD: DONE 2026-11-18** (argocd.tf, DESIGN_LOG 58): Argo CD deploys Gitea's `lab` branch
-     (`lab` may be pushed without asking, `main` only by the user; `make kind-up` pushes `lab`: this tree + a write-back commit pinning the image
+     (`lab` may be pushed without asking, `main` only by the user; `make kind-up` pushes `lab`: this tree + a write-back
+     commit pinning the image
      digests), auto-sync with prune and self-heal, the setup Jobs as hooks (migrate PreSync). Found: kube-proxy's
      iptables syncs failed past ~300 NAT rules in rootless Docker; now nftables mode.
    - **k. Kafka and Elasticsearch on three nodes each** (failover drills only; heavy RAM).

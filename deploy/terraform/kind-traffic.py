@@ -10,6 +10,7 @@ import socket
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 import requests
@@ -26,7 +27,7 @@ def resolve(host: str | bytes | None, port: str | int | None, *a: Any, **kw: Any
 
 setattr(socket, "getaddrinfo", resolve)  # noqa: B010 (a module function replaced: not an attribute ty knows to assign)
 stop_file, ca = sys.argv[1], sys.argv[2]
-token = open(sys.argv[3]).read().strip() if len(sys.argv) > 3 else ""
+token = Path(sys.argv[3]).read_text().strip() if len(sys.argv) > 3 else ""
 counts: dict[str, int] = {"ok": 0, "failed": 0}
 errors: dict[str, int] = {}
 failed_at: list[str] = []  # when (UTC), to match failures with pod starts and stops

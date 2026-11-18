@@ -37,15 +37,15 @@ git push -q --force-with-lease origin "$commit:refs/heads/lab"   # `lab` only (t
 # Argo CD: auto-sync back on if someone paused it by hand (RUNBOOK: Terraform doesn't see that change), look at `lab`
 # now (it polls every 3 minutes), then wait for that commit synced (its hooks too: migrate first) and every resource
 # healthy (Deployments rolled out: new digests, new pods)
-argocd() { kubectl --context kind-lab -n argocd "$@"; }
-argocd patch application giodat --type=merge -p '{"spec":{"syncPolicy":{"automated":{"prune":true,"selfHeal":true}}}}' \
+argo_kubectl() { kubectl --context kind-lab -n argocd "$@"; }
+argo_kubectl patch application giodat --type=merge -p '{"spec":{"syncPolicy":{"automated":{"prune":true,"selfHeal":true}}}}' \
   >/dev/null
-argocd annotate application giodat argocd.argoproj.io/refresh=normal --overwrite >/dev/null
+argo_kubectl annotate application giodat argocd.argoproj.io/refresh=normal --overwrite >/dev/null
 want="$commit Succeeded Synced Healthy"
-i=0; until [ "$(argocd get application giodat -o jsonpath='{.status.operationState.syncResult.revision} {.status.operationState.phase} {.status.sync.status} {.status.health.status}')" = "$want" ]; do
-  case "$(argocd get application giodat -o jsonpath='{.status.operationState.syncResult.revision} {.status.operationState.phase}')" in
+i=0; until [ "$(argo_kubectl get application giodat -o jsonpath='{.status.operationState.syncResult.revision} {.status.operationState.phase} {.status.sync.status} {.status.health.status}')" = "$want" ]; do
+  case "$(argo_kubectl get application giodat -o jsonpath='{.status.operationState.syncResult.revision} {.status.operationState.phase}')" in
     "$commit Failed" | "$commit Error")   # a hook (migrate) or an apply failed: no use waiting
-      echo "Argo CD's sync of $commit failed: $(argocd get application giodat -o jsonpath='{.status.operationState.message}')" >&2
+      echo "Argo CD's sync of $commit failed: $(argo_kubectl get application giodat -o jsonpath='{.status.operationState.message}')" >&2
       exit 1 ;;
   esac
   i=$((i + 1)); [ "$i" -lt 180 ] || { echo "Argo CD didn't sync $commit healthy in 15 minutes: kubectl -n argocd get application giodat -o yaml" >&2; exit 1; }

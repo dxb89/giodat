@@ -1,10 +1,9 @@
 #!/bin/sh
 # `make kind-rollout-check` (STATUS: kind closer to production, e): the APIs and web apps restart one after another
 # while requests keep arriving through the ingress, as users' do; it passes only if every rollout finished and no
-# request failed. Covers the routed apps (api, web, admin-web: GET /healthz and /login, 200 only:
-# kind-traffic.py); api-internal and
-# operator-web have no route and roll with the same settings (replicas 2, maxUnavailable 0, preStop, a grace period
-# longer than the slowest request: base/api.yaml).
+# request failed. Covers the routed apps (api, web, admin-web: GET /healthz and /login, 200 only: kind-traffic.py);
+# api-internal and operator-web have no route and roll with the same settings (replicas 2, maxUnavailable 0, preStop,
+# a grace period longer than the slowest request: base/api.yaml).
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"

@@ -985,7 +985,7 @@ runs; nothing proved it. `make kind-upgrade-drill`:
 - **Today's manifests with the previous images:** the previous release may predate kind's overlay. That limits which
   releases qualify: the first run used Gitea's `main` of 2026-11-07, older than kind's hardening and Elasticsearch's
   TLS, and failed for that (its adapter ran as root; its API didn't know `ES_CA_CERT`: search 500), not for its
-  schema. A release from before kind can't be drilled; pass `PREVIOUS=` a commit that ran on kind.
+  schema. A release before 9fb9aeb (2026-11-12) can't be drilled; pass `PREVIOUS=` a commit that ran on kind.
 - **What it found, with 9fb9aeb** (2026-11-12, before metering's schema): the old code on the new schema answered
   every read (invariant 16 held for reads), but the rollouts themselves dropped requests (502s from the edge) when every pod rolls
   at once on the CPU-capped lab, which the one-at-a-time rollout check never showed:
