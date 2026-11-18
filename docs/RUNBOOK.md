@@ -82,6 +82,23 @@ new index, swap, delete the old one (`curl -u giodat-admin -X DELETE localhost:9
   (Terraform doesn't notice the change), or `kubectl -n argocd patch application giodat --type=merge -p
   '{"spec":{"syncPolicy":{"automated":{"prune":true,"selfHeal":true}}}}'`.
 
+## Kind: Elasticsearch stays yellow, a replica unassigned
+
+`_cluster/allocation/explain` (as the `elastic` user, its password on stdin: `curl -K-`) names the decider. Disk
+watermarks are the usual one on kind: its nodes see the host's shared disk (kind sets them in free space, DESIGN_LOG
+60; free host disk first). ECK restarts nodes only while the cluster is green, so a config change can't fix a yellow
+cluster by itself: set the same watermark values as a transient cluster setting (`PUT _cluster/settings`), and ECK
+continues once the replica is placed.
+
+## Kind: Kafka has to be re-formed (a static quorum)
+
+Strimzi can't add controllers to a static quorum. With the pipeline idle (no unsent `outbox` row, no version in a
+pipeline status), pause the operator (`kubectl -n giodat annotate kafka giodat strimzi.io/pause-reconciliation=true`),
+delete the node pool and its volumes, remove the annotation, and apply the chart (bump its version: Terraform
+compares versions). The Kafka resource keeps the cluster id and certificates; the operators recreate topics, users
+and ACLs (the anonymous-acl hook on the chart's upgrade). Consumers start from `earliest`, so nothing published
+after the re-form is skipped.
+
 ## Kind: reading a pod's logs after it's gone
 
 `kubectl logs` loses a pod's logs when a rollout or a crash replaces it. On kind they're in Loki for 7 days

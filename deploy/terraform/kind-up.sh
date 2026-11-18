@@ -11,7 +11,7 @@ cd "$root"
 . ~/.config/giodat/tfstate/env
 [ -f ~/.config/giodat/llm/env ] && . ~/.config/giodat/llm/env   # llm_backend=ollama, if deploy/llm is set up
 # the images: the app's, and compose's builds of the web apps (their NEXT_PUBLIC_* are build args) and the adapter
-docker build -q -t giodat:dev . >/dev/null
+docker build -q --label com.docker.compose.project=giodat-dev -t giodat:dev . >/dev/null
 docker compose build -q web admin-web s3-event-adapter
 docker tag giodat-dev-web:latest giodat-web:dev
 docker tag giodat-dev-admin-web:latest giodat-admin-web:dev
@@ -39,7 +39,13 @@ awk '$1 ~ /^(docker\.io\/library\/)?import-/ {print $2, $1}' /root/imgs | sort |
   | awk '{print $2}' | xargs -r ctr -n k8s.io images rm --sync > /dev/null
 SH
 done
-docker builder prune -f --keep-storage 10GB >/dev/null
+# Docker's leftovers from every rebuild (Docker 29 dropped the keep-storage flag: the cache grew to 30 GB): build
+# cache unused for two days (the package download caches the builds use each time stay: the slow link), and the
+# replaced images of the lab's own compose projects (this one's, the upgrade drill's), nothing else on this machine
+docker builder prune -f --filter until=48h >/dev/null
+for p in giodat-dev giodat-previous; do
+  docker images --filter dangling=true --filter "label=com.docker.compose.project=$p" -q
+done | sort -u | xargs -r docker rmi >/dev/null 2>&1 || true   # one still used by a container stays
 deploy/terraform/kind-limits.sh   # 26 GB and 5 CPUs at most, so the host stays responsive (idempotent)
 # the network policies name kind's Docker network (the model service and the IdP outside the cluster): Docker
 # assigns it, so check it still is what they say

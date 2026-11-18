@@ -5,27 +5,27 @@
 # limit: a pod over it is OOM-killed inside that cgroup (and restarted), never the kubelet or containerd. (Its
 # memory-pressure eviction still measures the host, so it doesn't fire.) Idempotent; make kind-up runs it. The numbers
 # have one owner: this list; a node kind has that isn't in it is an error (it would run uncapped).
-#   node                memory  cpus
+#   node                memory (MiB)  cpus
 set -eu
-limits="lab-control-plane 4 1.5
-lab-worker 11 1.75
-lab-worker2 11 1.75"
+limits="lab-control-plane 4096 1.5
+lab-worker 11264 1.75
+lab-worker2 11264 1.75"
 for node in $(kind get nodes --name lab); do
   echo "$limits" | grep -q "^$node " || { echo "$node has no limits here: add it (it would run uncapped)" >&2; exit 1; }
 done
-echo "$limits" | while read -r node gb cpus; do
-  docker update --memory "${gb}g" --memory-swap "${gb}g" --cpus "$cpus" "$node" >/dev/null
+echo "$limits" | while read -r node mib cpus; do
+  docker update --memory "${mib}m" --memory-swap "${mib}m" --cpus "$cpus" "$node" >/dev/null
   # the kubelet sees the host (all its memory and CPUs): reserve what the container may not use, plus 0.5 GiB of
   # headroom for the node's own processes (containerd, the kubelet)
-  docker exec -i "$node" sh -s "$gb" "$cpus" <<'SH'
+  docker exec -i "$node" sh -s "$mib" "$cpus" <<'SH'
 set -eu
-gb=$1 cpus=$2
+mib=$1 cpus=$2
 host_kib=$(awk '/MemTotal/ {print $2}' /proc/meminfo)
-reserve_mib=$(( host_kib / 1024 - gb * 1024 + 512 ))
+reserve_mib=$(( host_kib / 1024 - mib + 512 ))
 reserve_m=$(awk -v n="$(nproc)" -v c="$cpus" 'BEGIN { printf "%d", (n - c) * 1000 }')
 # a host smaller than the limit can't reserve the difference: say so instead of writing a negative quantity
 [ "$reserve_mib" -gt 0 ] && [ "$reserve_m" -ge 0 ] \
-  || { echo "$(hostname): the host is too small for ${gb} GB / ${cpus} CPUs: lower its limits" >&2; exit 1; }
+  || { echo "$(hostname): the host is too small for ${mib} MiB / ${cpus} CPUs: lower its limits" >&2; exit 1; }
 cfg=/var/lib/kubelet/config.yaml
 want="systemReserved: {memory: ${reserve_mib}Mi, cpu: ${reserve_m}m}"
 if ! grep -qxF "$want" "$cfg"; then

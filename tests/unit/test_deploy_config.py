@@ -892,9 +892,10 @@ def test_the_upgrade_drill_rolls_back_to_the_previous_release_then_forward_under
     assert '"$tmp/token" &' in drill                                         # a file: an argument shows in ps
     assert '[ -n "$secret" ]' in drill               # a sealed OpenBao stops the drill, not 401s on every request
     # this tree's images are built before the traffic: a build on the same machine starved the pods mid-rollout
-    assert drill.index("docker build -q -t giodat:dev .") < drill.index("kind-traffic.py")
+    build = "docker build -q --label com.docker.compose.project=giodat-dev -t giodat:dev ."
+    assert drill.index(build) < drill.index("kind-traffic.py")
     up = (ROOT / "deploy/terraform/kind-up.sh").read_text()   # the same builds, or kind-up finds nothing cached
-    assert "docker build -q -t giodat:dev ." in up and "docker compose build -q web admin-web s3-event-adapter" in up
+    assert build in up and "docker compose build -q web admin-web s3-event-adapter" in up
     assert "docker compose build -q web admin-web s3-event-adapter" in drill
     # /readyz's 503 is a pod leaving the rotation on purpose, not a failed request: the traffic never counts it
     traffic = (ROOT / "deploy/terraform/kind-traffic.py").read_text()
@@ -923,3 +924,36 @@ def test_the_apis_liveness_restarts_a_hung_process_not_a_slow_one():
         startup = c["startupProbe"]
         assert startup["httpGet"]["path"] == "/healthz"
         assert startup["periodSeconds"] * startup["failureThreshold"] >= 60, d["metadata"]["name"]
+
+
+def test_on_kinds_elasticsearch_the_disk_watermarks_are_free_space_not_percentages():
+    # kind's ES sees the host's whole shared disk: at 85% of a 295 GB disk it refused a replica with 26 GB free, and
+    # at 95% it would make the index read-only (DESIGN_LOG 60)
+    import re
+    es = (ROOT / "deploy/terraform/elasticsearch.tf").read_text()
+    for mark in ("low", "high", "flood_stage"):
+        assert re.search(rf'"cluster.routing.allocation.disk.watermark.{mark}"\s*=\s*"\d+gb"', es), mark
+    # a replica wherever there's a second node, none on a single one (compose; kind since k's revert)
+    index = json.loads((ROOT / "es/chunks-index.json").read_text())["settings"]
+    assert index.get("auto_expand_replicas") == "0-1" and "number_of_replicas" not in index
+
+
+def test_kinds_node_caps_stay_within_26_gb_and_5_cpus():
+    limits = (ROOT / "deploy/terraform/kind-limits.sh").read_text()
+    rows = [line.split() for line in limits.split('limits="')[1].split('"')[0].splitlines()]
+    assert sum(int(mib) for _, mib, _ in rows) <= 26 * 1024 and sum(float(c) for _, _, c in rows) <= 5
+
+
+def test_kind_up_cleans_the_labs_build_leftovers_with_flags_docker_29_has():
+    # Docker 29 dropped `builder prune --keep-storage`: kind-up's prune did nothing like it said, and the build cache
+    # grew to 30 GB on a 94% full disk (2026-11-18). Cache unused for two days goes (the package download caches the
+    # builds use every time stay: the slow link), and the dangling images of the lab's own compose projects
+    up = (ROOT / "deploy/terraform/kind-up.sh").read_text()
+    assert "--keep-storage" not in up and "--keep-storage" not in (ROOT / "deploy/terraform/README.md").read_text()
+    assert "docker builder prune -f --filter until=48h" in up
+    assert "for p in giodat-dev giodat-previous; do" in up and 'label=com.docker.compose.project=$p' in up
+    # plain `docker build`s get the lab's label too, or their replaced images escape that filter
+    import re
+    drill = (ROOT / "deploy/terraform/kind-upgrade-drill.sh").read_text()
+    for line in re.findall(r"docker build [^\n]*", up + drill):
+        assert re.search(r"--label com.docker.compose.project=giodat-(dev|previous) ", line), line

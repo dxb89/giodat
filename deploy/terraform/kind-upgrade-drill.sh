@@ -32,7 +32,7 @@ trap 'exit 130' INT TERM HUP
 # tagged `previous` in the lab registry: a tag, so the registry's cleanup keeps them
 echo "building $previous ($(git rev-parse --short "$ref"))"
 git worktree add -q --detach "$tmp/src" "$ref" || exit 1
-docker build -q -t localhost:5001/giodat:previous "$tmp/src" >/dev/null || exit 1
+docker build -q --label com.docker.compose.project=giodat-previous -t localhost:5001/giodat:previous "$tmp/src" >/dev/null || exit 1
 (cd "$tmp/src" && docker compose -p giodat-previous build -q web admin-web s3-event-adapter) || exit 1
 docker tag giodat-previous-web localhost:5001/giodat-web:previous
 docker tag giodat-previous-admin-web localhost:5001/giodat-admin-web:previous
@@ -42,7 +42,7 @@ for i in giodat giodat-web giodat-admin-web giodat-adapter; do
 done
 # this tree's images built now, before the traffic, as production builds before it deploys: kind-up then finds them in
 # the build cache, and a build competing for this machine's CPU with the rollout can't stall the pods (a 10 s timeout)
-docker build -q -t giodat:dev . >/dev/null && docker compose build -q web admin-web s3-event-adapter || exit 1
+docker build -q --label com.docker.compose.project=giodat-dev -t giodat:dev . >/dev/null && docker compose build -q web admin-web s3-event-adapter || exit 1
 # the traffic: the edge's CA, and a token for a user of the drill's own tenant (signed with the APIs' secret, as
 # make kind-e2e's tokens are)
 kubectl --context kind-lab -n cert-manager get secret giodat-edge-ca -o jsonpath='{.data.ca\.crt}' | base64 -d \

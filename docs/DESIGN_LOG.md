@@ -987,8 +987,8 @@ runs; nothing proved it. `make kind-upgrade-drill`:
   TLS, and failed for that (its adapter ran as root; its API didn't know `ES_CA_CERT`: search 500), not for its
   schema. A release before 9fb9aeb (2026-11-12) can't be drilled; pass `PREVIOUS=` a commit that ran on kind.
 - **What it found, with 9fb9aeb** (2026-11-12, before metering's schema): the old code on the new schema answered
-  every read (invariant 16 held for reads), but the rollouts themselves dropped requests (502s from the edge) when every pod rolls
-  at once on the CPU-capped lab, which the one-at-a-time rollout check never showed:
+  every read (invariant 16 held for reads), but the rollouts themselves dropped requests (502s from the edge) when
+  every pod rolls at once on the CPU-capped lab, which the one-at-a-time rollout check never showed:
   1. the 5 s pre-stop pause was shorter than the edge took to drop a stopping pod: now 15 s (the usual production
      value; the grace period of 120 s still covers it plus the slowest ask);
   2. the APIs' liveness check gave up after the default 1 s and had no startup allowance: a new pod, slow on a busy
@@ -999,5 +999,28 @@ runs; nothing proved it. `make kind-upgrade-drill`:
   so the forward step has nothing to migrate: a migration that locks a table, or breaks old code only while it runs,
   would pass), and writes (uploads, shares, versions, the outbox messages old workers consume). Both need a database
   at the previous release's schema, and traffic that writes (STATUS g).
+
+## 60. Kafka and Elasticsearch on three nodes each: tried, measured, reverted (2026-11-18)
+
+One ES node and one Kafka broker mean a node lost is an outage, and their PodDisruptionBudgets block every drain.
+Three of each were built and run (the user's choices: one per kind node, the control plane taking the third; the
+lab's sizes, 768 MB / 512 MB heaps; Kafka's topics at 3 replicas, min.insync.replicas 2). It worked: both clusters
+healthy, every partition's three replicas in sync, the ES index with a replica on another node, the rollout check
+clean. But this machine has 6 CPUs: during the stack tests kind took up to 4.3 and the local model 1.4-2.2, so asks
+and indexing ran past the tests' limits (the ask and both version tests failed, twice; they pass with one node of
+each). The user chose to go back to one node each and record k as needing a bigger machine. Learned on the way, kept:
+- **Kafka can't be grown or shrunk in place here:** its controller quorum is static and Strimzi 1.3.1 has no way to
+  change the voters safely (new empty controllers can outvote the old one and wipe the metadata). Re-forming works
+  (RUNBOOK): at an idle moment, the pool and its volumes deleted with the operator paused, a new pool applied; the
+  Kafka resource keeps the cluster id and certificates, the operators recreate topics, users and ACLs, and consumers
+  start from `earliest`. Done twice (1 to 3, 3 to 1) with nothing lost.
+- **ES's disk watermarks are in free space on kind** (10 / 6 / 3 GB): its nodes see the host's whole shared disk, and
+  at 91% of 295 GB the default percentages refused a replica with 26 GB free (at 95% they'd make the index read-only).
+  `es/chunks-index.json` sets `auto_expand_replicas: 0-1` (a replica wherever there's a second node).
+- **Docker 29 dropped `builder prune --keep-storage`:** kind-up's cleanup had done nothing and the build cache grew to
+  30 GB (the disk at 94%); now cache unused for two days goes, and the lab's dangling images.
+- **Order matters when moving pods off a node:** lowering the control plane's cap before ES and Kafka had left it
+  starved the API server; CNPG lost it, failed its primary's liveness and failed over (to giodat-pg-2, cleanly).
+  Lower a node's cap only after what it holds has moved.
 
 ## Known gaps (see docs/STATUS.md)

@@ -69,8 +69,9 @@ awk '$1 ~ /^(docker\.io\/library\/)?import-/ {print $2, $1}' /root/imgs | sort |
   | awk '{print $2}' | xargs -r ctr -n k8s.io images rm --sync > /dev/null
 SH
 done
-# and Docker's build cache, which every rebuild grows: the least recently used layers go, the current builds' stay
-docker builder prune -f --keep-storage 10GB
+# and Docker's build cache, which every rebuild grows: what wasn't used for two days goes (Docker 29 dropped the
+# keep-storage flag)
+docker builder prune -f --filter until=48h
 
 # 3. OpenBao's plumbing (and the namespace) first, then its credentials: new random ones on a new machine
 . ~/.config/giodat/openbao/env && . ~/.config/giodat/tfstate/env

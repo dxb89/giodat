@@ -51,9 +51,15 @@ resource "helm_release" "elasticsearch" {
     }
     nodeSets = [{
       name  = "default"
-      count = 1
+      count = 1 # three were tried (STATUS k, DESIGN_LOG 60): this machine's 6 CPUs can't run them with the stack tests
       config = {
         "node.store.allow_mmap" = false # else ES needs vm.max_map_count raised on the host (a sudo step)
+        # kind's nodes see the host's whole disk, shared with everything else: watermarks in free space (no shard
+        # placed below 10 GB free, moved away below 6 GB, writes blocked below 3 GB), not the default percentages of
+        # it, which refused the index's replica with 26 GB free (2026-11-18). Production: its own disks, the defaults
+        "cluster.routing.allocation.disk.watermark.low"         = "10gb"
+        "cluster.routing.allocation.disk.watermark.high"        = "6gb"
+        "cluster.routing.allocation.disk.watermark.flood_stage" = "3gb"
       }
       podTemplate = { spec = {
         securityContext = { seccompProfile = { type = "RuntimeDefault" } }

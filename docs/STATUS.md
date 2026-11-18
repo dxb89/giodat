@@ -119,7 +119,12 @@ work: `deploy/openbao/setup.sh` (unseal after a reboot), the outside stores up (
      commit pinning the image
      digests), auto-sync with prune and self-heal, the setup Jobs as hooks (migrate PreSync). Found: kube-proxy's
      iptables syncs failed past ~300 NAT rules in rootless Docker; now nftables mode.
-   - **k. Kafka and Elasticsearch on three nodes each** (failover drills only; heavy RAM).
+   - **k. Kafka and Elasticsearch on three nodes each: TRIED AND REVERTED 2026-11-18** (DESIGN_LOG 60): it worked
+     (quorums of 3, every partition in sync, the index with a replica), but this machine's 6 CPUs can't run it with
+     the local model during the stack tests (the ask and version tests failed on time, twice); back to one node each,
+     the user's choice. Needs a bigger machine (or the model elsewhere). Kept: ES's free-space watermarks, the index's
+     auto_expand_replicas, kind-up's Docker 29 cleanup, kind-limits in MiB. Postgres failed over to giodat-pg-2 on the
+     way (the API server starved by an ordering mistake): healthy, the replica giodat-pg-1.
 
 ## Verified (2026-11-01; updated 2026-11-11)
 
