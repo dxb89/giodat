@@ -353,6 +353,18 @@ shortcut: the kubelet's memory-pressure eviction still measures the host, not th
 scheduling honest, but a pod far over its request can still meet the kernel's limit first (it kills pods before
 the node's own processes); a node image with cgroup-aware accounting would close it.
 
+## Images: the lab's registry and pull-through caches (2026-11-18)
+
+`deploy/registry` (a compose project on kind's network): the lab's own registry (`localhost:5001` here,
+`kind-registry:5000` to the nodes), which `make kind-up` pushes the app's images to and the pods pull from (the
+overlay's `images`, `imagePullPolicy: Always`), as production pulls from its registry; and pull-through caches for
+docker.io, quay.io, ghcr.io and registry.k8s.io: each third-party image crosses the slow link once, then every node
+and every rebuilt cluster gets the local copy (measured: 17 s the first pull, 1.7 s the next node). Unused cached
+layers expire after 7 days. `kind-registry.sh` points each node's containerd at them (config_path and a hosts.toml
+per registry); a cache that's down falls back to the upstream registry. Docker Hub is pulled anonymously (its
+limit: 100 pulls per 6 hours, now rarely reached). Digests per build (the stricter production form) come with GitOps
+(STATUS: j). Step 2's `kind load` remains only for a cluster created before the registry.
+
 ## The tools
 
 In `~/.local/bin`, each downloaded as its release file and checked against the publisher's SHA-256 list before

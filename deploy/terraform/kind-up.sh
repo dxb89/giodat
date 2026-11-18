@@ -1,5 +1,6 @@
 #!/bin/sh
-# The kind lab as the dev stack (`make kind-up`): build the images, load them, clean the nodes, apply, roll the app.
+# The kind lab as the dev stack (`make kind-up`): build the images, push them to the lab's registry (deploy/registry),
+# clean the nodes, cap their resources, apply, roll the app (each pod pulls its image).
 # Needs OpenBao unsealed and the outside stores up (README "On another computer"); compose stopped (the kernel's key
 # quota can't hold both). Terraform asks before applying; AUTO_APPROVE=1 doesn't.
 set -eu
@@ -14,10 +15,12 @@ docker compose build -q web admin-web s3-event-adapter
 docker tag giodat-dev-web:latest giodat-web:dev
 docker tag giodat-dev-admin-web:latest giodat-admin-web:dev
 docker tag giodat-dev-s3-event-adapter:latest giodat-adapter:dev
-tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+# pushed to the lab's registry (deploy/registry), which the nodes pull from (the overlay's images, kind-registry.sh)
+docker compose -f deploy/registry/docker-compose.yml up -d --quiet-pull 2>/dev/null
 for i in giodat:dev giodat-web:dev giodat-admin-web:dev giodat-adapter:dev; do
-  docker save --platform linux/amd64 -o "$tmp/img.tar" "$i" && kind load image-archive --name lab "$tmp/img.tar" >/dev/null
+  docker tag "$i" "localhost:5001/$i" && docker push -q "localhost:5001/$i" >/dev/null
 done
+deploy/terraform/kind-registry.sh   # the nodes' containerd: the lab registries as mirrors (idempotent)
 # each node keeps every image it replaced (README step 2): drop those no current image shares, and the build cache
 for n in $(kind get nodes --name lab); do docker exec -i "$n" sh -s <<'SH'
 ctr -n k8s.io images ls | awk 'NR>1 {print $1, $3}' > /root/imgs

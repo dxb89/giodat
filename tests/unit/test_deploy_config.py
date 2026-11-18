@@ -770,3 +770,19 @@ def test_the_apis_and_web_apps_run_two_copies_that_roll_and_drain_without_droppi
     pdbs = {d["metadata"]["name"]: d["spec"] for d in yaml.safe_load_all(
         (ROOT / "deploy/k8s/base/disruption-budgets.yaml").read_text()) if d}
     assert pdbs == {a: {"minAvailable": 1, "selector": {"matchLabels": {"app": a}}} for a in apps}
+
+
+def test_on_kind_the_apps_images_come_from_the_lab_registry_and_are_always_pulled():
+    # STATUS: kind closer to production, f: the nodes pull the app's images from a registry (deploy/registry), as
+    # production does, instead of having them copied in (kind load); a pod start fetches what the tag points to now
+    overlay = yaml.safe_load((ROOT / "deploy/k8s/overlays/kind/kustomization.yaml").read_text())
+    ours = {"giodat", "giodat-web", "giodat-admin-web", "giodat-adapter"}
+    images = {i["name"]: i for i in overlay["images"]}
+    assert set(images) == {f"{n}:dev" for n in ours} or set(images) == ours
+    assert all(i["newName"] == f"localhost:5001/{i['name'].split(':')[0]}" for i in images.values())
+    always = [p for p in overlay["patches"] if "imagePullPolicy" in p["patch"]]
+    targets = {(p["target"]["kind"], p["target"]["name"]) for p in always}
+    assert {k for k, _ in targets} == {"Deployment", "Job", "CronJob"}
+    assert all("value: Always" in p["patch"] for p in always)
+    up = (ROOT / "deploy/terraform/kind-up.sh").read_text()
+    assert "docker push" in up and "kind load" not in up and "kind-registry.sh" in up

@@ -1,0 +1,48 @@
+# The kind lab's registries (STATUS: kind closer to production, f), outside the cluster on kind's Docker network:
+# - four pull-through caches (docker.io, quay.io, ghcr.io, registry.k8s.io): each image crosses the slow internet link
+#   once, every node and every rebuilt cluster pulls the local copy; unused layers expire after 7 days (the disk);
+# - `kind-registry`, the lab's own: the app's images are pushed here (127.0.0.1:5001) and pulled by the nodes, as
+#   production pulls from its registry instead of having images copied onto nodes.
+# The nodes' containerd uses them as mirrors (deploy/terraform/kind-registry.sh); if one is down it falls back to the
+# upstream registry.
+#   docker compose -f deploy/registry/docker-compose.yml up -d
+name: giodat-registry
+
+x-cache: &cache
+  image: registry:3.0.0@sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e
+  restart: unless-stopped
+  networks: [kind]
+
+services:
+  kind-registry:
+    <<: *cache
+    ports:
+      - "127.0.0.1:5001:5000"    # this machine pushes here; the nodes pull from kind-registry:5000
+    volumes: [local:/var/lib/registry]
+  cache-docker-io:
+    <<: *cache
+    environment: {REGISTRY_PROXY_REMOTEURL: https://registry-1.docker.io, REGISTRY_PROXY_TTL: 168h}
+    volumes: [docker-io:/var/lib/registry]
+  cache-quay-io:
+    <<: *cache
+    environment: {REGISTRY_PROXY_REMOTEURL: https://quay.io, REGISTRY_PROXY_TTL: 168h}
+    volumes: [quay-io:/var/lib/registry]
+  cache-ghcr-io:
+    <<: *cache
+    environment: {REGISTRY_PROXY_REMOTEURL: https://ghcr.io, REGISTRY_PROXY_TTL: 168h}
+    volumes: [ghcr-io:/var/lib/registry]
+  cache-registry-k8s-io:
+    <<: *cache
+    environment: {REGISTRY_PROXY_REMOTEURL: https://registry.k8s.io, REGISTRY_PROXY_TTL: 168h}
+    volumes: [registry-k8s-io:/var/lib/registry]
+
+volumes:
+  local:
+  docker-io:
+  quay-io:
+  ghcr-io:
+  registry-k8s-io:
+
+networks:
+  kind:
+    external: true

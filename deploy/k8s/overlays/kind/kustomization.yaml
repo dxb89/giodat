@@ -11,6 +11,13 @@
 #   kubectl kustomize --load-restrictor LoadRestrictionsNone deploy/k8s/overlays/kind     (to look at it)
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+# the app's images from the lab's registry (deploy/registry; localhost:5001 is kind-registry:5000 to the nodes), pushed
+# by make kind-up, always pulled: a pod start gets what the tag points to now (STATUS: kind closer to production, f)
+images:
+  - {name: giodat, newName: localhost:5001/giodat}
+  - {name: giodat-web, newName: localhost:5001/giodat-web}
+  - {name: giodat-admin-web, newName: localhost:5001/giodat-admin-web}
+  - {name: giodat-adapter, newName: localhost:5001/giodat-adapter}
 resources:
   - ../../base
   - monitoring.yaml   # what Prometheus scrapes (deploy/terraform/monitoring.tf)
@@ -153,6 +160,16 @@ patches:
                   - {name: ES_CA_CERT, value: /etc/es-ca/ca.crt}
                 volumeMounts: [{name: es-ca, mountPath: /etc/es-ca, readOnly: true}]
             volumes: [{name: es-ca, secret: {secretName: giodat-es-http-certs-public, items: [{key: ca.crt, path: ca.crt}]}}]
+  # pulled, not copied in (the base's Never is for images loaded onto the nodes)
+  - target: {kind: Deployment, name: "^(api|api-internal|web|admin-web|operator-web|extractor|s3-event-adapter|worker-.*)$"}
+    patch: |-
+      - {op: replace, path: /spec/template/spec/containers/0/imagePullPolicy, value: Always}
+  - target: {kind: Job, name: "^migrate$"}
+    patch: |-
+      - {op: replace, path: /spec/template/spec/containers/0/imagePullPolicy, value: Always}
+  - target: {kind: CronJob, name: "^(dlq-replay|orphan-sweep)$"}
+    patch: |-
+      - {op: replace, path: /spec/jobTemplate/spec/template/spec/containers/0/imagePullPolicy, value: Always}
   # the accounts of the base's workloads this layer replaces (operators and charts bring their own)
   - patch: |-
       $patch: delete
