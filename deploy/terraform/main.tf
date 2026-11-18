@@ -56,17 +56,4 @@ resource "kubernetes_default_service_account_v1" "giodat" {
   automount_service_account_token = false
 }
 
-# The app is Argo CD's since 2026-11-18 (argocd.tf): Terraform forgets what it applied, leaving it running for Argo
-# to adopt (remove these blocks and the kustomization provider once every state has been applied past them)
-removed {
-  from = kustomization_resource.p0
-  lifecycle { destroy = false }
-}
-removed {
-  from = kustomization_resource.p1
-  lifecycle { destroy = false }
-}
-removed {
-  from = kustomization_resource.p2
-  lifecycle { destroy = false }
-}
+# The app itself: Argo CD's (argocd.tf), from the overlay in Git

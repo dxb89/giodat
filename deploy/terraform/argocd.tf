@@ -82,7 +82,7 @@ resource "helm_release" "argocd_app" {
       }
     } }
   })]
-  # what the app reads that Terraform makes (the former kustomization_resource.p0's dependencies)
+  # what the app reads that Terraform makes, there before Argo syncs it
   depends_on = [helm_release.argocd, helm_release.secrets, helm_release.elasticsearch, helm_release.postgres,
     helm_release.kafka, helm_release.valkey, helm_release.monitoring, kubernetes_config_map_v1.llm,
     kubernetes_manifest.llm_keys, kubernetes_config_map_v1.auth, kubernetes_manifest.oidc_clients,

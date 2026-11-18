@@ -105,8 +105,7 @@ work: `deploy/openbao/setup.sh` (unseal after a reboot), the outside stores up (
    - **j. GitOps with Argo CD: DONE 2026-11-18** (argocd.tf, DESIGN_LOG 58): Argo CD deploys Gitea's `lab` branch
      (`lab` may be pushed without asking, `main` only by the user; `make kind-up` pushes `lab`: this tree + a write-back commit pinning the image
      digests), auto-sync with prune and self-heal, the setup Jobs as hooks (migrate PreSync). Found: kube-proxy's
-     iptables syncs failed past ~300 NAT rules in rootless Docker; now nftables mode. Left: drop the `removed`
-     blocks and the kustomization provider (main.tf, versions.tf) now the state is past them.
+     iptables syncs failed past ~300 NAT rules in rootless Docker; now nftables mode.
    - **k. Kafka and Elasticsearch on three nodes each** (failover drills only; heavy RAM).
 
 ## Verified (2026-11-01; updated 2026-11-11)

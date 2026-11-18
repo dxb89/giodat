@@ -16,13 +16,12 @@ terraform {
     skip_region_validation      = true
   }
   required_providers {
-    kubernetes    = { source = "hashicorp/kubernetes", version = "~> 3.5" }
-    helm          = { source = "hashicorp/helm", version = "~> 3.3" }
-    kustomization = { source = "kbst/kustomization", version = "~> 0.9.8" } # applies our Kustomize app as is
+    kubernetes = { source = "hashicorp/kubernetes", version = "~> 3.5" }
+    helm       = { source = "hashicorp/helm", version = "~> 3.3" }
   }
 }
 
-# All three talk to the kind cluster (kind.yaml); in production these would point at the cloud cluster an infra
+# Both talk to the kind cluster (kind.yaml); in production these would point at the cloud cluster an infra
 # layer made (EKS etc.): only this block changes.
 provider "kubernetes" {
   config_path    = var.kubeconfig
@@ -36,7 +35,3 @@ provider "helm" {
   }
 }
 
-provider "kustomization" {
-  kubeconfig_path = var.kubeconfig
-  context         = var.kube_context
-}

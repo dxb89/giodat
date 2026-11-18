@@ -835,6 +835,7 @@ def test_on_kind_argo_cd_deploys_the_overlay_from_the_lab_branch_and_terraform_n
     assert re.search(r"automated\s*=\s*\{\s*prune\s*=\s*true,\s*selfHeal\s*=\s*true\s*\}", argo)
     assert "--load-restrictor LoadRestrictionsNone" in argo                 # the overlay reads the repo's config files
     assert 'resource "kustomization_resource"' not in (ROOT / "deploy/terraform/main.tf").read_text()
+    assert "kbst/kustomization" not in (ROOT / "deploy/terraform/versions.tf").read_text()   # nothing left of that path
 
 
 def test_on_kind_argo_cd_may_only_touch_the_apps_namespaces_and_nothing_cluster_wide():
