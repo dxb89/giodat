@@ -15,6 +15,7 @@ locals {
     { group = "batch", kind = "CronJob" }, { group = "batch", kind = "Job" },
     { group = "monitoring.coreos.com", kind = "PodMonitor" }, { group = "networking.k8s.io", kind = "Ingress" },
     { group = "networking.k8s.io", kind = "NetworkPolicy" }, { group = "policy", kind = "PodDisruptionBudget" },
+    { group = "traefik.io", kind = "Middleware" }, # the edge's limits (overlays/kind/edge-middlewares.yaml)
   ]
 }
 

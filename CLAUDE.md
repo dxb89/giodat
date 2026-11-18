@@ -37,7 +37,8 @@ make kind-e2e                                # the three suites below against ki
 make kind-load-ingest / kind-oidc-refresh-check   # load-ingest and oidc-refresh-check on kind (refresh: TF_VAR_sso=true)
 make kind-rollout-check                      # the APIs and web apps restart under traffic: no request may fail
 make kind-restore-drill                      # Postgres restored from the backups outside the cluster, rows compared
-make kind-load-probe                         # the overload probe through the edge (both API replicas): 429/503, never 500
+make kind-load-probe                         # the overload probe through the edge (both API replicas): 429/503, never 500;
+                                             # then the edge's own per-address limit must answer a /healthz flood
 make kind-upgrade-drill [PREVIOUS=<ref>]     # back to the previous release's images, then this tree, under traffic
 make up                                      # compose: build + start; the migrate service runs first. Rebuild after any
                                              # code or compose change: the stack tests below run against the built images

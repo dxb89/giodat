@@ -12,7 +12,8 @@ kind-rollout-check:  # the APIs and web apps restart under traffic through the i
 	deploy/terraform/kind-rollout-check.sh
 kind-restore-drill:  # Postgres restored from the backups outside the cluster into a new cluster, its rows compared
 	deploy/terraform/kind-restore-drill.sh
-kind-load-probe:  # the overload probe through the edge (HTTPS, Traefik, both API replicas): 429/503 fast, never 500; ~3 min
+kind-load-probe:  # the overload probe through the edge (HTTPS, Traefik, both API replicas): 429/503 fast, never 500;
+                  # then the edge's own limit must answer a /healthz flood with Traefik's 429; ~4 min
 	deploy/terraform/kind-load-probe.sh
 kind-upgrade-drill:  # back to the previous release's images (PREVIOUS=<ref>, default Gitea's main), then this tree, under traffic
 	PREVIOUS=$(PREVIOUS) deploy/terraform/kind-upgrade-drill.sh

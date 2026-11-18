@@ -32,9 +32,11 @@ counts: dict[str, int] = {"ok": 0, "failed": 0}
 errors: dict[str, int] = {}
 failed_at: list[str] = []  # when (UTC), to match failures with pod starts and stops
 lock = threading.Lock()
-# (host, path, signed in, pause between requests: the signed-in reads stay under the per-user limits)
-targets = [("api.giodat.test", "/healthz", False, 0.05), ("app.giodat.test", "/login", False, 0.05),
-           ("admin.giodat.test", "/login", False, 0.05)]
+# (host, path, signed in, pause between requests: the signed-in reads stay under the per-user limits, and everything
+# together under the edge's per-address limit, 50/s (overlays/kind/edge-middlewares.yaml): in the lab every client is
+# this one address, so the generator must not be what the edge rejects: at most ~30/s here plus ~6/s signed in)
+targets = [("api.giodat.test", "/healthz", False, 0.2), ("app.giodat.test", "/login", False, 0.2),
+           ("admin.giodat.test", "/login", False, 0.2)]
 if token:
     targets += [("api.giodat.test", "/v1/files?limit=20", True, 0.5), ("api.giodat.test", "/v1/me", True, 0.5),
                 ("api.giodat.test", "/v1/search?q=report", True, 3.0)]

@@ -15,6 +15,7 @@ lab-worker2` before compose).
 | The cluster (3 nodes, kube-proxy in nftables mode), its caps (26 GB, 5 CPUs) | the kind CLI, `kind-limits.sh` (production: an infra layer, EKS etc.) | `kind.yaml` |
 | Images: the lab's registry, pull-through caches for the public registries | a compose project on kind's network; `kind-registry.sh` points the nodes at it | `deploy/registry` |
 | Ingress (Traefik, HTTPS only on 127.0.0.1:8088), its certificate (cert-manager, a lab CA) | Terraform | `main.tf`, `edge.tf` |
+| The edge's per-address limits (Traefik middlewares: a rate limit, requests in flight) | Argo CD, with the app | `deploy/k8s/overlays/kind/edge-middlewares.yaml` |
 | Every credential's value | OpenBao, outside the cluster; ESO makes the Secrets, Reloader restarts their users | `deploy/openbao`, `secrets.tf`, `charts/secrets` |
 | Terraform's state | a versioned, locked bucket outside the cluster | `deploy/tfstate` |
 | Elasticsearch: the ECK operator, one node (security and TLS on), one user per job | Terraform (Elastic's charts) | `elasticsearch.tf` |

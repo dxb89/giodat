@@ -171,7 +171,9 @@ under load, so each user's bucket refilled faster than it was spent (5 users, 13
 puts 32 connections on each of 2 users, past the burst of 30. Through the edge (`make kind-load-probe`: HTTPS,
 Traefik, both API replicas): HELD, 310 fast 429s (search 135 x 200 at p95 7.2 s, 265 x 429; ask 2 answered, 13
 quoted while the model was busy, 45 x 429), no restart, recovered. Through the port-forward (one pod): one search at
-10.03 s against the 10 s budget, a measure of one pod, not what users meet.
+10.03 s against the 10 s budget, a measure of one pod, not what users meet. The edge's own limits since (Traefik middlewares,
+DESIGN_LOG 61): 1,200 `/healthz` over 100 connections -> 673 rejected by Traefik itself, 527 x 200, nothing else; the
+app's probe through them HELD (335 fast 429s).
 Capacity numbers and a soak run wait for a production-like environment.
 Behaviour under load (2026-11-06, `make load-ingest`): 600 files (6.2 MB) from 40 users of one tenant, uploaded in
 111 s; the backlog drained in 808 s, over STUCK_AFTER_S x MAX_STAGE_ATTEMPTS (300 s with the scaled-down

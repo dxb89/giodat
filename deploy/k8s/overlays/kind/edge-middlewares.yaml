@@ -1,0 +1,27 @@
+# The edge's own limits (Traefik), on the public Ingress (the kustomization's patch): coarse and cheap, before any
+# request reaches an API pod, as a production API gateway or load balancer drops floods. Per source address as Traefik
+# sees it (in the lab every client is this machine, through kind's NodePort; behind a cloud load balancer, keep the
+# client's address: externalTrafficPolicy Local or the PROXY protocol). Above the app's own per-IP limits
+# (RATE_IP: 1200/min, burst 200), so those still decide; per-user and per-tenant limits and authentication stay in the
+# app, which needs the user and the tenant to decide (invariants 3, 4, 8). Answered with Traefik's own 429.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: edge-ratelimit
+  namespace: giodat
+  annotations: {argocd.argoproj.io/sync-wave: "-1"}   # before the Ingress that names it
+spec:
+  rateLimit:
+    average: 50     # requests per second per address, sustained
+    burst: 400
+---
+# how many of one address's requests may be open at once (slow ones pile up here, not on the API's threads)
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: edge-inflight
+  namespace: giodat
+  annotations: {argocd.argoproj.io/sync-wave: "-1"}   # before the Ingress that names it
+spec:
+  inFlightReq:
+    amount: 200

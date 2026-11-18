@@ -972,7 +972,32 @@ def test_on_kind_the_overload_probe_runs_through_the_edge_too():
     # overload as users do: HTTPS through Traefik to both replicas, the lab CA verified, the same probe
     probe = (ROOT / "deploy/terraform/kind-load-probe.sh").read_text()
     assert "E2E_API_URL=https://api.giodat.test:8088" in probe and "REQUESTS_CA_BUNDLE=" in probe
-    assert 'runpy.run_path("tests/e2e/load_probe.py"' in probe
+    assert "runpy.run_path('tests/e2e/load_probe.py'" in probe and "edge-429" in probe   # the app's probe, the edge's
     # the setup's uploads go to storage's port-forward: it must answer first (a race lost on a busy machine)
     assert probe.index("until curl -s -o /dev/null localhost:8333") < probe.index("runpy.run_path")
     assert "kind-load-probe:" in (ROOT / "Makefile").read_text()
+
+
+def test_on_kind_the_edge_limits_each_address_before_the_api_does():
+    # coarse, cheap limits at the edge (Traefik), above the app's own per-IP ones (1200/min, burst 200) so those still
+    # decide; the per-user and per-tenant limits and auth stay in the app (invariants 3, 4, 8)
+    docs = [d for d in yaml.safe_load_all((ROOT / "deploy/k8s/overlays/kind/edge-middlewares.yaml").read_text()) if d]
+    mw = {d["metadata"]["name"]: d["spec"] for d in docs if d["kind"] == "Middleware"}
+    assert mw["edge-ratelimit"]["rateLimit"]["average"] * 60 > 1200 and mw["edge-ratelimit"]["rateLimit"]["burst"] > 200
+    assert mw["edge-inflight"]["inFlightReq"]["amount"] >= 64        # the overload probe's connections pass
+    # created before the Ingress names them (Argo's sync waves): else Traefik drops the routes until they exist (2 s of
+    # "middleware does not exist" at the first deploy, 2026-11-18)
+    assert all(int(d["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"]) < 0 for d in docs)
+    overlay = yaml.safe_load((ROOT / "deploy/k8s/overlays/kind/kustomization.yaml").read_text())
+    assert "edge-middlewares.yaml" in overlay["resources"]
+    (patch,) = [p for p in overlay["patches"] if p.get("target") == {"kind": "Ingress", "name": "public"}]
+    ops = {op["path"]: op["value"] for op in yaml.safe_load(patch["patch"])}
+    used = ops["/metadata/annotations/traefik.ingress.kubernetes.io~1router.middlewares"].split(",")
+    assert sorted(used) == sorted(f"giodat-{n}@kubernetescrd" for n in mw)
+    assert 'group = "traefik.io", kind = "Middleware"' in (ROOT / "deploy/terraform/argocd.tf").read_text()
+    # the lab's own traffic (the rollout check, the upgrade drill) comes from one address: its rate stays under the
+    # edge's average however fast the stack answers (2 connections per target, each at most 1/pause per second)
+    import re
+    traffic = (ROOT / "deploy/terraform/kind-traffic.py").read_text()
+    pauses = [float(p) for p in re.findall(r'\("[a-z.]+", "/[^"]*", (?:True|False), ([0-9.]+)\)', traffic)]
+    assert pauses and sum(2 / p for p in pauses) < mw["edge-ratelimit"]["rateLimit"]["average"]
