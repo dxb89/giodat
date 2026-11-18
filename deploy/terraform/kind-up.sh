@@ -31,14 +31,9 @@ if ! kp get configmap kube-proxy -o jsonpath='{.data.config\.conf}' | grep -qx '
     || { echo "kube-proxy's mode didn't change" >&2; exit 1; }
   kp rollout restart ds/kube-proxy >/dev/null && kp rollout status ds/kube-proxy --timeout=300s >/dev/null
 fi
-# each node keeps every image it replaced (README step 2): drop those no current image shares, and the build cache
-for n in $(kind get nodes --name lab); do docker exec -i "$n" sh -s <<'SH'
-ctr -n k8s.io images ls | awk 'NR>1 {print $1, $3}' > /root/imgs
-awk '$1 !~ /^(docker\.io\/library\/)?import-/ {print $2}' /root/imgs | sort -u > /root/kept
-awk '$1 ~ /^(docker\.io\/library\/)?import-/ {print $2, $1}' /root/imgs | sort | join -v1 - /root/kept \
-  | awk '{print $2}' | xargs -r ctr -n k8s.io images rm --sync > /dev/null
-SH
-done
+# each node keeps every image it replaced (the digests of earlier deploys: 17-21 GB per node before this ran): drop the
+# images no container uses; a pod that needs one again pulls it from the lab registry or its caches (no internet)
+for n in $(kind get nodes --name lab); do docker exec "$n" crictl rmi --prune >/dev/null; done
 # Docker's leftovers from every rebuild (Docker 29 dropped the keep-storage flag: the cache grew to 30 GB): build
 # cache unused for two days (the package download caches the builds use each time stay: the slow link), and the
 # replaced images of the lab's own compose projects (this one's, the upgrade drill's), nothing else on this machine

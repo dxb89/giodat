@@ -957,3 +957,11 @@ def test_kind_up_cleans_the_labs_build_leftovers_with_flags_docker_29_has():
     drill = (ROOT / "deploy/terraform/kind-upgrade-drill.sh").read_text()
     for line in re.findall(r"docker build [^\n]*", up + drill):
         assert re.search(r"--label com.docker.compose.project=giodat-(dev|previous) ", line), line
+
+
+def test_kind_up_removes_the_images_no_container_uses_from_the_nodes():
+    # every kind-up has the nodes pull the new digests from the lab registry and the replaced ones stayed: 17-21 GB per
+    # node, 32 GB freed by pruning them (2026-11-18). The kubelet's own image GC watches the host's disk, which kind
+    # can't empty. Images a pod needs later come back from the lab registry or the pull-through caches (no internet)
+    up = (ROOT / "deploy/terraform/kind-up.sh").read_text()
+    assert "crictl rmi --prune" in up and "import-" not in up        # the old `kind load` recipe went with it
