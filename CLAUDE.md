@@ -427,11 +427,18 @@ number of security findings.
   entry no longer matches, propose the edit to the user and commit it with the change. Never add or change a term
   without the user's agreement. A list there (like End's outcomes) is taken from the code that decides it, not
   from memory.
-- **Keep the docs current, every change** (the user, 2026-11-18): before committing, check the docs the change could
-  have made stale (this file, `README.md`, `docs/STATUS.md`, `docs/RUNBOOK.md`, the folder READMEs, `deploy/terraform/
-  SETUP.md`): commands and steps that no longer work, numbers and states it changed (a DONE item, a count, a version),
-  "next steps" it finished. Fix them in the same commit; say on the "Verified:" line which docs were checked.
-  `docs/DESIGN_LOG.md` entries are history: add a new one, don't rewrite old ones.
+- **Keep the docs current, every change** (the user, 2026-11-18): before committing, check every doc the change could
+  have made stale and fix it in the same commit. Docs are all of these:
+  - every Markdown file (`git ls-files '*.md'`): this file, `README.md`, `GLOSSARY.md` (its own rule above), `docs/`
+    (STATUS, RUNBOOK, DESIGN_LOG, the design review), the folder READMEs (`apps/*`, `apps/web/e2e`, `deploy/*`),
+    `deploy/terraform/SETUP.md`, `.claude/skills/*/SKILL.md`;
+  - the comments and help text that tell how things work: the `Makefile`'s target comments, the compose files'
+    (`docker-compose*.yml`, `deploy/*/docker-compose.yml`, `tests/e2e/**/docker-compose.yml`), the Dockerfiles',
+    `apps/*/.env.example`, the scripts' headers (`deploy/**/*.sh`, `deploy/**/*.py`), the Terraform, Kustomize and
+    chart files' comments, the CLI's `--help` (`__main__.py`), and the docstrings and comments of the code changed.
+  Stale means: a command or step that no longer works, a number, state or version the change moved (a DONE item, a
+  count, a default), a "next step" it finished, a sentence it made false. The "Verified:" line names the docs
+  checked. `docs/DESIGN_LOG.md` entries are history: add a new one, don't rewrite old ones.
 - Test names state the behaviour (`test_a_file_that_fails_every_time_ends_failed_even_during_a_backlog`), so a
   failure explains itself.
 - Commit messages say what changed, why, and a "Verified:" line with what actually ran (suites, stack tests, a

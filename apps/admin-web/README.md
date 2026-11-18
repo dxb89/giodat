@@ -8,7 +8,8 @@ Web UI for tenant admins (usage, users, audit log) and platform operators
 Compose runs this app twice (see the root README, "Admin console and admin API"):
 the **tenant console** at http://localhost:3000 on the public API, and the
 **operator console** at http://localhost:3002 on `api-internal`, the only API
-with platform routes. With the whole stack (`docker compose up -d --build` from
+with platform routes. The kind dev stack runs it twice the same way (`admin-web`, `operator-web`),
+reached through port-forwards on the same ports (`deploy/terraform/SETUP.md`, "Daily use"). With the whole stack (`docker compose up -d --build` from
 the repo root), use the development login: `tenant_admin` on :3000,
 `platform_admin` on :3002. On localhost both share cookies, so signing in to
 one signs you out of the other; use a second browser profile to keep both open.

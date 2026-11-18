@@ -18,7 +18,7 @@ x-app: &app
     # service. Changing the model needs a rebuild of the index: README "Rebuilding the search index"
     EMBEDDER: http
     EMBEDDING_URL: http://embeddings:80
-    # billing (DESIGN_LOG 53): the dev stack closes from November 2026 (a deployment: its first full month)
+    # billing (DESIGN_LOG 53): compose closes from November 2026 (a deployment: its first full month)
     BILLING_FIRST_PERIOD: "2026-11"
     BILLING_PROVIDER: file                       # the lab's stand-in for a billing provider: one JSON line per meter
     BILLING_EXPORT_PATH: /tmp/billing/reports.jsonl

@@ -1,5 +1,6 @@
-# The base on the kind cluster, applied by Terraform (deploy/terraform): Terraform owns the namespace, and ESO makes
-# every credential from OpenBao (charts/secrets), so the base's are deleted here (the storage identities too: the base
+# The base on the kind cluster, deployed by Argo CD from Gitea's `lab` branch (deploy/terraform/argocd.tf; make
+# kind-up pushes it). Terraform owns the namespace and the platform, and ESO makes every credential from OpenBao
+# (charts/secrets), so the base's are deleted here (the storage identities too: the base
 # generates them from seaweedfs/s3.json's dev keys); the Ingress uses Terraform's Traefik. Redis is Terraform's Valkey
 # (with a password): the base's is deleted, REDIS_URL comes from the redis-url Secret. SeaweedFS is Terraform's chart
 # (master, volume, filer, S3 gateway): the base's pod is deleted, its `seaweedfs` Service is a name for the gateway. Elasticsearch is Terraform's ECK cluster
