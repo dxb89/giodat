@@ -638,10 +638,9 @@ def test_on_kind_with_sso_each_app_trusts_its_own_issuer_and_the_dev_login_is_of
                       "api-internal": "staff", "operator-web": "staff"}
     assert 'local.issuer_of[app] == "staff" ? { JWT_SUBJECT_PREFIX = "staff-" }' in tf
     assert 'ALLOW_DEV_LOGIN = "false"' in tf and "auth = var.sso ? local.sso : local.dev" in tf
-    lines = issuer
     # each Deployment reads its own auth ConfigMap, and the base's own values for those settings are removed
     overlay = (ROOT / "deploy/k8s/overlays/kind/kustomization.yaml").read_text()
-    for app in lines:
+    for app in issuer:
         assert f"configMapRef: {{name: auth-{app}}}" in overlay, app
 
 
@@ -726,10 +725,25 @@ def test_on_kind_nothing_in_the_app_namespace_is_reached_unless_a_policy_allows_
         {"podSelector": {"matchLabels": {"app": "worker-scan"}}}]
     overlay = yaml.safe_load((ROOT / "deploy/k8s/overlays/kind/kustomization.yaml").read_text())
     assert "networkpolicies.yaml" in overlay["resources"]
-
+    # kind's Docker network (the model service, the IdP): one value in both rules, which kind-up.sh checks against
+    # the real network before applying
+    kind_net = {b["ipBlock"]["cidr"] for d in docs for r in d["spec"].get("egress", []) for b in r.get("to", [])
+                if "ipBlock" in b and not b["ipBlock"].get("except")}
+    assert len(kind_net) == 1 and "kind's network is" in (ROOT / "deploy/terraform/kind-up.sh").read_text()
+    # every pod under the egress deny has its own allows beyond DNS (a forgotten one would be cut off entirely)
+    roles = {"api", "api-internal", "web", "admin-web", "operator-web", "files-proxy", "orphan-sweep",
+             "s3-event-adapter", "dlq-replay"}
+    allowed = set()
+    for spec in policies.values():
+        sel = spec["podSelector"]
+        if spec["policyTypes"] == ["Egress"] and spec.get("egress") and "matchExpressions" in sel:
+            allowed |= set(sel["matchExpressions"][0]["values"])
+    assert roles <= allowed
 
 
 def test_the_apis_and_web_apps_run_two_copies_that_roll_and_drain_without_dropping_requests():
+    import re
+
     # STATUS: kind closer to production, e: what production runs. Two replicas on different nodes, a rollout that never
     # drops below them, a budget no drain can break, and a pause before stopping so no new request reaches a pod that
     # is going (the Service and the ingress drop it first)
@@ -737,6 +751,9 @@ def test_the_apis_and_web_apps_run_two_copies_that_roll_and_drain_without_droppi
     docs = [d for f in ("api.yaml", "web.yaml") for d in yaml.safe_load_all((ROOT / "deploy/k8s/base" / f).read_text())
             if d and d["kind"] == "Deployment" and d["metadata"]["name"] in apps]
     assert {d["metadata"]["name"] for d in docs} == apps
+    budget = re.search(r'LLM_TIMEOUT_S\s*=\s*"(\d+)"', (ROOT / "deploy/terraform/llm.tf").read_text())
+    assert budget
+    slowest = int(budget.group(1))
     for d in docs:
         name, spec = d["metadata"]["name"], d["spec"]
         pod = spec["template"]["spec"]
@@ -747,6 +764,9 @@ def test_the_apis_and_web_apps_run_two_copies_that_roll_and_drain_without_droppi
         assert spread["topologyKey"] == "kubernetes.io/hostname" and spread["whenUnsatisfiable"] == "ScheduleAnyway"
         assert spread["labelSelector"] == {"matchLabels": {"app": name}}, name
         assert pod["containers"][0]["lifecycle"] == {"preStop": {"sleep": {"seconds": 5}}}, name
+        # a request in flight finishes before the pod is killed: the pause plus the slowest one (an ask on the local
+        # model: LLM_TIMEOUT_S in llm.tf); the default 30 s cut such asks off mid-rollout
+        assert pod.get("terminationGracePeriodSeconds", 30) >= 5 + slowest + 5, name
     pdbs = {d["metadata"]["name"]: d["spec"] for d in yaml.safe_load_all(
         (ROOT / "deploy/k8s/base/disruption-budgets.yaml").read_text()) if d}
     assert pdbs == {a: {"minAvailable": 1, "selector": {"matchLabels": {"app": a}}} for a in apps}

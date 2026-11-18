@@ -342,6 +342,17 @@ TF_VAR_sso=true terraform apply                              # then: make kind-o
 terraform apply                                              # back to the dev login (make kind-e2e)
 ```
 
+## Resource limits: 26 GB and 5 CPUs (2026-11-18)
+
+So the host stays responsive, `kind-limits.sh` caps the node containers (control plane 4 GB / 1.5 CPUs, each worker
+11 GB / 1.75 CPUs: `docker update`, live, kept across restarts) and tells each kubelet (`systemReserved`), so it offers
+pods only what its container may use: Kubernetes refuses or evicts pods before the limit, instead of the kernel killing
+processes inside the node (etcd among them). `make kind-up` runs it every time; after `kind create cluster`, run it
+once by hand. Heavy runs (`make kind-load-ingest`) take longer under the CPU cap; everyday use doesn't notice.
+shortcut: the kubelet's memory-pressure eviction still measures the host, not the container: the reservation keeps
+scheduling honest, but a pod far over its request can still meet the kernel's limit first (it kills pods before
+the node's own processes); a node image with cgroup-aware accounting would close it.
+
 ## The tools
 
 In `~/.local/bin`, each downloaded as its release file and checked against the publisher's SHA-256 list before

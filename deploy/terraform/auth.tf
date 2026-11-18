@@ -27,6 +27,9 @@ resource "kubernetes_config_map_v1" "auth" {
     namespace = kubernetes_namespace_v1.giodat.metadata[0].name
   }
   data = each.value
+  # switching sso on: the client secrets synced first, then the settings (Reloader restarts the web apps on this
+  # change, not when a Secret appears: an app restarted before it would run without its secret)
+  depends_on = [kubernetes_manifest.oidc_clients]
 }
 
 # each web app's client secret at the IdP, from OpenBao (oidc: web, admin_web, operator_web); only with sso

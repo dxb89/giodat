@@ -208,7 +208,8 @@ spec:
       ports: [{port: 80}]
     - to: [{ipBlock: {cidr: 172.21.0.0/16}}]        # kind's Docker network: the model service, the IdP
       ports: [{port: 8443}, {port: 8090}]
-    - to: [{ipBlock: {cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]}}]   # Claude's API
+    # Claude's API; open whatever llm_backend says (the overlay doesn't know it): any public host on 443
+    - to: [{ipBlock: {cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]}}]
       ports: [{port: 443}]
 ---
 # the workers: the data stores, the embedder (index), ClamAV (scan), the extractor (extract)

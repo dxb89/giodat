@@ -1,6 +1,7 @@
 # What answers "ask" on kind (DESIGN_LOG 55), like a production API's: an outside service called over HTTPS with a key.
 # var.llm_backend picks it; the key comes from OpenBao (giodat/llm) and reaches api and api-internal only (7b: the
-# overlay gives them llm and llm-keys). With anthropic or ollama chosen and no key, the APIs refuse to start (Settings).
+# overlay gives them llm and llm-keys). With anthropic and no key the APIs refuse to start (Settings); with ollama and
+# no key they start and every ask degrades to quoting (the gateway answers 401): put the key in first either way.
 locals {
   llm_settings = {
     extractive = {}

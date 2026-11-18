@@ -28,9 +28,13 @@ GIODAT_TEST_BACKENDS=memory uv run pytest tests/unit tests/integration   # fast,
 
 # the stacks. Kind is the dev stack (closest to production: TLS, operators, OpenBao, NetworkPolicies, monitoring):
 # verify changes there first. Compose is the second: when a change touches compose or its own features (load-ingest,
-# the OIDC mock, CI's e2e.yml), and before a release. One at a time: the kernel's key quota can't hold both.
+# the OIDC mock, CI's e2e.yml), and before a release. ONE AT A TIME (the machine can't hold both): stop kind
+# (`docker stop lab-control-plane lab-worker lab-worker2`) before `make up`, `docker compose stop` before kind.
 make kind-up                                 # build, load, clean, terraform apply (AUTO_APPROVE=1: no prompt), roll
-make kind-e2e                                # the three suites below against kind, through port-forwards
+make kind-e2e                                # the three suites below against kind, through port-forwards (ARGS="search-eval
+                                             # load-probe": other targets the same way)
+make kind-load-ingest / kind-oidc-refresh-check   # load-ingest and oidc-refresh-check on kind (refresh: TF_VAR_sso=true)
+make kind-rollout-check                      # the APIs and web apps restart under traffic: no request may fail
 make up                                      # compose: build + start; the migrate service runs first. Rebuild after any
                                              # code or compose change: the stack tests below run against the built images
 make e2e                                     # API end-to-end tests (needs a stack: compose, or kind via kind-e2e)
@@ -104,7 +108,8 @@ rules); `es/` (index mapping); `adapter/` (SeaweedFS filer events → S3-style e
 origin); `observability/` (Prometheus config + alert rules); `deploy/edge-nginx.conf` (example edge, untested);
 `deploy/k8s` (Kustomize manifests, practice) + `deploy/terraform` (kind + Terraform, applies `deploy/k8s/overlays/kind`)
 + `deploy/openbao` (the lab's secret manager; ESO makes the cluster's Secrets from it) + `deploy/tfstate` (Terraform's
-state bucket).
+state bucket) + `deploy/pgbackups` (the backups store) + `deploy/llm` (the model service, reached like Claude's API) +
+`deploy/oidc` (the IdP): the stores and services outside the cluster, each on kind's Docker network.
 
 **Locks and CI:** `uv.lock`, `package-lock.json`, `adapter/requirements.txt` (hashed); `renovate.json`;
 `.github/workflows/ci.yml` (locks, unit + integration with Postgres, npm checks) and `e2e.yml` (stack + Playwright),

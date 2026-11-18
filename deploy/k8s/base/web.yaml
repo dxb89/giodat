@@ -13,6 +13,7 @@ spec:
   template:
     metadata: {labels: {app: web}}
     spec:
+      terminationGracePeriodSeconds: 120   # the pause + the slowest request (an ask: LLM_TIMEOUT_S 90)
       serviceAccountName: web
       topologySpreadConstraints:   # one copy per node where it can (a node down loses one)
         - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: web}}}
@@ -59,6 +60,7 @@ spec:
   template:
     metadata: {labels: {app: admin-web}}
     spec:
+      terminationGracePeriodSeconds: 120   # the pause + the slowest request (an ask: LLM_TIMEOUT_S 90)
       serviceAccountName: admin-web
       topologySpreadConstraints:   # one copy per node where it can (a node down loses one)
         - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: admin-web}}}
@@ -105,6 +107,7 @@ spec:
   template:
     metadata: {labels: {app: operator-web}}
     spec:
+      terminationGracePeriodSeconds: 120   # the pause + the slowest request (an ask: LLM_TIMEOUT_S 90)
       serviceAccountName: operator-web
       topologySpreadConstraints:   # one copy per node where it can (a node down loses one)
         - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: operator-web}}}

@@ -13,6 +13,7 @@ spec:
   template:
     metadata: {labels: {app: api, giodat.io/metrics: api}}
     spec:
+      terminationGracePeriodSeconds: 120   # the pause + the slowest request (an ask: LLM_TIMEOUT_S 90)
       serviceAccountName: api
       topologySpreadConstraints:   # one copy per node where it can (a node down loses one)
         - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: api}}}
@@ -61,6 +62,7 @@ spec:
   template:
     metadata: {labels: {app: api-internal, giodat.io/metrics: api}}
     spec:
+      terminationGracePeriodSeconds: 120   # the pause + the slowest request (an ask: LLM_TIMEOUT_S 90)
       serviceAccountName: api-internal
       topologySpreadConstraints:   # one copy per node where it can (a node down loses one)
         - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: api-internal}}}

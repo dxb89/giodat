@@ -331,6 +331,8 @@ class Settings:
             raise ValueError("ES_USERNAME and ES_PASSWORD go together: set both or neither")
         if self.es_ca_cert and not os.path.isfile(self.es_ca_cert):
             raise ValueError(f"ES_CA_CERT {self.es_ca_cert!r}: no such file")
+        if self.ollama_api_key and not self.ollama_url.startswith("https://"):   # a key travels over TLS only
+            raise ValueError("OLLAMA_API_KEY needs an https:// OLLAMA_URL: never send the key in plain text")
         if self.ollama_ca_cert and not os.path.isfile(self.ollama_ca_cert):
             raise ValueError(f"OLLAMA_CA_CERT {self.ollama_ca_cert!r}: no such file")
         if self.kafka_security_protocol not in ("PLAINTEXT", "SASL_PLAINTEXT", "SASL_SSL"):

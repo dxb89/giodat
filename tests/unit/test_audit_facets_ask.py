@@ -539,7 +539,15 @@ def test_ollama_behind_an_api_gateway_sends_its_key_and_trusts_its_ca(tmp_path):
 
 def test_the_ollama_key_never_shows_and_its_ca_must_exist(tmp_path):
     from giodat.config import Settings
-    s = Settings(llm_backend="ollama", ollama_api_key="k-secret-123")
+    s = Settings(llm_backend="ollama", ollama_url="https://llm:8443", ollama_api_key="k-secret-123")
     assert "k-secret-123" not in repr(s)
     with pytest.raises(ValueError, match="OLLAMA_CA_CERT"):
         Settings(llm_backend="ollama", ollama_ca_cert=str(tmp_path / "missing.crt"))
+
+
+def test_an_ollama_key_is_never_sent_over_plain_http():
+    # classes 12 and 15: a key travels only over TLS; refused at start, not at the first question
+    from giodat.config import Settings
+    with pytest.raises(ValueError, match="OLLAMA_API_KEY"):
+        Settings(llm_backend="ollama", ollama_url="http://llm:8443", ollama_api_key="k")
+    Settings(llm_backend="ollama", ollama_url="http://ollama:11434")          # compose's: no key, plain http

@@ -27,6 +27,12 @@ awk '$1 ~ /^(docker\.io\/library\/)?import-/ {print $2, $1}' /root/imgs | sort |
 SH
 done
 docker builder prune -f --keep-storage 10GB >/dev/null
+deploy/terraform/kind-limits.sh   # 26 GB and 5 CPUs at most, so the host stays responsive (idempotent)
+# the network policies name kind's Docker network (the model service and the IdP outside the cluster): Docker
+# assigns it, so check it still is what they say
+subnet=$(docker network inspect kind -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' | tr ' ' '\n' | grep -m1 '\.')
+grep -q "cidr: $subnet}" deploy/k8s/overlays/kind/networkpolicies.yaml \
+  || { echo "kind's network is $subnet: update its CIDR in deploy/k8s/overlays/kind/networkpolicies.yaml" >&2; exit 1; }
 cd deploy/terraform
 if [ "${AUTO_APPROVE:-}" = 1 ]; then terraform apply -auto-approve; else terraform apply; fi
 # the images keep their tags: restart the app so every pod runs the new ones

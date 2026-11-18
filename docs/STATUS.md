@@ -10,13 +10,16 @@ Read with DESIGN_LOG 54-57. Update this section as items finish; remove it when 
 
 **Last stop (2026-11-13), the user's subscription limit.** Kind is up and healthy (it lost cross-node pod traffic
 after the VM resumed: fixed by restarting its node containers, RUNBOOK "Kind: names stop resolving after the machine
-resumed"); compose is stopped. **Only one stack runs at a time** (the user: the machine can't hold both: stop kind
+resumed"); compose is stopped. **Kind is capped at 26 GB and 5 CPUs** (`deploy/terraform/kind-limits.sh`, 2026-11-18: the host stays responsive). **Only one stack runs at a time** (the user: the machine can't hold both: stop kind
 with `docker stop lab-control-plane lab-worker lab-worker2` before `make up`, `docker compose stop` before kind).
 Still to do, in this order:
-1. **The code reviews owed** for 0714e0b..b9d1707 (the monitoring follow-up, the model service, the kind make
-   targets, SSO, a, b, c1, c2, e): `mattpocock-skills:code-review` since 4fea919 (both axes); fix findings in
-   follow-up commits, each verified with `make kind-e2e`. (Two review agents were started on 2026-11-12 and lost with
-   the session: rerun them.)
+1. **The code reviews owed** for 0714e0b..b9d1707: DONE 2026-11-18 (both axes); their findings fixed in the
+   follow-up commit (the refresh check restores the web app's replica count, the rollout check fails on a stuck
+   rollout and counts 200 only, a 120 s grace period for in-flight asks, kind-load-ingest touches nothing without a
+   backup, SSO's settings change only after its client secrets synced, no Ollama key over plain http, kind's subnet
+   checked by kind-up.sh, the docs). Kept as they are (judgement): sharing code between the kind-*.sh scripts,
+   kind-up.sh's restart list, the APIs' egress to any public host on 443 (commented). The follow-up's own review
+   is next.
 2. **Compose as the second stack** for 586a634 onwards (the app's code changed: OLLAMA_API_KEY/CA, plain text,
    the runbook tools): stop kind, `make up`, `make e2e`, `make web-e2e`, `make admin-e2e`, stop compose. The run
    started on 2026-11-12 was lost (its log was in /tmp).
@@ -38,10 +41,7 @@ work: `deploy/openbao/setup.sh` (unseal after a reboot), the outside stores up (
 2. **`make kind-load-ingest`: done 2026-11-12, HELD:** 600 uploads, 542 seen waiting past the 300 s threshold,
    backlog drained in 884 s with every file indexed, `used_bytes` equal to the bytes uploaded; the reconciler
    classed waiting files as backlog 1,197 times (none failed). app-config restored afterwards.
-3. **Code reviews still owed** (CLAUDE.md: `mattpocock-skills:code-review` per code commit, follow-ups until
-   nothing is left): 0714e0b (monitoring follow-up), 586a634 (the model service), 69a85d6 and the kind make
-   targets, the SSO commit. Compose not yet run on 586a634 onwards (`make up` + the suites: the second stack).
-4. **Kind closer to production** (the user's request, 2026-11-12; reviewed against the live cluster). Chosen to
+3. **Kind closer to production** (the user's request, 2026-11-12; reviewed against the live cluster). Chosen to
    build first: **a, b, c, e**. Each its own commit, test-first, applied to kind and verified with `make kind-e2e`:
    - **a. Pod Security Admission `restricted`: DONE 2026-11-12** (enforce, warn, audit on `giodat`). Fixed what the
      server's dry run refused: ClamAV as clamav (uid 100, its daemons started directly, no capabilities), Strimzi's

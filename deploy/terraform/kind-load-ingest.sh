@@ -10,7 +10,8 @@ cd "$root"
 k() { kubectl --context kind-lab -n giodat "$@"; }
 tmp=$(mktemp -d)
 pids=""
-k get configmap app-config -o json > "$tmp/app-config.json"
+# the original, before anything changes: without it there is nothing to restore, so nothing is touched
+k get configmap app-config -o json > "$tmp/app-config.json" || { rm -rf "$tmp"; exit 1; }
 # Reloader rolls the app when app-config changes: wait until the running API has the wanted STUCK_AFTER_S, then for
 # every rollout to finish
 settle() {
@@ -35,7 +36,7 @@ PY
   rm -rf "$tmp"
 }
 trap restore EXIT
-trap 'exit 130' INT TERM
+trap 'exit 130' INT TERM HUP
 uv run python - <<'PY' | k patch configmap app-config --type=merge -p "$(cat)" >/dev/null
 import json
 import yaml
