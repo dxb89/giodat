@@ -1,9 +1,9 @@
 """Requests through kind's edge until a stop file says stop (make kind-rollout-check, make kind-upgrade-drill).
 
-Usage: kind-traffic.py STOP_FILE CA_FILE [TOKEN]. Without a token: the routed apps (the API's liveness, the web apps'
-login pages); with one, also a signed-in user's API reads that reach Postgres and Elasticsearch (the old and the new
-code during an upgrade). Not /readyz: its 503 is a pod asking to leave the rotation (a busy dependency), not a failed
-request, and users never call it.
+Usage: kind-traffic.py STOP_FILE CA_FILE [TOKEN_FILE] (a file: a token in the arguments shows in `ps`).
+Without a token: the routed apps (the API's liveness, the web apps' login pages); with one, also a signed-in user's
+API reads that reach Postgres and Elasticsearch (the old and the new code during an upgrade). Not /readyz: its 503 is
+a pod asking to leave the rotation (a busy dependency), not a failed request, and users never call it.
 Only a 200 counts as answered; exits 1 if any request failed or none was answered.
 """
 import socket
@@ -26,7 +26,7 @@ def resolve(host: str | bytes | None, port: str | int | None, *a: Any, **kw: Any
 
 setattr(socket, "getaddrinfo", resolve)  # noqa: B010 (a module function replaced: not an attribute ty knows to assign)
 stop_file, ca = sys.argv[1], sys.argv[2]
-token = sys.argv[3] if len(sys.argv) > 3 else ""
+token = open(sys.argv[3]).read().strip() if len(sys.argv) > 3 else ""
 counts: dict[str, int] = {"ok": 0, "failed": 0}
 errors: dict[str, int] = {}
 failed_at: list[str] = []  # when (UTC), to match failures with pod starts and stops
@@ -44,11 +44,12 @@ def worker(host: str, path: str, signed_in: bool, pause: float) -> None:
     if signed_in:
         s.headers["Authorization"] = f"Bearer {token}"
     while not open(stop_file).read().startswith("stop"):
+        where = f"{host}{path.split('?')[0]}"
         try:
             r = s.get(f"https://{host}:8088{path}", verify=ca, timeout=10, allow_redirects=False)
-            ok, key = r.status_code == 200, f"{host}{path.split('?')[0]} {r.status_code}"
+            ok, key = r.status_code == 200, f"{where} {r.status_code}"
         except Exception as e:
-            ok, key = False, f"{host}{path.split('?')[0]} {type(e).__name__}"
+            ok, key = False, f"{where} {type(e).__name__}"
         with lock:
             counts["ok" if ok else "failed"] += 1
             if not ok:

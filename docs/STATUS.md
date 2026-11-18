@@ -95,10 +95,13 @@ work: `deploy/openbao/setup.sh` (unseal after a reboot), the outside stores up (
      docker start gitea-runner-1` undoes it); CI waits for the isolated runner VM.
    - **g. An upgrade drill: DONE 2026-11-18** (`make kind-upgrade-drill [PREVIOUS=<ref>]`, DESIGN_LOG 59): back to the
      previous release's images under traffic (signed-in reads), then this tree. With 9fb9aeb (before metering's
-     schema): the old code served every read on the new schema; the rollouts dropped requests until two fixes, a
-     15 s pre-stop pause and lenient API liveness (5 s, a startup probe). Then 0 failed of 17,637. Gitea's `main`
-     before 2026-11-18 predates kind (its adapter ran as root, its API had no ES_CA_CERT) and can't be drilled: the
-     default works from the next release on. Open: readiness drops both API pods when Postgres answers slower than
+     schema): the old code served every read on the new schema (reads only); the rollouts dropped requests until two fixes, a
+     15 s pre-stop pause and lenient API liveness (5 s, a startup probe). Then 0 failed of 17,637. A release before
+     9fb9aeb (2026-11-12) can't run on kind (Gitea's `main` of 2026-11-07: its adapter ran as root, its API had no
+     ES_CA_CERT); the default works from the next release on. Open (the code-review): `migrate` applying a migration
+     while old code serves isn't exercised (the drill starts on the new schema) and the traffic only reads: a
+     database at the previous schema and writing traffic would cover both; the drill's `upgrade-drill` tenant stays
+     in the database. Open: readiness drops both API pods when Postgres answers slower than
      1 s (a starved node): by design (invariant 11b), noted.
    - **h. A restore drill: DONE 2026-11-18** (`make kind-restore-drill`): a new CNPG cluster bootstrapped from the store
      outside the cluster alone restored in 60 s with every row (2,099 tenants, 2,635 users, 2,156 files, 2,382

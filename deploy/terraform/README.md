@@ -282,7 +282,8 @@ instance (`giodat-pg-r`: app-db's `read_url`, `DATABASE_READ_URL`). The statemen
 `make kind-upgrade-drill [PREVIOUS=<ref>]` (DESIGN_LOG 59): under traffic (signed-in API reads among it), the app goes
 back to the previous release's images (default: Gitea's `main`), which then run on this release's schema, and
 `make kind-up` brings this tree back; one failed request fails it. Run it before pushing a release to `main`. The
-previous release must have run on kind (kind's hardening and TLS): one older than 2026-11-12 can't.
+previous release must run on kind (its hardening, Elasticsearch over TLS): one before 9fb9aeb (2026-11-12) can't, so
+Gitea's `main` of 2026-11-07 couldn't (pass `PREVIOUS=`). Reads only; `migrate` isn't exercised (DESIGN_LOG 59).
 
 ## GitOps: Argo CD (2026-11-18)
 

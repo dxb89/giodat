@@ -882,12 +882,21 @@ def test_kind_up_deploys_by_a_write_back_commit_to_lab_with_the_image_digests():
 def test_the_upgrade_drill_rolls_back_to_the_previous_release_then_forward_under_signed_in_traffic():
     # STATUS: kind closer to production, g. Invariant 16: the previous release's code runs against this release's
     # schema (migrations are expand-only), then this one rolls in; no request may fail
+    import re
     drill = (ROOT / "deploy/terraform/kind-upgrade-drill.sh").read_text()
     assert "kind-traffic.py" in drill and "Bearer" not in drill and "token" in drill   # the reads, signed in
     back, forward = drill.index("kind-deploy.sh previous"), drill.index("kind-up.sh")
     assert back < forward
     # forward even after a failed rollback: kind always ends on this tree
     assert "rolling forward anyway" in drill and 'if [ "$status" -eq 0 ]; then' not in drill
+    assert '"$tmp/token" &' in drill                                         # a file: an argument shows in ps
+    assert '[ -n "$secret" ]' in drill               # a sealed OpenBao stops the drill, not 401s on every request
+    # this tree's images are built before the traffic: a build on the same machine starved the pods mid-rollout
+    assert drill.index("docker build -q -t giodat:dev .") < drill.index("kind-traffic.py")
+    # /readyz's 503 is a pod leaving the rotation on purpose, not a failed request: the traffic never counts it
+    traffic = (ROOT / "deploy/terraform/kind-traffic.py").read_text()
+    paths = re.findall(r'\("[a-z.]+", "(/[^"]*)"', traffic)
+    assert "/healthz" in paths and "/readyz" not in paths
     assert "kind-upgrade-drill:" in (ROOT / "Makefile").read_text()
 
 

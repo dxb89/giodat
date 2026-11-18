@@ -987,7 +987,7 @@ runs; nothing proved it. `make kind-upgrade-drill`:
   TLS, and failed for that (its adapter ran as root; its API didn't know `ES_CA_CERT`: search 500), not for its
   schema. A release from before kind can't be drilled; pass `PREVIOUS=` a commit that ran on kind.
 - **What it found, with 9fb9aeb** (2026-11-12, before metering's schema): the old code on the new schema answered
-  every read (invariant 16 held), but the rollouts themselves dropped requests (502s from the edge) when every pod rolls
+  every read (invariant 16 held for reads), but the rollouts themselves dropped requests (502s from the edge) when every pod rolls
   at once on the CPU-capped lab, which the one-at-a-time rollout check never showed:
   1. the 5 s pre-stop pause was shorter than the edge took to drop a stopping pod: now 15 s (the usual production
      value; the grace period of 120 s still covers it plus the slowest ask);
@@ -995,5 +995,9 @@ runs; nothing proved it. `make kind-upgrade-drill`:
      node, was restarted while serving just as the old ones retired, and no API pod was left. Now 5 s per check, and
      a startup probe (60 s) before liveness begins: liveness restarts a hung process, not a slow one.
   After both: 0 failed requests in 17,637.
+- **Not covered yet:** `migrate` applying a migration while the old code serves (the drill starts on the new schema,
+  so the forward step has nothing to migrate: a migration that locks a table, or breaks old code only while it runs,
+  would pass), and writes (uploads, shares, versions, the outbox messages old workers consume). Both need a database
+  at the previous release's schema, and traffic that writes (STATUS g).
 
 ## Known gaps (see docs/STATUS.md)
