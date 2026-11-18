@@ -70,10 +70,31 @@ The full map, with the rules for each part, is in `CLAUDE.md` ("Layout", "Layere
 
 ## Run
 
-Two stacks, one at a time (the dev machine can't hold both):
-- **kind, the dev stack** (closest to production: TLS, operators, a secret manager, network policies, monitoring,
-  GitOps): `AUTO_APPROVE=1 make kind-up`, then `make kind-e2e`. Setting it up on a new machine: `deploy/terraform/SETUP.md`.
-- **compose**, the second: for compose's own features and before a release, below.
+Two stacks, one at a time (the dev machine can't hold both: stop one before starting the other).
+
+### Develop: the kind dev stack
+
+Closest to production (TLS at the edge, operators for the data services, a secret manager, network policies,
+monitoring and logs, GitOps through Argo CD), and the stack changes are verified on first. Setting it up on a machine,
+once: [`deploy/terraform/SETUP.md`](deploy/terraform/SETUP.md). Then, every time:
+
+```bash
+AUTO_APPROVE=1 make kind-up          # deploy this tree (committed or not): build, push, Terraform, Argo CD syncs it
+make kind-e2e                        # the API, web app and admin console suites, through port-forwards
+```
+
+The web apps are reached through port-forwards (their origins are built in as localhost; SETUP.md "Daily use"):
+http://localhost:3001 the user app (dev login), http://localhost:3000 the tenant console, http://localhost:3002 the
+operator console. The API also answers at the edge, HTTPS with the lab's CA: `https://api.giodat.test:8088`. After a
+reboot: SETUP.md "Daily use". How the lab is built and what each part does: `deploy/terraform/README.md`.
+
+Commands in this README that start with `docker compose` are compose's. On kind, the same `python -m giodat ...`
+runs in a pod: `kubectl -n giodat exec deploy/api -- python -m giodat ...`.
+
+### Try it in one command: compose
+
+No Terraform, secret manager or GitOps: the whole stack in containers, for a first look, compose's own features (the
+OIDC mock below, `make load-ingest`, CI's `e2e.yml`) and before a release.
 
 ```bash
 make up                             # generates lock files if missing, then docker compose up --build
@@ -305,7 +326,7 @@ Clients should key on `reason_code`; the wording of `reason` may change.
 
 ### Web app
 
-`apps/web` (http://localhost:3001 in compose; see its README) is the end-user app: upload, my files, shared with me, file detail (versions, sharing, activity), search with facets, and ask with citations.
+`apps/web` (http://localhost:3001 in compose, and on kind through its port-forward; see its README) is the end-user app: upload, my files, shared with me, file detail (versions, sharing, activity), search with facets, and ask with citations.
 
 - Tokens stay on the Next.js server.
 - File bytes go straight from the browser to storage on presigned URLs, so `seaweedfs/cors.json` must allow the app's origin.
@@ -425,15 +446,24 @@ Files larger than `MULTIPART_THRESHOLD` get `upload.type = "multipart"` with one
 ```bash
 uv sync
 TEST_DATABASE_URL=postgresql://postgres:dev@localhost:5432/postgres uv run pytest tests/unit tests/integration
-                                           # memory + Postgres (the compose DB; its own temp database each run)
+                                           # memory + Postgres (compose's Postgres alone is fine beside kind)
 make lint                                  # ruff: pyflakes, pycodestyle, bugbear, import order (pyproject.toml)
 make typecheck                             # ty over giodat, tests, adapter (CI runs both)
 GIODAT_TEST_BACKENDS=memory uv run pytest tests/unit tests/integration   # memory only: fast, not enough for repository changes
+make web-test                              # TypeScript: tests, typecheck, lint in every workspace
+
+# the stack tests, on the kind dev stack first
+make kind-e2e                              # the API suite, the web app and both admin consoles (Playwright)
+make kind-rollout-check                    # the APIs and web apps restart under traffic: no request may fail
+make kind-load-probe                       # overload through the edge: 429/503 fast, never 500; the edge's own limit
+make kind-upgrade-drill                    # back to the previous release's images, then this tree, under traffic
+make kind-restore-drill                    # Postgres restored from the backups outside the cluster, rows compared
+
+# the same suites on compose, the second stack (and CI's e2e.yml)
 docker compose up -d --build
 make e2e                                   # = E2E_API_URL=http://localhost:8000 uv run pytest tests/e2e -m e2e
 make web-e2e                               # Playwright: the web app in a real browser
 make admin-e2e                             # Playwright: tenant console (:3000) + operator console (:3002)
-make kind-e2e                              # the same three suites against the kind lab, through port-forwards
 ```
 
 Run e2e from the host, as your own user (no sudo): presigned URLs are signed for `localhost:8333`.
