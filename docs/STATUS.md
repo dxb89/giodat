@@ -443,6 +443,24 @@ partitions, DESIGN_LOG 46; 6: PgBouncer and replica reads, 47; 7: DESIGN_LOG 36-
 
 ## Security audits
 
+- 2026-11-19, full audit (all 17 classes, the design pass, the whole repo at `6d24748`, 81 commits since the last; the
+  kind lab checked live: pods' Secrets and service-account tokens, NetworkPolicies, the storage keys' origin, the
+  backups store). No high or medium findings; three low, **all open, to fix later** (the user's call):
+  1 (low, anyone, class 17): requests refused at the edge are invisible: nothing scrapes Traefik (no ServiceMonitor
+  or PodMonitor), so a flood the edge stops (429 per address, 503 in-flight, since `4fc1f4a`) raises no alert;
+  `IpGuardCutOff` sees only the API's guard. Fix: the Traefik chart's Prometheus metrics + ServiceMonitor, an
+  `EdgeRefusingRequests` alert with a rule test. 2 (low, retention, class 9): old Postgres backup generations never
+  expire: CNPG's 7-day retention prunes only the current serverName; generation 1 (`giodat-pg`, 109 MB) is still in
+  `pg-backups`, so the terraform README's "restorable for the retention (7 days)" is false for older generations.
+  Fix: a RUNBOOK step (delete an old generation's prefix once the new one has a base backup older than the
+  retention), correct the README; deleting generation 1 needs the user's OK. 3 (low, a compromised upstream, class
+  14): `openbao/openbao:2.7.2` and `ghcr.io/cloudnative-pg/pgbouncer:1.25.1` (in a Terraform string, unseen by
+  Renovate) pinned by version only, not on the version-only list (TEI, Jaeger, ES, the exporter). Fix: digests, and a
+  Renovate regex manager or a place it looks. Noted, not a finding: the operator console's CSV export is a GET that
+  writes an audit row (a cross-site link can trigger a download + an audit entry, not read it; internal console).
+  Clean: classes 1-8, 10-13, 15, 16 (checked, nothing found). Dependencies: pip-audit runtime and adapter none; `npm
+  audit --omit=dev` 0.
+
 - 2026-11-11, full audit (all 17 classes after the OWASP Top 10:2025 additions, the design pass, the whole repo at
   `3165a79`, the stacks probed); fixed 2026-11-12. Seven findings, all fixed:
   1 (medium, a compromised stage worker: other tenants' data destroyed): the deleter acted on a message's content;
