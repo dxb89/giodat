@@ -25,11 +25,12 @@ Verified: `make web-test`, both production builds, `make kind-up`, `make kind-e2
 rotations, 0 failures; back on the dev login after. Compose (2026-11-19, `e2e.yml`'s steps by hand in the
 `giodat-dev` project: its runner VM isn't built and this machine's runner is stopped, so the job can't run on Gitea):
 `docker compose up -d --build`, the four waits, API e2e 31, web 13 (1 flaky: the session-expiry test passed on
-Playwright's CI retry), admin 6. Open: that test, `session.spec.ts` "login expiring mid-upload pauses it": its first
-attempt didn't pause (the upload went on to Ready after `clearCookies()`); 10 alone and 3 full suites without retries
-since passed (about 1 failure in 25 runs). Likely the test's race, not the product: a response already in flight
-when the cookies are cleared can set the session cookie again (Next 16 prefetches more); make the expiry stick
-(strip the session's Set-Cookie after clearing) once confirmed.
+Playwright's CI retry), admin 6. That test (`session.spec.ts`, "login expiring mid-upload pauses it") was the test's
+own race, fixed 2026-11-19: Auth.js renews the session cookie on every response (Next's prefetches of /search, /ask,
+/shared too: seen), so one still on its way when the test cleared the cookies signed the page in again. The test now
+holds one such response on purpose (the race on every run: the old way fails 5 of 5) and expires the login only with
+nothing on the wire (new requests wait at a gate, sent ones finish, then the cookies go): 10 of 10 alone, the browser
+suite 13 of 13 twice through `make kind-e2e`. The product was never at fault: a real expiry is refused server-side.
 
 **The fresh-cluster walk (2026-11-18):** the lab's cluster deleted and built again by `deploy/terraform/SETUP.md`
 Parts 6, 8-11 (OpenBao, the state, Gitea and the backups store kept). Found and fixed: the seed pod's chmod on the
