@@ -1,6 +1,6 @@
 # apps/web — end-user app
 
-Next.js 15 (App Router) front end for uploading, browsing, sharing, searching
+Next.js 16 (App Router) front end for uploading, browsing, sharing, searching
 and asking questions about documents. Port **3001**. Shares code with
 `apps/admin-web` via `@giodat/shared` (HTTP client, formatting, types and
 the framework-free upload engine).
@@ -21,7 +21,7 @@ with `DEV_JWT_SECRET` (must match the API's).
 
 - **Tokens never reach the browser.** Pages are server components and all
   mutations are server actions (`app/actions.ts`) that call the API with the
-  session's bearer token. `/api/auth/session` is blocked in middleware.
+  session's bearer token. `/api/auth/session` is blocked in the proxy (`proxy.ts`).
 - **File bytes never pass through Next.js.** The browser asks a server action
   for upload instructions, then sends bytes straight to object storage with a
   presigned POST (small files) or presigned multipart PUTs (large files).

@@ -51,7 +51,7 @@ export type RefreshStore = {
 /**
  * Returns `refresh(refreshToken)`. Concurrent and repeated calls with the same
  * refresh token share one request: in one HTTP request the jwt callback runs
- * in middleware and again in the page/action behind it (which still sees the
+ * in the proxy and again in the page/action behind it (which still sees the
  * old cookie), and parallel uploads make several requests at once. With
  * rotating refresh tokens, presenting an old one twice can make the IdP revoke
  * the session. With a `store` (Redis) the app's instances share them too: one
@@ -239,10 +239,10 @@ export function needsRefresh(expiresAt: number | undefined, nowMs: number, margi
  * REDIS_URL (and AUTH_SECRET) shared by the app's instances, so they need no sticky sessions. */
 export function refresherFromEnv(env: Env): ((refreshToken: string) => Promise<Refreshed>) | null {
   if (!env.OIDC_ISSUER) return null;
-  // Next.js loads this module once per bundle (middleware, pages, route handlers) in one
+  // Next.js loads this module once per bundle (the proxy, pages, route handlers) in one
   // process. They must share in-flight refreshes, or two of them present the same rotating
-  // refresh token and the IdP rejects the second (invalid_grant). Needs the middleware on
-  // the Node.js runtime: the edge runtime has its own globalThis.
+  // refresh token and the IdP rejects the second (invalid_grant). Needs the proxy on the
+  // Node.js runtime (Next 16's proxy always is; an edge runtime has its own globalThis).
   const g = globalThis as typeof globalThis & { __giodatRefreshes?: Map<string, Inflight> };
   const all = (g.__giodatRefreshes ??= new Map<string, Inflight>());
   const key = `${env.OIDC_ISSUER}|${env.OIDC_CLIENT_ID ?? ""}`;

@@ -33,7 +33,7 @@ npm run gen:api              # regenerate lib/openapi.d.ts from the API's OpenAP
 - **The token never reaches browser JavaScript:**
   - Pages are server components and mutations are server actions; both call the API server-side (`lib/api.ts`, guarded by `server-only`).
   - The session cookie is httpOnly.
-  - `middleware.ts` blocks `/api/auth/session`.
+  - `proxy.ts` blocks `/api/auth/session`.
 - **The API is the authority.** Menus use the `/v1/me` flags, but every route is re-authorised by the API (`403` renders a notice).
 - **API instance:** point `API_URL` at the **internal** API instance (`PLATFORM_API_ENABLED=true`). The public API doesn't serve `/v1/platform/*`.
 

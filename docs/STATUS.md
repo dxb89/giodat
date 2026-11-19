@@ -15,12 +15,14 @@ reboot: its "Daily use" (OpenBao must be unsealed before any kind work). Last ve
 **Pushing:** `main` only by the user; `make kind-up` pushes `lab` (the user's standing OK). The Gitea runner on this
 machine is stopped (the user's choice); CI waits for the isolated runner VM (`deploy/ci-runner`), so pushed runs queue.
 
-**Next task (the user, 2026-11-18): Next.js 16**, not started. Both web apps run Next 15.5.28, which bundles
-PostCSS 8.4.31: `npm audit --omit=dev` reports four PostCSS advisories (high: `</style>` XSS, source-map file reads)
-and Next (moderate) through it; build-time only, on our own CSS, so not exploitable here; the only fix is Next 16
-(16.4.6). Touches: `middleware.ts` becomes `proxy.ts` (Node runtime by default: invariant 15), async-only request
-APIs, caching defaults, the ESLint config, next-auth v5 beta's support for 16 (check first). Proof: `make web-test`,
-`make kind-e2e`, `make kind-oidc-refresh-check` (sign-in), the dependency scan clean.
+**Next.js 16: DONE 2026-11-19.** Both web apps on Next 16.4.6 (from 15.5.28), whose PostCSS (8.5.23) closes the four
+advisories Next 15's bundled one carried: `npm audit --omit=dev` 0 vulnerabilities (2 before). `middleware.ts` is
+`proxy.ts` in both apps (Next 16's name; it always runs on the Node.js runtime, which invariant 15 needs: the
+`runtime` setting is gone, a deploy test pins it). next-auth 5.0.0-beta.32 already supports 16; the pages already
+awaited `params`/`searchParams`/`headers()`; builds use Turbopack (16's default) and still emit the standalone server.
+Verified: `make web-test`, both production builds, `make kind-up`, `make kind-e2e` 31, 13, 6, and with SSO on
+(`TF_VAR_sso=true`) `make kind-oidc-refresh-check`: signed in, every burst 200 on both pods, 2 refresh requests for 2
+rotations, 0 failures; back on the dev login after. Compose not run (stopped; its web images build the same way).
 
 **The fresh-cluster walk (2026-11-18):** the lab's cluster deleted and built again by `deploy/terraform/SETUP.md`
 Parts 6, 8-11 (OpenBao, the state, Gitea and the backups store kept). Found and fixed: the seed pod's chmod on the
@@ -432,5 +434,7 @@ partitions, DESIGN_LOG 46; 6: PgBouncer and replica reads, 47; 7: DESIGN_LOG 36-
   openapi-typescript): tooling over our own files. Re-run: the commands in CLAUDE.md "Security audits".
 - Dependency scan (2026-11-11, `uv.lock`: OpenTelemetry SDK 1.45.2, the OTLP/HTTP exporter, the psycopg, requests and
   botocore instrumentations 0.66b2, protobuf 7.36.2): pip-audit, runtime: none.
+- Dependency scan (2026-11-19, `package-lock.json`: Next 16.4.6, `@next/eslint-plugin-next` 16.4.6): `npm audit
+  --omit=dev`: 0 vulnerabilities (the `postcss` advisories via Next 15 are gone: PostCSS 8.5.23). Python locks unchanged.
 - Dependency scan (2026-11-11, `@redis/client` 6.3.1 added to `packages/shared`): `npm audit --omit=dev`: nothing new,
   the same two (`postcss` high via `next` 15, `next` moderate through it), left open as above. Python locks unchanged.

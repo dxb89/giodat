@@ -47,7 +47,7 @@ test("concurrent and repeated refreshes of one token make one request", async ()
   const idp = fakeIdp();
   let t = 0;
   const refresh = createRefresher({ issuer: "https://idp.test", clientId: "web", fetch: idp.fetchImpl, now: () => t });
-  // middleware + server action + 3 parallel uploads, all holding the old cookie
+  // the proxy + server action + 3 parallel uploads, all holding the old cookie
   const results = await Promise.all(Array.from({ length: 5 }, () => refresh("rt0")));
   assert.equal(idp.tokenCalls().length, 1);
   assert.ok(results.every((r) => r.accessToken === "at1"));
@@ -58,13 +58,13 @@ test("concurrent and repeated refreshes of one token make one request", async ()
   await assert.rejects(refresh("rt0"), (e: RefreshError) => e.permanent); // cache expired: IdP sees reuse
 });
 
-test("refreshers sharing an in-flight map present a refresh token once (middleware + page)", async () => {
+test("refreshers sharing an in-flight map present a refresh token once (proxy + page)", async () => {
   const idp = fakeIdp();
   const inflight = new Map();
   const opts = { issuer: "https://idp.test", clientId: "web", fetch: idp.fetchImpl, inflight };
-  const middleware = createRefresher(opts);
+  const proxy = createRefresher(opts);
   const page = createRefresher(opts); // a second copy of the module, as Next.js bundles do
-  const first = await middleware("r1");
+  const first = await proxy("r1");
   assert.deepEqual(await page("r1"), first);
   assert.equal(idp.tokenCalls().length, 1);
 });

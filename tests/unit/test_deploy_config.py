@@ -1027,3 +1027,17 @@ def test_on_kind_each_postgres_cluster_archives_under_its_own_generation():
     assert 'variable "pg_backup_generation"' in (ROOT / "deploy/terraform/variables.tf").read_text()
     drill = (ROOT / "deploy/terraform/kind-restore-drill.sh").read_text()
     assert "serverName: giodat-pg}" not in drill and "serverName: $server" in drill   # the live cluster's, read
+
+
+def test_both_web_apps_run_next_16_with_a_proxy_on_the_node_runtime():
+    # Next 16 (STATUS: the upgrade; Next 15 bundled a PostCSS with open advisories): middleware.ts is proxy.ts, which
+    # always runs on the Node.js runtime, the one invariant 15 needs (the proxy and the pages share one OIDC refresh
+    # cache per process); no runtime setting to get wrong, no middleware.ts left to run on the edge
+    for app in ("web", "admin-web"):
+        d = ROOT / "apps" / app
+        pkg = json.loads((d / "package.json").read_text())
+        assert pkg["dependencies"]["next"].lstrip("^~").startswith("16."), app
+        assert (d / "proxy.ts").exists() and not (d / "middleware.ts").exists(), app
+        assert "runtime:" not in (d / "proxy.ts").read_text(), app   # no runtime setting: Node, always
+    root = json.loads((ROOT / "package.json").read_text())
+    assert root["devDependencies"]["@next/eslint-plugin-next"].lstrip("^~").startswith("16."), "eslint's Next rules"

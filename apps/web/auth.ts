@@ -78,7 +78,7 @@ export const config = {
     },
     async session({ session, token }) {
       // The session carries the access token for *server-side* API calls.
-      // middleware.ts blocks GET /api/auth/session so browser JS can't read it.
+      // proxy.ts blocks GET /api/auth/session so browser JS can't read it.
       session.accessToken = token.accessToken;
       session.expiresAt = token.expiresAt;
       session.userId = token.userId ?? "";

@@ -2,7 +2,7 @@
 
 Multi-tenant document search: direct-to-storage uploads → ingestion pipeline (scan → extract → chunk → embed →
 index) → hybrid search, ask-your-documents, versioning, sharing, audit log. Python 3.14 (FastAPI) and TypeScript
-(two Next.js 15 apps: the user app and the admin consoles); Kafka, Postgres, Elasticsearch 8.15, SeaweedFS (S3 API),
+(two Next.js 16 apps: the user app and the admin consoles); Kafka, Postgres, Elasticsearch 8.15, SeaweedFS (S3 API),
 Redis, ClamAV; the no-network `extractor` sandbox (OCR via tesseract), the `embeddings` service
 (text-embeddings-inference, multilingual e5), Claude for `ask`. Heading towards a content platform (DAM, generation,
 orchestration): a direction, not decided work (`docs/DESIGN_LOG.md` §21).
@@ -188,7 +188,7 @@ both on the disposable runner VM only (`deploy/ci-runner`: one job per boot, res
     only the *last* hop (`forwardedClientIp`), because Next.js keeps a browser-sent X-Forwarded-For.
     So a proxy in front of the web apps must *replace* it (`$remote_addr`, `deploy/edge-nginx.conf`).
 12. **Next apps:** API tokens stay server-side (server components/actions only; `/api/auth/session`
-    is blocked in `middleware.ts`). Never call the API from client components; the only browser→
+    is blocked in `proxy.ts`). Never call the API from client components; the only browser→
     elsewhere traffic is file bytes to storage (presigned) and downloads from the download origin.
 13. **Upload engine:** one idempotency key per queued item, reused across retries (a retried init never
     makes a second file); the SHA-256 and the name drive server-side dedupe (a renamed copy is a new file);
@@ -201,15 +201,15 @@ both on the disposable runner VM only (`deploy/ci-runner`: one job per boot, res
 14. `NEXT_PUBLIC_*` and the CSP origins in `next.config.mjs` are **baked in at build time** (compose
     passes them as build args); keep `NEXT_PUBLIC_MAX_UPLOAD_BYTES` equal to the API's `MAX_FILE_BYTES`.
 15. **An expired login pauses uploads; it never fails or redirects them.** Upload server actions use
-    `apiForUploads` (401 `session_expired`, no redirect); `middleware.ts` lets server-action POSTs
+    `apiForUploads` (401 `session_expired`, no redirect); `proxy.ts` lets server-action POSTs
     through without a session; the queue parks items as `paused` and stops polling until
     `resumeAfterSignIn()`. Re-auth happens in a popup (`/login?expired=1&next=/signed-in` →
     `/signed-in` posts a message / BroadcastChannel) so the page and its in-memory files survive.
     OIDC tokens are refreshed in both apps' jwt callback via `updateSessionToken` in `@giodat/shared/oidc` (one refresh per
     refresh token, reused for 60 s: rotating tokens must never be presented twice; shared by the app's instances
     through Redis when `REDIS_URL` is set, encrypted with `AUTH_SECRET`, else per process). Both apps'
-    `middleware.ts` run on the Node.js runtime so middleware and pages share that cache (`refresherFromEnv`
-    keeps it on `globalThis`); on the edge runtime both would present the token and the IdP rejects one.
+    `proxy.ts` (Next 16's middleware: always the Node.js runtime) and pages share that cache (`refresherFromEnv`
+    keeps it on `globalThis`); on an edge runtime both would present the token and the IdP rejects one.
 16. **Migrations**: never edit one that's been applied (checksums refuse it); add a new file.
     Keep them backward compatible with the running release (expand now, contract in a later one):
     `migrate` runs before new code rolls out.
@@ -441,6 +441,9 @@ number of security findings.
   Stale means: a command or step that no longer works, a number, state or version the change moved (a DONE item, a
   count, a default), a "next step" it finished, a sentence it made false. The "Verified:" line names the docs
   checked. `docs/DESIGN_LOG.md` entries are history: add a new one, don't rewrite old ones.
+  **Changes to this file (CLAUDE.md) need the user's review and go-ahead** (the user, 2026-11-19): show the diff and
+  wait for an explicit yes before committing it, even when the rule above calls for the edit; a CLAUDE.md change
+  rides in no commit the user hasn't seen.
 - Test names state the behaviour (`test_a_file_that_fails_every_time_ends_failed_even_during_a_backlog`), so a
   failure explains itself.
 - Commit messages say what changed, why, and a "Verified:" line with what actually ran (suites, stack tests, a

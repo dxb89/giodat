@@ -24,7 +24,7 @@ async function withClientIp(opts: RequestOptions): Promise<RequestOptions> {
 }
 
 async function signInAgain(): Promise<never> {
-  const here = (await headers()).get("x-pathname") ?? "/"; // set by middleware.ts
+  const here = (await headers()).get("x-pathname") ?? "/"; // set by proxy.ts
   redirect(`/login?expired=1&next=${encodeURIComponent(here)}`);
 }
 

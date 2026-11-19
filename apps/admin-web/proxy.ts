@@ -21,8 +21,8 @@ export default auth((req) => {
   return NextResponse.next({ request: { headers } });
 });
 
+// A proxy (Next 16's name for middleware) always runs on the Node.js runtime, like the pages: the two share token
+// refreshes through one cache per process (see refresherFromEnv; invariant 15)
 export const config = {
-  // Node.js, not edge: shares token refreshes with the pages (see refresherFromEnv)
-  runtime: "nodejs",
   matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
 };
