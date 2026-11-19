@@ -371,6 +371,49 @@ version); there is no "unlimited" value.
   all of `uploads-clean`, so a worker compromise could replace a scanned file that others download. With an
   `uploads-artifacts` bucket it would only read clean files. Touches the API's dedupe copy, index, deleter and existing
   artifacts (move, or read both during a transition).
+- **Architecture review, 2026-11-19 (deepening candidates, for later):** an `improve-codebase-architecture` pass over
+  the last 200 commits' hot spots; none touches a CLAUDE.md ruling. In order of strength:
+  1. The repo ports own which fields an update may touch (strong; the first pick). `PostgresRepo` refuses any field
+     outside `_UPDATABLE` / `_TENANT_UPDATABLE` / `_ACCOUNT_UPDATABLE` (`postgres.py:268`), while `MemoryRepo` sets
+     whatever it's given (`memory.py` `transition`, `update_tenant`, `update_account`), `used_bytes` included: a
+     memory-backed test passes with a call production refuses (invariants 6, 9). No test pins the rule; add one to
+     the shared `c` suite (an unknown field refused on both).
+  2. The deploy tests read the kind overlay through one module (strong). `test_deploy_config.py` (the most-changed
+     file) parses the overlay about 15 ways (text matches inside patches, a regex target undone by hand, the "deleted
+     on kind" set held twice) and checks the patches' wording, not what kind runs. Best source: `kustomize build`
+     (not in CI: a supply-chain addition, ask first); a shared loader is the cheap first step.
+  3. One sourced setup module for the kind scripts (strong). `kind-e2e`, `kind-load-ingest`, `kind-load-probe`,
+     `kind-upgrade-drill`, `kind-oidc-refresh-check` repeat the port-forwards, the readiness wait and the JWT secret
+     read; only the upgrade drill fails clearly on a sealed OpenBao (the others export an empty secret: a wall of
+     401s). Their tests pin wording (`drill.index(a) < drill.index(b)`).
+  4. One table for the pipeline's stages (worth exploring): a stage is described in `domain.py` (`STAGE_INPUT`),
+     `config.py` (`stage_topics`), `finalizer.py` (`_stage_topics`), `bootstrap.py` (`stage()`), `__main__.py`
+     (the CLI's choices) and `kafka/access.json` + its tests.
+  5. The last env reads into `Settings` (speculative, small): `OCR`, `ES_REFRESH` (`bootstrap.py`), `LOG_LEVEL`,
+     `LOG_FORMAT`, `METRICS_PORT` (`__main__.py`); unchecked whether `test_docs.py` already sees them.
+- **Code audit, 2026-11-19 (`ponytail-audit`, for later; read, nothing run):**
+  1. **Billing (fix first):** a UTC day with no housekeeping run is billed as zero storage. The next day's re-roll of
+     yesterday (`UsageService.rollup`, `snapshot=False`) inserts its row with `storage_bytes` at the column default, 0
+     (`migrations/006`), so `storage_gb_months` counts 0 instead of carrying the day before, and the close freezes it.
+     Fix: always insert the live snapshot values, overwrite them only when `snapshot=True` (`postgres.py`
+     `rollup_usage`, its memory twin); test: a rollup on D+1 with none on D keeps D's storage at `used_bytes`.
+  2. The memory repo accepts update fields Postgres refuses (architecture candidate 1 above; invariants 6, 9).
+  3. `kind-e2e.sh`, `kind-load-ingest.sh`, `kind-load-probe.sh` export an empty JWT secret when OpenBao is sealed (a
+     wall of 401s): copy `kind-upgrade-drill.sh`'s guard (or architecture candidate 3).
+  4. A restore whose copy fails (storage blip, source pruned after the `head`) leaves its new version pending with
+     the bytes reserved until `PENDING_TTL_S` (24 h); a second click reserves them again. Fix: end it (`FAILED`) on a
+     copy failure and re-raise; test with a failing `store.copy`.
+  5. `uploads.py` redefines `DEAD`; import `domain.DEAD`.
+- **Design review, 2026-11-19** (`docs/DESIGN_REVIEW_2026-11-19.md`, for later), in its suggested order:
+  1. Now: the background jobs (reviewed item 5): the code audit's billing fix above, and an alert when housekeeping
+     hasn't completed a run for a few hours (not only its pod down).
+  2. Before outside customers: a tenant-isolation test over every tenant-scoped repository method (item 1; row-level
+     security later if wanted), and decide production's target so compose and kind stop being two copies (item 4).
+  3. Before connectors or bulk import: pipeline fairness (item 2): more partitions, then a per-tenant in-flight cap
+     at the relay or a bulk lane.
+  4. When load is planned: measure Postgres's ceiling on the read path (item 3; batched audit writes only if needed);
+     search quality alongside, once real documents exist (item 6).
+  Smaller (item 7): encryption at rest and per-tenant keys, tenant export, the memory twins' guard.
 - **The isolated CI runner** (`deploy/ci-runner`, DESIGN_LOG 39): written, not built or tested (the user's
   decision): build the VM, make Gitea reachable from its network, run `runner-loop.sh`, then retire the dev VM's two
   runners (the README says how). If `ci.yml`'s GitHub action clones keep breaking: mirror the actions in Gitea

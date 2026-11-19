@@ -123,7 +123,7 @@ on kind's Docker network.
 both on the disposable runner VM only (`deploy/ci-runner`: one job per boot, reset after each; never a developer's machine).
 
 **Docs:** `README.md` (user-facing), `docs/DESIGN_LOG.md` (why), `docs/RUNBOOK.md` (outages), `docs/STATUS.md`
-(verified / open), `docs/DESIGN_REVIEW_2026-11.md`; the folder READMEs (`deploy/terraform`, `deploy/k8s`,
+(verified / open), `docs/DESIGN_REVIEW_2026-11.md` and `docs/DESIGN_REVIEW_2026-11-19.md`; the folder READMEs (`deploy/terraform`, `deploy/k8s`,
 `deploy/ci-runner`, `apps/web/e2e`) and `deploy/terraform/SETUP.md` (the kind dev stack on a new machine).
 
 ## Invariants — do not break these
