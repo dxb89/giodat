@@ -4,7 +4,7 @@ import { useActionState } from "react";
 
 import { addAdjustment, type ActionResult } from "@/app/actions";
 
-/** Operators correct a closed period: a signed amount on one meter, with the reason (DESIGN_LOG 53). */
+/** Operators correct a closed period: a signed amount on one meter, with the reason (ADR 53). */
 export function AdjustmentForm({ tenantId, period, meters }: { tenantId: string; period: string; meters: string[] }) {
   const [state, action, pending] = useActionState<ActionResult, FormData>(addAdjustment, null);
   return (

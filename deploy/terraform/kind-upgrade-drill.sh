@@ -6,7 +6,7 @@
 # make kind-up rolls this tree in again. Passes only if both deploys end synced and healthy and no request failed.
 # The previous images run under this tree's manifests (the previous release may predate kind's overlay); a release
 # before 9fb9aeb (2026-11-12: kind's hardening, Elasticsearch over TLS) can't run on kind at all. ~15 minutes.
-# Not covered (DESIGN_LOG 59): `migrate` applying a migration while the old code serves (kind already runs the new
+# Not covered (ADR 59): `migrate` applying a migration while the old code serves (kind already runs the new
 # schema), and writes (the traffic only reads).
 #   make kind-upgrade-drill [PREVIOUS=<git ref>]
 set -u

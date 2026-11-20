@@ -123,7 +123,7 @@ Address = tuple[str, int] | str  # (host, port) for TCP, a path for a Unix socke
 
 def extractor_address(spec: str) -> Address:
     """EXTRACT_SOCKET / `extractor --socket`: an absolute Unix socket path (compose: a shared volume, the
-    extractor has no network) or tcp://host:port (Kubernetes: its own pod with no egress, DESIGN_LOG 28)."""
+    extractor has no network) or tcp://host:port (Kubernetes: its own pod with no egress, ADR 28)."""
     if spec.startswith("/"):
         return spec
     m = re.fullmatch(r"tcp://([A-Za-z0-9][A-Za-z0-9.-]*):(\d{1,5})", spec)
@@ -174,7 +174,7 @@ Server = socketserver.ThreadingUnixStreamServer | _TCPServer
 def extractor_server(listen: str, max_timeout_s: int, mem_bytes: int, concurrency: int = 1) -> Server:
     """The `extractor` service: runs sandbox requests from extract workers, which reach it over a Unix socket on a
     shared volume (compose: the container has no network) or over TCP (Kubernetes: its own pod, whose
-    NetworkPolicy allows no egress and ingress only from extract workers, DESIGN_LOG 28). `listen`: see
+    NetworkPolicy allows no egress and ingress only from extract workers, ADR 28). `listen`: see
     `extractor_address`. The same requests and replies either way.
 
     At most `concurrency` sandboxes at once (memory: concurrency x mem_bytes). A request

@@ -1,4 +1,4 @@
-"""Fill OpenBao with the lab's credentials, once (DESIGN_LOG 42): every field that isn't there yet gets a new random
+"""Fill OpenBao with the lab's credentials, once (ADR 42): every field that isn't there yet gets a new random
 value. Existing values are never overwritten: rotating is `bao kv patch` (RUNBOOK).
 Values go to OpenBao on stdin, never on a command line.
 

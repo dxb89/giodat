@@ -66,7 +66,7 @@ The full map, with the rules for each part, is in `CLAUDE.md` ("Layout", "Layere
 | `apps/web` | end-user Next.js app (http://localhost:3001) |
 | `apps/admin-web` | admin console, deployed twice: tenant console (http://localhost:3000) and operator console (http://localhost:3002) |
 | `adapter/`, `files-proxy/`, `pgbouncer/`, `seaweedfs/`, `es/`, `observability/`, `deploy/` | storage events → S3-style events, the download origin, the connection pooler's config, storage identities and lifecycle rules, the index mapping, Prometheus config and alerts, an example edge proxy, the Kubernetes practice lab and dev stack (`deploy/k8s`: the Kustomize manifests; `deploy/terraform`: kind, Terraform for the platform, Argo CD for the app; its `SETUP.md` sets it up on a new machine) |
-| `docs/` | `DESIGN_LOG.md` (why), `RUNBOOK.md` (outages), `STATUS.md` (verified, open), the design review |
+| `docs/` | `adr/` (why), `RUNBOOK.md` (outages), `STATUS.md` (verified, open), the design review |
 
 ## Run
 
@@ -316,7 +316,7 @@ Endpoints the web app's upload widget and file lists use:
 | `GET /v1/uploads?ids=a,b,c` | status of up to 100 files in one call: `{"files": [...], "missing": [...]}` |
 | `POST /v1/uploads/{id}/cancel` | uploader only, while `pending`. A new file disappears and its quota is released; a pending new version is dropped and the current one stays. Otherwise `409 not_pending` |
 
-**Delays are visible.** Every file response carries `delayed`: `true` while a version has waited in the pipeline (uploaded, scanned or extracted) longer than `STUCK_AFTER_S` since its upload began, during an outage or a long queue. The web app shows "Taking longer than usual: it will continue on its own". An outage never fails a file: it waits and resumes (DESIGN_LOG 23).
+**Delays are visible.** Every file response carries `delayed`: `true` while a version has waited in the pipeline (uploaded, scanned or extracted) longer than `STUCK_AFTER_S` since its upload began, during an outage or a long queue. The web app shows "Taking longer than usual: it will continue on its own". An outage never fails a file: it waits and resumes (ADR 23).
 
 **Rejection reasons are machine-readable.** A failed, rejected, expired or deleted version has a `reason_code` next to the human `reason`:
 
@@ -369,9 +369,9 @@ The API surfaces:
 - **Counters from the audit log:** uploads, downloads, searches, questions, LLM tokens.
 - The housekeeping worker re-rolls today and yesterday every run, so it's idempotent and late events still count.
 - Series are zero-filled, and snapshot values carry forward over days without a rollup.
-- **For billing** (DESIGN_LOG 53): the AI tokens per day and model, input and output apart (`tenant_usage_tokens`, migration `016`: an ask records both and its model, a degraded answer none), and each billing period's **seats**, the tenant's own users who acted at least once (`tenant_seats`; never `system` or an operator acting in the tenant).
+- **For billing** (ADR 53): the AI tokens per day and model, input and output apart (`tenant_usage_tokens`, migration `016`: an ask records both and its model, a degraded answer none), and each billing period's **seats**, the tenant's own users who acted at least once (`tenant_seats`; never `system` or an operator acting in the tenant).
 
-**Billing** (DESIGN_LOG 53; the words: GLOSSARY "Billing"). Giodat meters, a billing provider prices and invoices.
+**Billing** (ADR 53; the words: GLOSSARY "Billing"). Giodat meters, a billing provider prices and invoices.
 A billing period is a calendar month (UTC). Three days after it ends (late rollups are in by then), housekeeping
 **closes** it: each tenant's seats (with the list of who), storage (the daily snapshots averaged over every day of the
 month, decimal GB-months, 3 decimals) and AI tokens per model, input and output apart, are frozen in `billing_periods`
@@ -549,7 +549,7 @@ its own values in `docker-compose.yml`.
 | HS256 dev secret | `JWT_JWKS_URL` from your IdP, RS256 |
 | SeaweedFS + `adapter/` | S3 with bucket notifications → SQS/Kafka (finalizer code unchanged) |
 | `embeddings` service on CPU (`multilingual-e5-small`) | The same server on a GPU image, or a larger model (then rebuild the index) |
-| `extractor` container (no network, read-only, rlimit'd child per request) | The same in its own pod (Kubernetes: a NetworkPolicy with no egress, ingress only from extract workers), under gVisor (`runsc`) or Firecracker (DESIGN_LOG 28) |
+| `extractor` container (no network, read-only, rlimit'd child per request) | The same in its own pod (Kubernetes: a NetworkPolicy with no egress, ingress only from extract workers), under gVisor (`runsc`) or Firecracker (ADR 28) |
 | Dev passwords and keys in `docker-compose.yml` / `seaweedfs/s3.json` | Per-service credentials from a secret store; IAM policies per service |
 | Single Redis | Managed Redis with a replica (the limiter fails open meanwhile) |
 | `files-proxy` nginx on `:8334` | CDN on a separate registrable domain with a response-headers policy |
@@ -688,7 +688,7 @@ Don't expose port 9100 publicly.
 | `ES_ROUTE_BY_TENANT` | false | route chunks and searches to the tenant's shards; needs an index built for it (see "Elasticsearch routing by tenant") |
 | `EXTRACT_TIMEOUT_S` | 60 | text extraction subprocess is killed after this, with every tool it started (also the limit for OCR of one page). Set it on the `extractor` too, which enforces it (compose: `x-extract-limits`) |
 | `EXTRACT_MEM_BYTES` | 1073741824 | memory limit of one sandbox (1 GiB); likewise on the workers and the `extractor` |
-| `EXTRACT_SOCKET` | (empty) | Where the `extractor` service listens: a Unix socket path (compose: `/run/extract/extract.sock`) or `tcp://host:port` (Kubernetes: the extractor in its own pod with no egress, DESIGN_LOG 28); empty runs the sandbox as a local subprocess (tests, dev without compose). The extractor's `--socket` takes the same forms |
+| `EXTRACT_SOCKET` | (empty) | Where the `extractor` service listens: a Unix socket path (compose: `/run/extract/extract.sock`) or `tcp://host:port` (Kubernetes: the extractor in its own pod with no egress, ADR 28); empty runs the sandbox as a local subprocess (tests, dev without compose). The extractor's `--socket` takes the same forms |
 | `OCR_BUDGET_S` | 600 | OCR for a file stops after this; the pages done so far are indexed, the rest keep their (empty) text. With `EXTRACT_TIMEOUT_S` it must stay below `STUCK_AFTER_S` and Kafka's 900 s poll interval (checked at startup), or a long scan would be redelivered and start over |
 
 Scale the API with more processes or replicas. Keep `DB_POOL_MAX × processes` under Postgres `max_connections`, or put PgBouncer (transaction mode) in between, as compose and the kind lab do: then only its pool size counts against Postgres.
@@ -696,7 +696,7 @@ Scale the API with more processes or replicas. Keep `DB_POOL_MAX × processes` u
 ## Known limitations
 
 - OCR (poppler + tesseract) runs in the same rlimit'd sandbox process as text extraction, one page per call, each capped to what's left of `OCR_BUDGET_S` (and `EXTRACT_TIMEOUT_S`). A page whose OCR crashes or times out keeps its embedded text; the file is still indexed.
-- The `extractor` runs up to `--concurrency` sandboxes at once (default 1; memory: N × `EXTRACT_MEM_BYTES`). Production: its own pod or service with no egress (DESIGN_LOG 28), sized like here. Extract workers sharing one (`--scale worker-extract=N`) need `--concurrency N`: a request that gets no slot within `EXTRACT_TIMEOUT_S` is answered "busy" and retried later. If it's down, extract messages are retried (then dead-lettered), not failed.
+- The `extractor` runs up to `--concurrency` sandboxes at once (default 1; memory: N × `EXTRACT_MEM_BYTES`). Production: its own pod or service with no egress (ADR 28), sized like here. Extract workers sharing one (`--scale worker-extract=N`) need `--concurrency N`: a request that gets no slot within `EXTRACT_TIMEOUT_S` is answered "busy" and retried later. If it's down, extract messages are retried (then dead-lettered), not failed.
 - OCR runs on PDF pages with under 50 characters of embedded text, and only ever adds text: it's kept when it's more than twice as long as the embedded text (a scanned page, or an image full of text). A re-read of short real text, which tesseract sometimes misreads (`z`→`2`, an extra character), is dropped, so exact search still finds the real words.
 - Chunks are 300 words (`CHUNK_WORDS`), split on whitespace; the embedding model reads 512 tokens and truncates the rest. Most European languages fit; for text without spaces between words (Chinese, Japanese, Thai) a "word" can be a whole sentence or page, so most of such a chunk isn't embedded (keyword search still finds it). Changing the chunking needs extraction to run again, not just a reindex.
 - Chunks split on whitespace, so a file without any (a base64 dump, minified JSON saved as `.txt`) is one huge chunk. Search highlights only its first 1,000,000 characters (`max_analyzed_offset`; past that Elasticsearch would fail the whole search), and the embedding model reads only its first 512 tokens.

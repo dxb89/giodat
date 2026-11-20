@@ -1,5 +1,5 @@
 #!/bin/sh
-# The model service for the kind lab (DESIGN_LOG 55): the key, the certificate, the containers. Idempotent: rerun it
+# The model service for the kind lab (ADR 55): the key, the certificate, the containers. Idempotent: rerun it
 # after a reboot or to check it. Needs OpenBao unsealed (deploy/openbao/setup.sh), the kind cluster's network, and the
 # model in compose's volume (`make ollama-seed`). Writes ~/.config/giodat/llm (your user only): key.map and tls/
 # (ca.crt is what the cluster trusts).

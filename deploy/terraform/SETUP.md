@@ -2,7 +2,7 @@
 
 This guide takes a fresh Linux machine to a running kind dev stack with the stack tests passing. Do the parts in
 order. Each one says what it does, the commands, and how to check it worked before going on. What each piece is and
-why it's built that way: `README.md` in this folder and `docs/DESIGN_LOG.md`. Recovering from an outage:
+why it's built that way: `README.md` in this folder and `docs/adr/`. Recovering from an outage:
 `docs/RUNBOOK.md`.
 
 > **How current this is.** Parts 6 and 8-11 were walked on 2026-11-18 by deleting the lab's cluster and building it

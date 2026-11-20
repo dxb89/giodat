@@ -253,7 +253,7 @@ def test_012_never_fails_while_another_database_still_grants_the_old_role(fresh_
 
 
 def test_the_services_login_gets_its_rights_from_giodat_app_only(pg_pool_repo):
-    # migration 011 (DESIGN_LOG 27): logins move to giodat_app; 012 takes the old searchsvc_app's rights away
+    # migration 011 (ADR 27): logins move to giodat_app; 012 takes the old searchsvc_app's rights away
     with pg_pool_repo.pool.connection() as conn:
         roles = conn.execute("""SELECT r.rolname FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.roleid
                                 WHERE m.member = (SELECT oid FROM pg_roles WHERE rolname = current_user)""").fetchall()
@@ -261,7 +261,7 @@ def test_the_services_login_gets_its_rights_from_giodat_app_only(pg_pool_repo):
 
 
 def test_the_old_searchsvc_app_role_holds_no_rights_once_migrated(pg_pool_repo):
-    # migration 012 (DESIGN_LOG 27): logins moved to giodat_app in 011; the old role loses every right here and is
+    # migration 012 (ADR 27): logins moved to giodat_app in 011; the old role loses every right here and is
     # dropped once no database in the cluster still grants it anything (roles are per cluster)
     with pg_pool_repo.pool.connection() as conn:
         if conn.execute("SELECT 1 FROM pg_roles WHERE rolname = 'searchsvc_app'").fetchone() is None:
@@ -384,7 +384,7 @@ def test_audit_months_are_utc_calendar_months_whatever_the_sessions_time_zone(pg
 
 
 def test_migrations_of_different_databases_in_one_cluster_wait_for_each_other(fresh_db):
-    # DESIGN_LOG 29: two databases migrating at once could race on 008/011's cluster-wide roles. Advisory locks are
+    # ADR 29: two databases migrating at once could race on 008/011's cluster-wide roles. Advisory locks are
     # scoped to a database, so the cluster-wide lock is taken in one database every runner can reach: `postgres`
     from urllib.parse import urlparse, urlunparse
 

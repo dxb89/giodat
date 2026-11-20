@@ -1,4 +1,4 @@
-# Elasticsearch through the ECK operator, with security on (DESIGN_LOG 33): users and passwords, one user per job
+# Elasticsearch through the ECK operator, with security on (ADR 33): users and passwords, one user per job
 # with only the rights it needs (invariant 7b). The base's own Elasticsearch (security off) is deleted by the kind
 # overlay, whose `elasticsearch` Service now points at this cluster, so ES_URL and the init Job stay as they are.
 
@@ -51,7 +51,7 @@ resource "helm_release" "elasticsearch" {
     }
     nodeSets = [{
       name  = "default"
-      count = 1 # three were tried (STATUS k, DESIGN_LOG 60): this machine's 6 CPUs can't run them with the stack tests
+      count = 1 # three were tried (STATUS k, ADR 60): this machine's 6 CPUs can't run them with the stack tests
       config = {
         "node.store.allow_mmap" = false # else ES needs vm.max_map_count raised on the host (a sudo step)
         # kind's nodes see the host's whole disk, shared with everything else: watermarks in free space (no shard

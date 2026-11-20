@@ -1,4 +1,4 @@
-"""Telling an outage from a lost message (DESIGN_LOG 23).
+"""Telling an outage from a lost message (ADR 23).
 
 The reconciler can't see why a stage stopped moving: a lost message and a dependency that is
 down look alike to it, and a long outage would fail every waiting file. So the stage's own

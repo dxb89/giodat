@@ -1,4 +1,4 @@
-# Jaeger 2 (DESIGN_LOG 48): OTLP over HTTP in (4318), traces kept in memory with a cap (a lab: the oldest go first,
+# Jaeger 2 (ADR 48): OTLP over HTTP in (4318), traces kept in memory with a cap (a lab: the oldest go first,
 # and the process stays inside its memory limit), the UI on 16686. Compose and the Kubernetes manifests both use it.
 service:
   extensions: [jaeger_storage, jaeger_query, healthcheckv2]

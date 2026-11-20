@@ -1,5 +1,5 @@
 {
- "_": "Who may do what in Kafka: the one definition (the kind lab's Strimzi KafkaUsers; compose next). DESIGN_LOG 41.",
+ "_": "Who may do what in Kafka: the one definition (the kind lab's Strimzi KafkaUsers; compose next). ADR 41.",
  "topics": [
   "seaweedfs_filer",
   "s3-events",

@@ -270,7 +270,7 @@ def test_audit_retention_removes_whole_months_and_keeps_rows_written_while_a_mon
 
 
 def test_ai_tokens_are_metered_per_model_with_input_and_output_apart(c):
-    # billing (DESIGN_LOG 53): output costs more than input, and models differ; a degraded answer uses no model
+    # billing (ADR 53): output costs more than input, and models differ; a degraded answer uses no model
     from giodat.ask import AskService
     from giodat.ports import LLMResult
     idents(c)

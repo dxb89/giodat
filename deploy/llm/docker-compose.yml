@@ -1,4 +1,4 @@
-# The kind lab's model service (DESIGN_LOG 55): an outside API like Claude's, which the cluster calls over HTTPS with a
+# The kind lab's model service (ADR 55): an outside API like Claude's, which the cluster calls over HTTPS with a
 # key. Ollama sits on an internal network (no internet, nothing else reaches it); the gateway in front checks the
 # bearer key, serves HTTPS with its own CA, and offers one call: POST /api/chat. On kind's Docker network as `llm`
 # (the cluster reaches https://llm:8443) and on 127.0.0.1:8436 for checks. `setup.sh` makes the key and certificate.

@@ -1,4 +1,4 @@
-# How each app signs people in on kind (DESIGN_LOG 57): the dev login (var.sso = false: the stack tests), or the
+# How each app signs people in on kind (ADR 57): the dev login (var.sso = false: the stack tests), or the
 # identity provider outside the cluster (deploy/oidc), as production does. One ConfigMap per app, read by its
 # Deployment (the overlay removes the base's own values for these settings). The tenant/operator split (invariant 11)
 # holds either way: api, web and admin-web trust the customers' issuer, api-internal and operator-web only the staff one.

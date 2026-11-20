@@ -1,5 +1,5 @@
 # The platform layer: the namespace, the credentials and the ingress controller. The app itself stays in Kustomize
-# (deploy/k8s), applied below as is: one description of it, not a second copy in HCL (DESIGN_LOG 32).
+# (deploy/k8s), applied below as is: one description of it, not a second copy in HCL (ADR 32).
 
 locals {
   namespace = "giodat"

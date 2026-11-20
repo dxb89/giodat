@@ -1,4 +1,4 @@
-# Postgres through the CloudNativePG operator (DESIGN_LOG 34): a primary and a streaming replica, failover by the
+# Postgres through the CloudNativePG operator (ADR 34): a primary and a streaming replica, failover by the
 # operator. The kind overlay deletes the base's StatefulSet and makes its `postgres` Service a name for CNPG's
 # `giodat-pg-rw` (DNS alias for a Service IP the operator keeps on the primary), so
 # every DATABASE_URL stays as it is. The migrate Job keeps connecting as the owner (`postgres`), the services as
@@ -82,7 +82,7 @@ resource "helm_release" "postgres" {
       pluginConfiguration = { name = "barman-cloud.cloudnative-pg.io" }
       target              = "prefer-standby" # base backups from the replica: the primary keeps serving
       provider            = "s3"
-      # outside the cluster (deploy/pgbackups, DESIGN_LOG 51): losing the cluster doesn't lose its backups. HTTPS with
+      # outside the cluster (deploy/pgbackups, ADR 51): losing the cluster doesn't lose its backups. HTTPS with
       # the store's own CA (pgbackups-ca)
       endpointURL     = "https://pgbackups:8433"
       endpointCA      = { create = false, name = kubernetes_secret_v1.pgbackups_ca.metadata[0].name, key = "ca.crt" }
@@ -99,7 +99,7 @@ resource "helm_release" "postgres" {
       }]
       retentionPolicy = "7d"
     }
-    # PgBouncer in front of the primary (DESIGN_LOG 47): the app's DATABASE_URL (charts/secrets app-db) goes through
+    # PgBouncer in front of the primary (ADR 47): the app's DATABASE_URL (charts/secrets app-db) goes through
     # it; the owner's tools (migrate, db-login) keep using `postgres` (the primary itself: migrate holds a session
     # advisory lock, which transaction mode can't keep). Pinned to compose's PgBouncer.
     poolers = [{

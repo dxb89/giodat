@@ -3,7 +3,7 @@
 Pull requests run code from whoever opened them. Their jobs run here: on a separate VM that takes one job, powers off
 and is reset to a clean snapshot before the next. Never on a developer's machine: until now `e2e.yml` ran on the
 dev VM itself (host mode, the developer's user and Docker) and `ci.yml` in containers on the dev VM's Docker,
-which was safe only while nobody else could open pull requests (`docs/DESIGN_LOG.md` 39).
+which was safe only while nobody else could open pull requests (ADR 39, `docs/adr/`).
 
 **Not set up or tested yet** (the user's decision, 2026-11-11): this is how to build it. Until then the workflows'
 labels have no runner, so their jobs wait.

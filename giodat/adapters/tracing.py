@@ -1,4 +1,4 @@
-"""Distributed tracing through OpenTelemetry (DESIGN_LOG 48): obs.span()'s implementation, OTLP to a collector or
+"""Distributed tracing through OpenTelemetry (ADR 48): obs.span()'s implementation, OTLP to a collector or
 Jaeger. Installed by __main__ only when OTEL_EXPORTER_OTLP_ENDPOINT is set; without it obs.span() costs nothing.
 
 One id from end to end: a root span takes the current trace id (obs.trace(): the request's, carried through every

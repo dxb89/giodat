@@ -68,7 +68,7 @@ def tenant_public(t: Tenant, used_bytes: Optional[int] = None) -> dict:
 
 
 def operator_tenant(t: Tenant) -> dict:
-    """What operators see of a tenant: tenant_public plus its link to the billing provider (DESIGN_LOG 53)."""
+    """What operators see of a tenant: tenant_public plus its link to the billing provider (ADR 53)."""
     return {**tenant_public(t), "billing_customer_id": t.billing_customer_id}
 
 
@@ -197,7 +197,7 @@ class AdminService:
             self.repo.enqueue([purge_message(self.s.topics.deleted, user_id, account.tenant_id, actor,
                                              files_deleted=deleted, shares_revoked=revoked)])
             return
-        # their seats keep only the day they were erased: lists keep their length, counts match (DESIGN_LOG 53)
+        # their seats keep only the day they were erased: lists keep their length, counts match (ADR 53)
         self.repo.erase_seats(user_id, time.strftime("%Y-%m-%d", time.gmtime(self.clock())))
         self._audit(account.tenant_id, "admin.user_purge_done", actor, target_user=user_id,
                     files_deleted=deleted, shares_revoked=revoked)

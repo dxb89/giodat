@@ -43,7 +43,7 @@ tenants, not about how the code is organised.
 **3. Postgres's limit on the read path hasn't been measured** (scale; when load is planned)
 - **Why:** every search and ask writes an audit row in the request and fails if it can't (invariant 10), and every
   search runs the visibility query: read throughput is capped by write throughput on one primary. Partitioning
-  (DESIGN_LOG 46) and PgBouncer (47) help; nobody knows the number.
+  (ADR 46) and PgBouncer (47) help; nobody knows the number.
 - **Improve:** run the overload probe's search burst long enough to find the queries per second where Postgres becomes
   the limit, and record it. If it's too low: batch the audit writes through a small queue, still fail-closed (a read
   waits for its batch, not a row of its own).
@@ -52,7 +52,7 @@ tenants, not about how the code is organised.
 **4. Three deployment stacks to maintain** (cost of change; decide soon)
 - **Why:** every infrastructure change lands in compose, the kind overlay and their static tests
   (`test_deploy_config.py` changed in 72 of the last 200 commits), and production's target is undecided, so a third
-  copy is coming. Kind is already the main dev stack (DESIGN_LOG 56).
+  copy is coming. Kind is already the main dev stack (ADR 56).
 - **Improve:** decide the production target. If Kubernetes, kind's manifests become its base, and compose shrinks to
   what kind can't do (CI's `e2e.yml` on the runner VM) or goes. Tests over rendered manifests (architecture candidate 2
   in STATUS) make whichever stays cheaper to change.
@@ -70,7 +70,7 @@ tenants, not about how the code is organised.
 - **Why:** hybrid ranks the right document first less often than vector alone (82% vs 86%), cross-lingual is at 50%
   at best, and the evaluation set is 12 documents (STATUS).
 - **Improve:** grow the evaluation set with real documents first; then weight the fusion (the keyword list counts
-  less) or add a reranker behind a port (DESIGN_LOG 21 anticipates it).
+  less) or add a reranker behind a port (ADR 21 anticipates it).
 - **Effort:** medium; needs a real corpus.
 
 **7. Smaller points (worth knowing, not urgent)**
@@ -78,12 +78,12 @@ tenants, not about how the code is organised.
   server-side encryption under a key manager; per-tenant keys would let a tenant purge destroy the key in one step.
 - **Tenant export and offboarding:** no "export everything" for a leaving tenant; contracts usually require one.
 - **The memory twins:** keeping them identical to Postgres costs more as the code grows; the code audit found real
-  drift (update fields). DESIGN_LOG 26 keeps new areas Postgres-only (right); the core's twins need the guard.
+  drift (update fields). ADR 26 keeps new areas Postgres-only (right); the core's twins need the guard.
 
 ## What not to change
 
 The outbox and idempotent stages rather than a workflow engine for the pipeline; synchronous endpoints with ask
-capped; one modular monolith; raw SQL. Each was decided with reasons (DESIGN_LOG 3, 4, 21, 26), and nothing here argues
+capped; one modular monolith; raw SQL. Each was decided with reasons (ADR 3, 4, 21, 26), and nothing here argues
 against them.
 
 ## Suggested order

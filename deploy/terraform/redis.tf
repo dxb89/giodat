@@ -1,5 +1,5 @@
 # Valkey (Redis's open-source fork, the same protocol: what the clouds now run as managed Redis) through its official
-# chart, with a password (DESIGN_LOG 44). It holds only short-lived data: rate-limit counters, the identity broadcast,
+# chart, with a password (ADR 44). It holds only short-lived data: rate-limit counters, the identity broadcast,
 # the OIDC refresh cache; no persistence, as compose's redis. Named valkey: the base's `redis` Service is deleted by
 # the overlay, and a Helm Service of the same name would collide with it during the switch.
 resource "helm_release" "valkey" {

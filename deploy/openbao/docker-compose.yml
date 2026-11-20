@@ -1,4 +1,4 @@
-# OpenBao: the lab's secret manager (DESIGN_LOG 42), outside both the kind cluster and the dev stack, like a managed
+# OpenBao: the lab's secret manager (ADR 42), outside both the kind cluster and the dev stack, like a managed
 # secret store in production. `setup.sh` makes its TLS certificates (in ~/.config/giodat/openbao, never in git),
 # starts it, initialises it once and unseals it. Joined to kind's Docker network so the cluster reaches it as
 # https://openbao:8200; published on 127.0.0.1 only, for the `bao` CLI.

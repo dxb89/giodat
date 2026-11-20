@@ -1,5 +1,5 @@
 #!/bin/sh
-# The Postgres backups' store (DESIGN_LOG 51): keys, certificate, the container, the bucket. Idempotent: rerun it after
+# The Postgres backups' store (ADR 51): keys, certificate, the container, the bucket. Idempotent: rerun it after
 # a reboot or to check it. Needs OpenBao unsealed (`deploy/openbao/setup.sh`) and the kind cluster's network.
 # Writes ~/.config/giodat/pgbackups (your user only): s3.json (both keys) and tls/ (ca.crt is what the cluster trusts).
 set -eu

@@ -1,4 +1,4 @@
-"""Copy one model the host's Ollama has pulled into another Ollama store (`make ollama-seed`; DESIGN_LOG 30).
+"""Copy one model the host's Ollama has pulled into another Ollama store (`make ollama-seed`; ADR 30).
 
 The container's Ollama has no internet, so its model comes from the host's store: the model's manifest and exactly the
 blobs it lists, nothing else (the host may hold other models). Usage: ollama_seed.py SRC_MODELS DST_MODELS MODEL[:TAG]

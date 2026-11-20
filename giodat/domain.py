@@ -499,7 +499,7 @@ def day_bounds(d: date) -> tuple[float, float]:
     return start, start + 86400
 
 
-# ---------------------------------------------------------------- billing (DESIGN_LOG 53, GLOSSARY "Billing")
+# ---------------------------------------------------------------- billing (ADR 53, GLOSSARY "Billing")
 _PERIOD = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 
 

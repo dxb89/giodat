@@ -5,7 +5,7 @@
 - values two places share agree (embedding model, sandbox limits, upload limit, dev tokens, retry topics, the lag
   alert's groups);
 - names something outside the code holds stay as they are, in the config and in the workers' wiring
-  (DESIGN_LOG 27)."""
+  (ADR 27)."""
 import json
 from pathlib import Path
 
@@ -129,7 +129,7 @@ def test_the_consumer_lag_alert_watches_the_workers_consumer_groups():
 
 
 def test_the_workers_consumer_groups_keep_their_names(settings, monkeypatch):
-    # Kafka keeps each group's offsets by name: a renamed group starts over (DESIGN_LOG 27)
+    # Kafka keeps each group's offsets by name: a renamed group starts over (ADR 27)
     from giodat.bootstrap import Container
 
     c = Container(settings, memory=True)
@@ -146,7 +146,7 @@ def test_the_workers_consumer_groups_keep_their_names(settings, monkeypatch):
 
 
 def test_the_oidc_client_ids_and_audience_keep_the_names_the_idp_has_registered():
-    # a real IdP has these registered, and the mock accepts any, so only this notices a renamed one (DESIGN_LOG 27)
+    # a real IdP has these registered, and the mock accepts any, so only this notices a renamed one (ADR 27)
     oidc = yaml.safe_load((ROOT / "docker-compose.oidc.yml").read_text())["services"]
     env = {name: svc.get("environment") or {} for name, svc in oidc.items()}
     assert {n: e["OIDC_CLIENT_ID"] for n, e in env.items() if "OIDC_CLIENT_ID" in e} == {
@@ -571,7 +571,7 @@ def test_both_web_apps_send_a_content_security_policy():
 
 
 def test_on_kind_postgres_backs_up_outside_the_cluster_over_verified_tls():
-    # a backup inside the cluster dies with it (DESIGN_LOG 51): the store is deploy/pgbackups, reached over HTTPS with
+    # a backup inside the cluster dies with it (ADR 51): the store is deploy/pgbackups, reached over HTTPS with
     # its own CA, its key from OpenBao; the store is published on this machine only
     import re
     tf = (ROOT / "deploy/terraform/postgres.tf").read_text()
@@ -787,7 +787,7 @@ def test_the_apis_and_web_apps_run_two_copies_that_roll_and_drain_without_droppi
         assert spread["topologyKey"] == "kubernetes.io/hostname" and spread["whenUnsatisfiable"] == "ScheduleAnyway"
         assert spread["labelSelector"] == {"matchLabels": {"app": name}}, name
         # the pause before SIGTERM, while the edge drops the pod: 5 s was too short when every pod rolls at once (an
-        # Argo CD sync on the CPU-capped lab: the upgrade drill's 502s, DESIGN_LOG 59); 15 s is the usual production
+        # Argo CD sync on the CPU-capped lab: the upgrade drill's 502s, ADR 59); 15 s is the usual production
         pause = 15
         assert pod["containers"][0]["lifecycle"] == {"preStop": {"sleep": {"seconds": pause}}}, name
         # a request in flight finishes before the pod is killed: the pause plus the slowest one (an ask on the local
@@ -928,7 +928,7 @@ def test_on_kind_kube_proxy_runs_in_nftables_mode():
 
 
 def test_the_apis_liveness_restarts_a_hung_process_not_a_slow_one():
-    # the upgrade drill (DESIGN_LOG 59): on a busy machine a new API pod answered /healthz slower than the default 1 s,
+    # the upgrade drill (ADR 59): on a busy machine a new API pod answered /healthz slower than the default 1 s,
     # was restarted while serving, and with the old pods retiring no API pod was left: 502s. Liveness waits 5 s per
     # check and starts only after the pod has started (a startup probe gives it 60 s)
     for d in yaml.safe_load_all((ROOT / "deploy/k8s/base/api.yaml").read_text()):
@@ -943,7 +943,7 @@ def test_the_apis_liveness_restarts_a_hung_process_not_a_slow_one():
 
 def test_on_kinds_elasticsearch_the_disk_watermarks_are_free_space_not_percentages():
     # kind's ES sees the host's whole shared disk: at 85% of a 295 GB disk it refused a replica with 26 GB free, and
-    # at 95% it would make the index read-only (DESIGN_LOG 60)
+    # at 95% it would make the index read-only (ADR 60)
     import re
     es = (ROOT / "deploy/terraform/elasticsearch.tf").read_text()
     for mark in ("low", "high", "flood_stage"):

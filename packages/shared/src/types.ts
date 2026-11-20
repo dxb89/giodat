@@ -168,7 +168,7 @@ export type AskResponse = {
   degraded?: "busy" | "unavailable" | null;
 };
 
-// ---------------------------------------------------------------- billing (DESIGN_LOG 53)
+// ---------------------------------------------------------------- billing (ADR 53)
 export type AiTokens = Record<string, { input: number; output: number }>;
 
 export type BillingAdjustment = {

@@ -1,6 +1,6 @@
 #!/bin/sh
 # make oidc-refresh-check: two web app instances behind a balancer keep an SSO user signed in across token
-# rotations, with one refresh request per rotation at the IdP (their refreshes shared through Redis, DESIGN_LOG 38).
+# rotations, with one refresh request per rotation at the IdP (their refreshes shared through Redis, ADR 38).
 # Switches compose to the mock provider and the two instances for ~4 minutes, then always back to the dev setup.
 set -eu
 cd "$(dirname "$0")/../../.."

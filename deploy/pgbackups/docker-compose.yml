@@ -1,4 +1,4 @@
-# The Postgres backups' store (DESIGN_LOG 51): an S3 bucket outside the kind cluster, so losing the cluster doesn't lose
+# The Postgres backups' store (ADR 51): an S3 bucket outside the kind cluster, so losing the cluster doesn't lose
 # its backups (a real deployment: another account or region). One SeaweedFS, HTTPS with its own CA, on kind's Docker
 # network as `pgbackups` (the cluster reaches https://pgbackups:8433, as it reaches OpenBao) and on 127.0.0.1:8435
 # for restore drills. `setup.sh` makes the keys (CNPG's from OpenBao), the certificate and the bucket.

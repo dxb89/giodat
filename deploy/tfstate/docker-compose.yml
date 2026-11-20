@@ -1,4 +1,4 @@
-# Terraform's state store for the kind lab (DESIGN_LOG 43): an S3 bucket outside the cluster and the dev stack, like
+# Terraform's state store for the kind lab (ADR 43): an S3 bucket outside the cluster and the dev stack, like
 # a cloud bucket in production. One SeaweedFS (pinned), TLS with its own certificate, published on 127.0.0.1 only;
 # `setup.sh` makes the keys and the certificate (in ~/.config/giodat/tfstate, never in git), the bucket and its
 # versioning. Terraform locks with a lock file in the bucket (use_lockfile: S3 conditional writes).

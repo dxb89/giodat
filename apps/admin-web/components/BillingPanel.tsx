@@ -4,7 +4,7 @@ import { StatCard } from "@/components/ui";
 import { formatNumber } from "@giodat/shared/format";
 import type { BillingView } from "@giodat/shared/types";
 
-/** A tenant's metered usage for one period, its seats, adjustments and the closed periods (DESIGN_LOG 53).
+/** A tenant's metered usage for one period, its seats, adjustments and the closed periods (ADR 53).
  * Quantities only: prices live with the billing provider. Text nodes only (seat ids and reasons are user data). */
 export function BillingPanel({ view, base, operator }: { view: BillingView; base: string; operator: boolean }) {
   const p = view.period;

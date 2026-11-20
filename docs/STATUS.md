@@ -6,7 +6,7 @@ Update this file when something gets verified, found unverified, or a task opens
 
 ## Current state (2026-11-18)
 
-Nothing in flight. **Kind is the dev stack** (DESIGN_LOG 56): `AUTO_APPROVE=1 make kind-up` deploys this tree (Argo CD
+Nothing in flight. **Kind is the dev stack** (ADR 56): `AUTO_APPROVE=1 make kind-up` deploys this tree (Argo CD
 syncs Gitea's `lab` branch), `make kind-e2e` runs the stack tests; compose is the second stack (its own features, CI,
 before a release). **One stack at a time** (the machine can't hold both): `docker stop lab-control-plane lab-worker
 lab-worker2` before `make up`, `docker compose stop` before kind. A new machine: `deploy/terraform/SETUP.md`; after a
@@ -48,7 +48,7 @@ second run: the first failed 3 while the local model and storage warmed up); gen
 ## Kind closer to production (2026-11-12 to 2026-11-18)
 
 The user's request: make the kind lab resemble production so it's useful as the dev stack. Each item its own
-commit(s), test-first, verified on kind with `make kind-e2e`. Also on kind since: **SSO** (2026-11-12, DESIGN_LOG 57:
+commit(s), test-first, verified on kind with `make kind-e2e`. Also on kind since: **SSO** (2026-11-12, ADR 57:
 `TF_VAR_sso=true`, every app on its issuer, `make kind-oidc-refresh-check` passed: one refresh request per rotation,
 signed in across two rotations; the stack tests use the dev login) and **`make kind-load-ingest`** (2026-11-12, held:
 600 uploads, the backlog drained in 884 s, every file indexed, `used_bytes` equal to the bytes uploaded, the
@@ -85,7 +85,7 @@ reconciler classing waiting files as backlog 1,197 times and failing none).
   5 s until the upgrade drill, g).
   `make kind-rollout-check` (traffic through the ingress while all five restart): **before, 24 failed requests
   (502s, timeouts); after, 4,702 answered, 0 failed.** No sticky sessions needed (Valkey shares the web apps'
-  refreshes: the user's point, DESIGN_LOG 38; the stale comment is gone). `make kind-e2e` 31, 13, 6.
+  refreshes: the user's point, ADR 38; the stale comment is gone). `make kind-e2e` 31, 13, 6.
   **Node-failure drill not run, and why:** Elasticsearch and Kafka are single-node, their budgets allow 0
   disruptions: draining a node blocks on them, stopping one takes search or the pipeline down whatever the web
   tier does. A production finding for k.
@@ -103,7 +103,7 @@ reconciler classing waiting files as backlog 1,197 times and failing none).
   slow link crossed once). Tags, not per-build digests (with j). The Gitea runner on this machine is stopped (the
   user's choice: its e2e job would start compose beside kind; `docker update --restart=always gitea-runner-1 &&
   docker start gitea-runner-1` undoes it); CI waits for the isolated runner VM.
-- **g. An upgrade drill: DONE 2026-11-18** (`make kind-upgrade-drill [PREVIOUS=<ref>]`, DESIGN_LOG 59): back to the
+- **g. An upgrade drill: DONE 2026-11-18** (`make kind-upgrade-drill [PREVIOUS=<ref>]`, ADR 59): back to the
   previous release's images under traffic (signed-in reads), then this tree. With 9fb9aeb (before metering's
   schema): the old code served every read on the new schema; the rollouts dropped requests until two fixes, a 15 s
   pre-stop pause and lenient API liveness (5 s, a startup probe). Then 0 failed of 17,637. A release before
@@ -123,12 +123,12 @@ reconciler classing waiting files as backlog 1,197 times and failing none).
 - **i. Log aggregation: DONE 2026-11-18** (logging.tf): Loki (single binary, 7 days) and Alloy on every node, every
   namespace's pod logs; Grafana's Loki data source. Verified: a request's line found by its X-Request-Id
   (`| json | trace_id=...`); a pod replaced by a rollout still has its 79 lines; 49 apps in 11 namespaces.
-- **j. GitOps with Argo CD: DONE 2026-11-18** (argocd.tf, DESIGN_LOG 58): Argo CD deploys Gitea's `lab` branch
+- **j. GitOps with Argo CD: DONE 2026-11-18** (argocd.tf, ADR 58): Argo CD deploys Gitea's `lab` branch
   (`lab` may be pushed without asking, `main` only by the user; `make kind-up` pushes `lab`: this tree + a write-back
   commit pinning the image
   digests), auto-sync with prune and self-heal, the setup Jobs as hooks (migrate PreSync). Found: kube-proxy's
   iptables syncs failed past ~300 NAT rules in rootless Docker; now nftables mode.
-- **k. Kafka and Elasticsearch on three nodes each: TRIED AND REVERTED 2026-11-18** (DESIGN_LOG 60): it worked
+- **k. Kafka and Elasticsearch on three nodes each: TRIED AND REVERTED 2026-11-18** (ADR 60): it worked
   (quorums of 3, every partition in sync, the index with a replica), but this machine's 6 CPUs can't run it with
   the local model during the stack tests (the ask and version tests failed on time, twice); back to one node each,
   the user's choice. Needs a bigger machine (or the model elsewhere). Kept: ES's free-space watermarks, the index's
@@ -181,11 +181,11 @@ no Docker socket. The workflows are Gitea-specific (the python job reaches its P
 Coverage (2026-11-06, CI floors 85%): the Python service 88.97% (lines + branches, unit + integration on both
 repositories; uncovered mostly the CLI, the sandbox child and the real Kafka/S3 adapters, which the stack tests run),
 `packages/shared` 91.18% lines / 90.06% branches (every module counted, tested or not).
-The extractor over TCP (2026-11-06, DESIGN_LOG 28): unit tests run the service on a Unix socket and on TCP;
+The extractor over TCP (2026-11-06, ADR 28): unit tests run the service on a Unix socket and on TCP;
 in the minikube sandbox (`deploy/k8s`) an extract-worker pod got an extraction over TCP, any other pod timed out,
 and from inside the extractor DNS, the API, Postgres and the internet were all blocked. Compose still uses the Unix
 socket (`make e2e` 30, web 13, admin 5 on the rebuilt stack).
-A local model for ask (2026-11-07, `docker-compose.ollama.yml`, DESIGN_LOG 30): `ministral-3:3b` through Ollama
+A local model for ask (2026-11-07, `docker-compose.ollama.yml`, ADR 30): `ministral-3:3b` through Ollama
 answers in 12-40 s on this VM (idle), grounded and cited, and says so when the sources don't hold the answer; only
 the two APIs reach it (a worker can't resolve `ollama`), it can't reach the internet; the stack tests pass with it
 answering (`make e2e` 30, web 13, admin 5).
@@ -202,7 +202,7 @@ puts 32 connections on each of 2 users, past the burst of 30. Through the edge (
 Traefik, both API replicas): HELD, 310 fast 429s (search 135 x 200 at p95 7.2 s, 265 x 429; ask 2 answered, 13
 quoted while the model was busy, 45 x 429), no restart, recovered. Through the port-forward (one pod): one search at
 10.03 s against the 10 s budget, a measure of one pod, not what users meet. The edge's own limits since (Traefik middlewares,
-DESIGN_LOG 61): 1,200 `/healthz` over 100 connections -> 673 rejected by Traefik itself, 527 x 200, nothing else; the
+ADR 61): 1,200 `/healthz` over 100 connections -> 673 rejected by Traefik itself, 527 x 200, nothing else; the
 app's probe through them HELD (335 fast 429s).
 Capacity numbers and a soak run wait for a production-like environment.
 Behaviour under load (2026-11-06, `make load-ingest`): 600 files (6.2 MB) from 40 users of one tenant, uploaded in
@@ -211,50 +211,50 @@ Behaviour under load (2026-11-06, `make load-ingest`): 600 files (6.2 MB) from 4
 (Prometheus, `giodat_reconciler_actions_total`): every file indexed, no duplicates, `used_bytes` equal to the bytes
 uploaded, files reported `delayed` while they waited, a sample found by search. Backlog vs lost (`progressed_past`)
 holds on the real stack, not only with fake clocks. About 0.7 files/s (5 chunks each) here.
-The old `searchsvc_app` role (2026-11-06, migration 012, DESIGN_LOG 29): gone from the compose cluster after the
+The old `searchsvc_app` role (2026-11-06, migration 012, ADR 29): gone from the compose cluster after the
 rebuild (schema at 12); tests prove it holds no rights in a migrated database and that 012 still succeeds while another
 database grants it something.
 Kubernetes practice sandbox (2026-11-06, `deploy/k8s`, minikube): the whole stack but Prometheus runs in the
 cluster and the unchanged stack tests pass against it through port-forwards (`make e2e` 30, web 13, admin 5); the
 Ingress exposes the public API and the two public web apps, not the operator console or api-internal. Practice, not
 production; not in CI.
-Terraform on kind (2026-11-11, `deploy/terraform`, DESIGN_LOG 32-45): practice, not production; not in CI. Where each
+Terraform on kind (2026-11-11, `deploy/terraform`, ADR 32-45): practice, not production; not in CI. Where each
 piece stands (each step ended with the stack tests passing on the cluster: `make e2e` 31, web 13, admin 5):
 - **The cluster:** 3 kind nodes; Terraform applied the app from `deploy/k8s/overlays/kind` (Argo CD since 2026-11-18); Traefik's Ingress serves
   the public API and the two public web apps (the operator console and `api-internal` not routed); kind's network
   plugin enforces the NetworkPolicies.
-- **Elasticsearch** through ECK (DESIGN_LOG 33): security and TLS on, one user per job (no password 401, each user
+- **Elasticsearch** through ECK (ADR 33): security and TLS on, one user per job (no password 401, each user
   refused outside its job); `reindex` works as the admin user. Compose's Elasticsearch has security on too (plain
   HTTP, the same `es/roles.json`).
-- **Postgres** through CloudNativePG (DESIGN_LOG 34): a primary and a replica; failover measured (graceful 183 s, a
-  crash 20 s, data intact). Backups through the Barman Cloud plugin (DESIGN_LOG 40): WAL archived continuously, daily
-  base backups, since 2026-11-12 **outside the cluster** (`deploy/pgbackups`, DESIGN_LOG 51: HTTPS with its own CA,
+- **Postgres** through CloudNativePG (ADR 34): a primary and a replica; failover measured (graceful 183 s, a
+  crash 20 s, data intact). Backups through the Barman Cloud plugin (ADR 40): WAL archived continuously, daily
+  base backups, since 2026-11-12 **outside the cluster** (`deploy/pgbackups`, ADR 51: HTTPS with its own CA,
   CNPG's key from OpenBao); the restore drill from there into a new cluster matched the live database (809 files,
   925 versions, 2,894 audit events, a row written after the backup). A restore misses writes whose WAL segment isn't archived yet (~2 min).
-- **Kafka** through Strimzi (DESIGN_LOG 35, 41): 4.2.1, one KRaft node; a SCRAM user per service over TLS with
+- **Kafka** through Strimzi (ADR 35, 41): 4.2.1, one KRaft node; a SCRAM user per service over TLS with
   least-privilege ACLs (`kafka/access.json`); SeaweedFS's filer alone on 9092, write-only to its topic. Compose has
   the same users and ACLs. Their passwords are Strimzi's (generated in the cluster, not in OpenBao: kept so on purpose,
   every client is in the cluster and Strimzi changes broker and Secret together).
-- **Credentials** in OpenBao (DESIGN_LOG 42), outside the cluster; ESO makes every Secret from it, Reloader restarts
+- **Credentials** in OpenBao (ADR 42), outside the cluster; ESO makes every Secret from it, Reloader restarts
   their users. Terraform holds none. Every credential rotated on 2026-11-11 after the old state's exposure; rotations
   checked end to end: an Elasticsearch user (12 s), the Postgres owner (CNPG applies it, 32 s), the Redis password
   (102 s), a storage key (the S3 gateway restarts with its service, 74 s); each old value refused.
-- **Terraform's state** in a versioned, locked S3 bucket of its own (DESIGN_LOG 43): a concurrent run refused by the lock.
-- **Redis** is Valkey 9.1 with a password (DESIGN_LOG 44): no or a wrong password refused.
-- **SeaweedFS** through the official chart (DESIGN_LOG 45): master, volume, filer, S3 gateway; no ClusterRole, no API
+- **Terraform's state** in a versioned, locked S3 bucket of its own (ADR 43): a concurrent run refused by the lock.
+- **Redis** is Valkey 9.1 with a password (ADR 44): no or a wrong password refused.
+- **SeaweedFS** through the official chart (ADR 45): master, volume, filer, S3 gateway; no ClusterRole, no API
   token; data copied at the S3 level (1,495 objects, each compared by SHA-256); uploads finalized by the new filer's
   events. The old store's volume deleted after the checks. Every pod non-root with RuntimeDefault seccomp.
-- **The audit log in monthly partitions** (DESIGN_LOG 46, migration 013), on the cluster's data: 2,276 rows, the same
+- **The audit log in monthly partitions** (ADR 46, migration 013), on the cluster's data: 2,276 rows, the same
   ids (count, max and sum equal before and after), the coming months made, housekeeping as `giodat_app` ran every job.
-- **PgBouncer** (DESIGN_LOG 47): CNPG's Pooler (two pods, transaction mode) in front of the primary; every app
+- **PgBouncer** (ADR 47): CNPG's Pooler (two pods, transaction mode) in front of the primary; every app
   connection on the primary comes from it (3 server connections for the whole app), sessions get the login role's 5 s
   timeout; the APIs' read URL reaches the replica and the primary (`-r`). Compose too: one PgBouncer, 13 service
   processes on 3 server connections, the stack tests pass.
-- **Tracing** (DESIGN_LOG 48): Jaeger (in memory, capped) receives from all 10 traced services; a trace_id from an
+- **Tracing** (ADR 48): Jaeger (in memory, capped) receives from all 10 traced services; a trace_id from an
   API log line opens its trace; a pod can't reach the UI (the NetworkPolicy), only `kubectl port-forward` can.
 `e2e.yml` green (2026-11-06, `2079f95`, run by hand): API e2e 30, web 13, admin 5, about 9 minutes, then on a
 second runner in host mode on the dev VM (label `vm-host`). Since 2026-11-11 both workflows ask for the isolated
-runner VM's labels instead (`e2e-vm`, `ubuntu-latest`; `deploy/ci-runner`, DESIGN_LOG 39), which isn't built yet:
+runner VM's labels instead (`e2e-vm`, `ubuntu-latest`; `deploy/ci-runner`, ADR 39), which isn't built yet:
 until it is, their jobs wait (not run on Gitea since, the user's decision). `e2e.yml` then runs its own stack
 (project `giodat-ci`) instead of borrowing the dev stack; it fetches
 nothing from GitHub (marketplace actions hung on this network). `ci.yml`'s container jobs still clone their actions
@@ -274,7 +274,7 @@ Per-service credentials (2026-11-03): unit + integration pass as the `searchsvc_
 - OIDC refresh against a real IdP (refresh logic is unit-tested with a fake IdP; the Auth.js wiring isn't).
   With the mock-provider overlay (`docker-compose.oidc.yml`) SSO sign-in and quiet refresh work in both apps
   (local builds against the overlay stack, across two token expiries; refresh tokens rotate). Real IdPs differ.
-  Several Next instances share refreshes through Redis (`REDIS_URL`, DESIGN_LOG 38). Checked 2026-11-11: two web
+  Several Next instances share refreshes through Redis (`REDIS_URL`, ADR 38). Checked 2026-11-11: two web
   instances behind a round-robin nginx (no affinity), the mock provider (120 s tokens, rotating refresh tokens), a
   real browser signed in by SSO firing 12 parallel requests at each of two rotations, served by both instances: all
   200, one refresh request per rotation (2), signed in throughout, no refresh warnings. The control without
@@ -314,9 +314,9 @@ Per-service credentials (2026-11-03): unit + integration pass as the `searchsvc_
 
 ### Decisions pending
 
-None. (The cross-database migrate race was decided 2026-11-12: serialised across the cluster, DESIGN_LOG 52.)
+None. (The cross-database migrate race was decided 2026-11-12: serialised across the cluster, ADR 52.)
 
-The platform decisions were settled on 2026-11-05 (DESIGN_LOG 26). Before going public the user checks the name's
+The platform decisions were settled on 2026-11-05 (ADR 26). Before going public the user checks the name's
 trademarks and registers a domain; whether "asset" replaces "file" is decided with the first DAM spec.
 
 Fact for planning: `tenants.keep_versions` defaults to 20 old versions per file; 0 keeps none (only the current
@@ -339,7 +339,7 @@ version); there is no "unlimited" value.
   Jaeger, Elasticsearch, the exporter) are pinned by version only. Container starts failed with "unable to create session key:
   disk quota exceeded" (the kernel's per-user key quota under rootless Docker, 200 keys, one per container): the user
   raised it to 2,000 on 2026-11-12 (`/etc/sysctl.d/90-rootless-docker-keys.conf`; SETUP.md Part 1.4).
-- **Usage metering for billing** (DESIGN_LOG 53; GLOSSARY "Billing"): built 2026-11-12 (steps 1-5 and the review
+- **Usage metering for billing** (ADR 53; GLOSSARY "Billing"): built 2026-11-12 (steps 1-5 and the review
   follow-up): AI tokens per model and seats rolled up daily, the close (catching up missed months), adjustments, the
   purged-user placeholder, retention, the push (closed rows as the queue; the `file` provider stands in), the API,
   the console pages and the CSV download, the `BillingPushBehind` alert. Verified on compose and on kind (2026-11-12,
@@ -348,9 +348,9 @@ version); there is no "unlimited" value.
   adjustments, the push and the download have no stack test (closing a month on a stack freezes it for good); a real
   billing provider (one adapter behind `BillingProvider`).
 - **Kind against compose** (checked 2026-11-12): kind runs every app service and, since 2026-11-12, what compose has:
-  Prometheus with compose's 21 rules (DESIGN_LOG 54: targets up, WorkerDown fired on purpose and reached Alertmanager,
+  Prometheus with compose's 21 rules (ADR 54: targets up, WorkerDown fired on purpose and reached Alertmanager,
   mail through Mailpit, resolved mail too, MalwareUploaded on the EICAR upload), ask through a model service outside
-  the cluster (DESIGN_LOG 55: `llm_backend` = ollama, answered in 8 s; Claude's key goes to OpenBao `llm`), `make
+  the cluster (ADR 55: `llm_backend` = ollama, answered in 8 s; Claude's key goes to OpenBao `llm`), `make
   search-eval` (the same numbers as compose: hit@1 55/86/82%, cross-lingual 0/50/50%) and `make load-probe` (held:
   429s, never a timeout or 500) through `make kind-e2e ARGS=...`. SSO and load-ingest since ("Kind closer to production"). Compose-only:
   CI's `e2e.yml`.
@@ -414,7 +414,7 @@ version); there is no "unlimited" value.
   4. When load is planned: measure Postgres's ceiling on the read path (item 3; batched audit writes only if needed);
      search quality alongside, once real documents exist (item 6).
   Smaller (item 7): encryption at rest and per-tenant keys, tenant export, the memory twins' guard.
-- **The isolated CI runner** (`deploy/ci-runner`, DESIGN_LOG 39): written, not built or tested (the user's
+- **The isolated CI runner** (`deploy/ci-runner`, ADR 39): written, not built or tested (the user's
   decision): build the VM, make Gitea reachable from its network, run `runner-loop.sh`, then retire the dev VM's two
   runners (the README says how). If `ci.yml`'s GitHub action clones keep breaking: mirror the actions in Gitea
   (`DEFAULT_ACTIONS_URL = self`).
@@ -422,7 +422,7 @@ version); there is no "unlimited" value.
 ### Deferred until load shows a need
 
 From the design review 2026-11-02 (`docs/DESIGN_REVIEW_2026-11.md`): items 1-8 are done (4: the audit log in monthly
-partitions, DESIGN_LOG 46; 6: PgBouncer and replica reads, 47; 7: DESIGN_LOG 36-38), and 9's distributed tracing
+partitions, ADR 46; 6: PgBouncer and replica reads, 47; 7: ADR 36-38), and 9's distributed tracing
 (OpenTelemetry to Jaeger, 48). Left from 9:
 
 - Sharing needs the recipient's prior sign-in (SCIM or invitations, see the product ideas); a share change rewrites all of a
@@ -466,12 +466,12 @@ partitions, DESIGN_LOG 46; 6: PgBouncer and replica reads, 47; 7: DESIGN_LOG 36-
   1 (medium, a compromised stage worker: other tenants' data destroyed): the deleter acted on a message's content;
   every worker may write the retry topics, which the retrier republishes anywhere. Reproduced in memory and on
   compose; now it checks Postgres (dead version, deleted file, a recorded purge: migration 015) and takes keys from
-  the record (`02c0f5f`, `87ea577`; DESIGN_LOG 49). 2 (medium, anyone who can reach the dev machine): compose published
+  the record (`02c0f5f`, `87ea577`; ADR 49). 2 (medium, anyone who can reach the dev machine): compose published
   every port on all interfaces, SeaweedFS's unauthenticated filer and master included (`aa9ebd9`). 3 (low): root
   containers: files-proxy, the adapter, embeddings, the Jobs; ClamAV's init now keeps 5 capabilities (`9fb9aeb`).
   4 (low): floating image tags and CI actions by tag (`1ed0e41`, `533108f`). 5 (low): the admin consoles sent no CSP
   (`bc16092`). 6 (low): no security alerts; malware wasn't counted (`a620797`). 7 (low): the OIDC store didn't pin
-  the GCM tag length, not exploitable; kind's plain links stated (`fc964b0`, DESIGN_LOG 50). Clean: classes 1, 3-8,
+  the GCM tag length, not exploitable; kind's plain links stated (`fc964b0`, ADR 50). Clean: classes 1, 3-8,
   10-12 (checked, nothing found). Found on the way: `make web-test` had failed since `fcbf944` (eslint globals) and
   PgBouncer kept a recreated Postgres's old address (`9691822`). Verified on compose and kind: make e2e 31, web 13,
   admin 5. Dependencies: Python and the adapter none; npm the same two `postcss` advisories via Next 15.

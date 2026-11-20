@@ -1,6 +1,6 @@
 # The pipeline's workers, as compose: each its own Deployment (scale one stage alone) with only its own storage key
 # (invariant 7b: relay, retrier and acl get none). worker-extract wears the label the extractor's NetworkPolicy
-# admits and reaches it over TCP (DESIGN_LOG 28). No probes: they serve no HTTP; a crash restarts the container,
+# admits and reaches it over TCP (ADR 28). No probes: they serve no HTTP; a crash restarts the container,
 # and the reconciler counts a stage's outage (outage.py). Generated from one template: change them together.
 apiVersion: apps/v1
 kind: Deployment

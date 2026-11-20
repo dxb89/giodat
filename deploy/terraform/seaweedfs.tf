@@ -1,4 +1,4 @@
-# SeaweedFS through its official chart (DESIGN_LOG 45): master, volume server, filer and S3 gateway as their own pods,
+# SeaweedFS through its official chart (ADR 45): master, volume server, filer and S3 gateway as their own pods,
 # one each, as it's run in production; the base's single `weed server` pod is deleted by the overlay, and its
 # `seaweedfs` Service becomes a name for the chart's S3 gateway (like postgres and kafka). The keys: ESO's
 # seaweedfs-identities (OpenBao). The filer tells Kafka about every object (notification.toml: the event adapter).

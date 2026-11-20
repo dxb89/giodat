@@ -1,7 +1,7 @@
 #!/bin/sh
 # `make oidc-refresh-check` on kind (`make kind-oidc-refresh-check`): two web pods behind a balancer keep an SSO user
 # signed in across token rotations, with one refresh request per rotation at the IdP (their refreshes shared through
-# Valkey, DESIGN_LOG 38). Needs kind on SSO (TF_VAR_sso=true, deploy/oidc up). The web app runs two pods (base:
+# Valkey, ADR 38). Needs kind on SSO (TF_VAR_sso=true, deploy/oidc up). The web app runs two pods (base:
 # replicas 2); a throwaway balancer in front for the run, removed and the replica count restored however it ends.
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)

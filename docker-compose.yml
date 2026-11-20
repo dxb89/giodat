@@ -18,11 +18,11 @@ x-app: &app
     # service. Changing the model needs a rebuild of the index: README "Rebuilding the search index"
     EMBEDDER: http
     EMBEDDING_URL: http://embeddings:80
-    # billing (DESIGN_LOG 53): compose closes from November 2026 (a deployment: its first full month)
+    # billing (ADR 53): compose closes from November 2026 (a deployment: its first full month)
     BILLING_FIRST_PERIOD: "2026-11"
     BILLING_PROVIDER: file                       # the lab's stand-in for a billing provider: one JSON line per meter
     BILLING_EXPORT_PATH: /tmp/billing/reports.jsonl
-    # traces (DESIGN_LOG 48): every service to Jaeger, the UI on http://localhost:16686; empty: off
+    # traces (ADR 48): every service to Jaeger, the UI on http://localhost:16686; empty: off
     OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
     EMBEDDING_MODEL: intfloat/multilingual-e5-small
     EMBEDDING_DIMS: "384"
@@ -259,7 +259,7 @@ services:
       timeout: 3s
       retries: 30
 
-  # Connection pooling in front of Postgres (DESIGN_LOG 47), the PgBouncer CNPG runs on kind (the same image)
+  # Connection pooling in front of Postgres (ADR 47), the PgBouncer CNPG runs on kind (the same image)
   pgbouncer:
     image: ghcr.io/cloudnative-pg/pgbouncer:1.25.1
     restart: unless-stopped
@@ -625,7 +625,7 @@ services:
   # Opens the hostile files (PDF/DOCX parsing, poppler, tesseract) for worker-extract, which
   # reaches it over a Unix socket. No network, no credentials, read-only, no capabilities;
   # each request runs in an rlimit'd child. Production: also gVisor (`runtime: runsc`), in its own
-  # pod with no egress (not a sidecar: DESIGN_LOG 28). Sharing it (`--scale worker-extract=N`)?
+  # pod with no egress (not a sidecar: ADR 28). Sharing it (`--scale worker-extract=N`)?
   # Raise --concurrency to N: requests beyond it are answered "busy" and retried later.
   extractor:
     build: .

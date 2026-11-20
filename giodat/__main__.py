@@ -87,7 +87,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     mg.add_argument("--dir", default=None, help="migrations directory (default: ./migrations)")
     ex = sub.add_parser("extractor", help="serve the extraction sandbox (compose: a Unix socket, no network)")
     ex.add_argument("--socket", required=True,
-                    help="a Unix socket path, or tcp://HOST:PORT on Kubernetes (its own pod, no egress: DESIGN_LOG 28)")
+                    help="a Unix socket path, or tcp://HOST:PORT on Kubernetes (its own pod, no egress: ADR 28)")
     ex.add_argument("--concurrency", type=int, default=1,
                     help="sandboxes at once (memory: N x EXTRACT_MEM_BYTES); extract workers sharing it")
     ri = sub.add_parser("reindex", help="rebuild the search index from Postgres + artifacts into a new index")

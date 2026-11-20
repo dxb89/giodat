@@ -5,11 +5,11 @@ index) → hybrid search, ask-your-documents, versioning, sharing, audit log. Py
 (two Next.js 16 apps: the user app and the admin consoles); Kafka, Postgres, Elasticsearch 8.15, SeaweedFS (S3 API),
 Redis, ClamAV; the no-network `extractor` sandbox (OCR via tesseract), the `embeddings` service
 (text-embeddings-inference, multilingual e5), Claude for `ask`. Heading towards a content platform (DAM, generation,
-orchestration): a direction, not decided work (`docs/DESIGN_LOG.md` §21).
+orchestration): a direction, not decided work (ADR 21, `docs/adr/`).
 
 Read before working: `docs/STATUS.md` (verified, open items, pending decisions) and `GLOSSARY.md` (the domain
 words: use them in code, tests and docs). Also: `README.md` (user-facing),
-`docs/DESIGN_LOG.md` (why things are the way they are), `docs/RUNBOOK.md` (recovering from outages; update it when a
+`docs/adr/` (the decision records: why things are the way they are), `docs/RUNBOOK.md` (recovering from outages; update it when a
 recovery path changes). This file holds rules only; history and status live in `docs/`.
 
 ## Commands
@@ -31,7 +31,7 @@ GIODAT_TEST_BACKENDS=memory uv run pytest tests/unit tests/integration   # fast,
 # the OIDC mock, CI's e2e.yml), and before a release. ONE AT A TIME (the machine can't hold both): stop kind
 # (`docker stop lab-control-plane lab-worker lab-worker2`) before `make up`, `docker compose stop` before kind.
 make kind-up                                 # build, push to the lab registry, push this tree as `lab`, terraform apply
-                                             # (AUTO_APPROVE=1: no prompt), wait for Argo CD's sync (DESIGN_LOG 58)
+                                             # (AUTO_APPROVE=1: no prompt), wait for Argo CD's sync (ADR 58)
 make kind-e2e                                # the three suites below against kind, through port-forwards (ARGS="search-eval
                                              # load-probe": other targets the same way)
 make kind-load-ingest / kind-oidc-refresh-check   # load-ingest and oidc-refresh-check on kind (refresh: TF_VAR_sso=true)
@@ -122,7 +122,7 @@ on kind's Docker network.
 `.github/workflows/ci.yml` (locks, unit + integration with Postgres, npm checks) and `e2e.yml` (stack + Playwright),
 both on the disposable runner VM only (`deploy/ci-runner`: one job per boot, reset after each; never a developer's machine).
 
-**Docs:** `README.md` (user-facing), `docs/DESIGN_LOG.md` (why), `docs/RUNBOOK.md` (outages), `docs/STATUS.md`
+**Docs:** `README.md` (user-facing), `docs/adr/` (why, one record per decision), `docs/RUNBOOK.md` (outages), `docs/STATUS.md`
 (verified / open), `docs/DESIGN_REVIEW_2026-11.md` and `docs/DESIGN_REVIEW_2026-11-19.md`; the folder READMEs (`deploy/terraform`, `deploy/k8s`,
 `deploy/ci-runner`, `apps/web/e2e`) and `deploy/terraform/SETUP.md` (the kind dev stack on a new machine).
 
@@ -424,7 +424,7 @@ number of security findings.
   Optional collaborators (`audit`, `usage`, `directory`) are typed via `TYPE_CHECKING` imports. Dynamic SQL in `postgres.py` goes through `_q()` (built from constants only); re-reading a record
   a request just wrote uses `UploadService._reload` (404 if deleted meanwhile), not a bare `repo.get(...).x`.
 - Where a change is documented: behaviour or config → `README.md`; a design decision and why →
-  `docs/DESIGN_LOG.md`; something verified or found open → `docs/STATUS.md`; a recovery path → `docs/RUNBOOK.md`.
+  a new record in `docs/adr/`; something verified or found open → `docs/STATUS.md`; a recovery path → `docs/RUNBOOK.md`.
   A change to what a domain word means (a new status, outcome, role or permission) → check `GLOSSARY.md`; if an
   entry no longer matches, propose the edit to the user and commit it with the change. Never add or change a term
   without the user's agreement. A list there (like End's outcomes) is taken from the code that decides it, not
@@ -432,7 +432,7 @@ number of security findings.
 - **Keep the docs current, every change** (the user, 2026-11-18): before committing, check every doc the change could
   have made stale and fix it in the same commit. Docs are all of these:
   - every Markdown file (`git ls-files '*.md'`): this file, `README.md`, `GLOSSARY.md` (its own rule above), `docs/`
-    (STATUS, RUNBOOK, DESIGN_LOG, the design review), the folder READMEs (`apps/*`, `apps/web/e2e`, `deploy/*`),
+    (STATUS, RUNBOOK, the ADRs, the design review), the folder READMEs (`apps/*`, `apps/web/e2e`, `deploy/*`),
     `deploy/terraform/SETUP.md`, `.claude/skills/*/SKILL.md`;
   - the comments and help text that tell how things work: the `Makefile`'s target comments, the compose files'
     (`docker-compose*.yml`, `deploy/*/docker-compose.yml`, `tests/e2e/**/docker-compose.yml`), the Dockerfiles',
@@ -440,7 +440,7 @@ number of security findings.
     chart files' comments, the CLI's `--help` (`__main__.py`), and the docstrings and comments of the code changed.
   Stale means: a command or step that no longer works, a number, state or version the change moved (a DONE item, a
   count, a default), a "next step" it finished, a sentence it made false. The "Verified:" line names the docs
-  checked. `docs/DESIGN_LOG.md` entries are history: add a new one, don't rewrite old ones.
+  checked. ADRs are history: add a new one, don't rewrite old ones (only their Status line, `docs/adr/README.md`).
   **Changes to this file (CLAUDE.md) need the user's review and go-ahead** (the user, 2026-11-19): show the diff and
   wait for an explicit yes before committing it, even when the rule above calls for the edit; a CLAUDE.md change
   rides in no commit the user hasn't seen.

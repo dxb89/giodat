@@ -1,4 +1,4 @@
-"""A billing provider that writes reports to a file (DESIGN_LOG 53): the lab has no billing account, and a real
+"""A billing provider that writes reports to a file (ADR 53): the lab has no billing account, and a real
 provider is one adapter more behind the same port. One JSON line per report; a repeated idempotency key is skipped,
 as a provider ignores it."""
 from __future__ import annotations

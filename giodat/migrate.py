@@ -5,7 +5,7 @@ transaction, and recorded in `schema_migrations` with a checksum:
 
 - an advisory lock serialises concurrent runs (several containers starting at once), and a second one, taken in
   the cluster's `postgres` database, serialises the migrations of different databases of one cluster (they share
-  roles: DESIGN_LOG 29, 52);
+  roles: ADR 29, 52);
 - a migration that was edited after being applied is an error (write a new one);
 - `-- migrate: no-transaction` on the first line runs a file outside a
   transaction (e.g. `CREATE INDEX CONCURRENTLY`); such a file holds exactly one statement;

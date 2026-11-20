@@ -156,7 +156,7 @@ class TenantPatch(BaseModel):
     rate_multiplier: Optional[float] = Field(default=None, gt=0, le=100)
     name: Optional[str] = Field(default=None, max_length=200)
     keep_versions: Optional[int] = Field(default=None, ge=0, le=1000)
-    # the tenant at the billing provider (DESIGN_LOG 53); "" unlinks: metered, never pushed
+    # the tenant at the billing provider (ADR 53); "" unlinks: metered, never pushed
     billing_customer_id: Optional[str] = Field(default=None, max_length=200)
 
 
@@ -229,7 +229,7 @@ def create_app(container: Container) -> FastAPI:
                   docs_url="/docs" if docs else None, redoc_url="/redoc" if docs else None,
                   openapi_url="/openapi.json" if docs else None,
                   # FastAPI's own spans would be each request's root, started before `observe` sets its trace id:
-                  # the trace would get a random id. Our span (observe) is the request's (DESIGN_LOG 48)
+                  # the trace would get a random id. Our span (observe) is the request's (ADR 48)
                   telemetry={"tracing": False})
     app.state.container = container
 

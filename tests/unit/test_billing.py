@@ -1,4 +1,4 @@
-"""Billing (DESIGN_LOG 53): the close freezes each tenant's meters for a billing period. Through the services and
+"""Billing (ADR 53): the close freezes each tenant's meters for a billing period. Through the services and
 ports, so every test runs on both repositories (the `c` fixture)."""
 import time
 from datetime import datetime, timezone
@@ -100,7 +100,7 @@ def test_a_period_is_a_calendar_month_written_yyyy_mm(c):
 
 
 def test_nothing_closes_before_the_first_billed_period_and_without_one_billing_is_off(c):
-    # the first billed period is the first full month after release (DESIGN_LOG 53): earlier months never close
+    # the first billed period is the first full month after release (ADR 53): earlier months never close
     c.identity.resolve(ALICE)
     c.billing.clock = lambda: ts("2026-12-10")
     c.billing.first_period = ""
@@ -114,7 +114,7 @@ def test_nothing_closes_before_the_first_billed_period_and_without_one_billing_i
 
 # ------------------------------------------------------------------ the purge placeholder
 def test_a_purged_users_seats_become_an_erased_user_and_every_count_stays(c):
-    # DESIGN_LOG 53: the list keeps its length, the count matches it, nothing identifies the person; and the daily
+    # ADR 53: the list keeps its length, the count matches it, nothing identifies the person; and the daily
     # rollup (which recounts from the audit log, where they still act) must not bring the id back
     c.identity.resolve(ALICE)
     c.identity.resolve(BOB)
@@ -246,7 +246,7 @@ def test_tenant_admins_cant_link_their_tenant_to_a_billing_customer(c):
         c.platform_admin.update_tenant(c.identity.resolve(ALICE), "acme", {"billing_customer_id": "cus_mine"})
 
 
-# ------------------------------------------------------------------ who sees what (DESIGN_LOG 53, Q10/Q23)
+# ------------------------------------------------------------------ who sees what (ADR 53, Q10/Q23)
 OPS = User(user_id="ops", tenant_id="staff", roles=("platform_admin",))
 
 
@@ -264,7 +264,7 @@ def test_a_tenant_admin_sees_their_own_tenants_billing_and_nobody_elses(c):
 
 
 def test_a_tenant_admin_sees_no_billing_link_sent_status_or_operator_ids(c):
-    # DESIGN_LOG 53: tenant admins see quantities, seats and adjustments; the provider's side is the operators'
+    # ADR 53: tenant admins see quantities, seats and adjustments; the provider's side is the operators'
     period = closed_with_tokens(c)
     ops, admin = c.identity.resolve(OPS), c.identity.resolve(ALICE)
     c.platform_admin.update_tenant(ops, "acme", {"billing_customer_id": "cus_hidden"})

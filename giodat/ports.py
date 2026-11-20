@@ -258,7 +258,7 @@ class AuditRepo(Protocol):
 
 
 class BillingRepo(Protocol):
-    """Closed billing periods (DESIGN_LOG 53): written once by the close, never changed."""
+    """Closed billing periods (ADR 53): written once by the close, never changed."""
     def tenant_ids_created_before(self, before: float) -> list[str]: ...
     def close_billing_period(self, closed: ClosedPeriod) -> bool:
         """Insert the frozen period, its tokens and seat list in one transaction; False if it was closed already."""
@@ -283,7 +283,7 @@ class BillingRepo(Protocol):
 
 
 class BillingProvider(Protocol):
-    """Where closed periods are billed (DESIGN_LOG 53): prices, invoices and payment are the provider's. One report
+    """Where closed periods are billed (ADR 53): prices, invoices and payment are the provider's. One report
     per tenant, period and meter; `idempotency_key` makes a retried report a no-op there. Raises when not taken."""
     def report(self, customer_id: str, period: str, meter: str, quantity: str, idempotency_key: str) -> None: ...
 

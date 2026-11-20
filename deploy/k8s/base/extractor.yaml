@@ -1,7 +1,7 @@
 # The extractor: it opens the hostile files (PDF/DOCX parsing, poppler, tesseract), each in an rlimit'd child. In
 # compose it has no network at all; here it's its own pod (not a sidecar: a pod's containers share one network) and
 # its NetworkPolicy allows no egress and ingress only from extract workers: it can answer, never connect anywhere
-# (DESIGN_LOG 28). As in compose: no credentials, read-only filesystem but /tmp, no capabilities, non-root.
+# (ADR 28). As in compose: no credentials, read-only filesystem but /tmp, no capabilities, non-root.
 # Not here, production adds it: gVisor (a RuntimeClass `runsc`), which minikube doesn't ship.
 apiVersion: apps/v1
 kind: Deployment

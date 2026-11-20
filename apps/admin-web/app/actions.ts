@@ -91,7 +91,7 @@ export async function updateTenant(_prev: ActionResult, formData: FormData): Pro
   );
 }
 
-/** An operator's correction to a closed billing period (DESIGN_LOG 53): recorded apart with its reason, audited. */
+/** An operator's correction to a closed billing period (ADR 53): recorded apart with its reason, audited. */
 export async function addAdjustment(_prev: ActionResult, formData: FormData): Promise<ActionResult> {
   const tenantId = text(formData.get("tenant_id"));
   const period = text(formData.get("period"));

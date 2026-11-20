@@ -155,7 +155,7 @@ def test_sandboxed_extractor_memory_limit():
 @pytest.fixture(params=["unix", "tcp"])
 def extractor_socket(request):
     """The `extractor` service, as compose runs it (a Unix socket on a shared volume; a short path: AF_UNIX allows
-    ~100 bytes) and as Kubernetes does (TCP, its own pod: DESIGN_LOG 28). Yields the address workers are given."""
+    ~100 bytes) and as Kubernetes does (TCP, its own pod: ADR 28). Yields the address workers are given."""
     import tempfile
 
     from giodat.adapters.extractors import extractor_server

@@ -133,7 +133,7 @@ class Reconciler:
       it, so a long backlog (a folder drop, CPU-bound embedding) never fails files.
       A message the stage dead-lettered does count (`count_dead_letter`): a file
       that fails every time ends failed even while other files flow.
-    - Nothing counts during an outage (DESIGN_LOG 23): while a stage's workers report a
+    - Nothing counts during an outage (ADR 23): while a stage's workers report a
       dependency down (a fresh flag, `outage.py`), or Kafka doesn't answer, files are
       re-published but neither counted nor failed. They wait it out and resume.
     """

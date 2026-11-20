@@ -1,4 +1,4 @@
-"""Billing (DESIGN_LOG 53, GLOSSARY "Billing"): the close freezes each tenant's meters for a billing period, a few
+"""Billing (ADR 53, GLOSSARY "Billing"): the close freezes each tenant's meters for a billing period, a few
 days after it ends; what's frozen is what's billed, forever, and is never recomputed (the audit log, which the
 rollups count from, is pruned). Giodat meters; the billing provider prices and invoices.
 
@@ -179,7 +179,7 @@ class BillingService:
                               for m, (i, o) in sorted(self.usage.ai_tokens(tenant_id, period).items())},
                 "pushed": False, "adjustments": []}
 
-    # ---------------------------------------------------------------- views (DESIGN_LOG 53: who sees what)
+    # ---------------------------------------------------------------- views (ADR 53: who sees what)
     def _current(self) -> str:
         return datetime.fromtimestamp(self.clock(), tz=timezone.utc).strftime("%Y-%m")
 
@@ -194,7 +194,7 @@ class BillingService:
             raise Forbidden("this needs the tenant admin role")
         view = self._view(ident.user.tenant_id, period)
         # an allow-list: whether a period went to the provider, and which operator adjusted it, are the operators'
-        # (DESIGN_LOG 53); a field added to the operators' view stays theirs unless listed here
+        # (ADR 53); a field added to the operators' view stays theirs unless listed here
         p = _only(view["period"], _TENANT_PERIOD)
         p["adjustments"] = [_only(a, _TENANT_ADJUSTMENT) for a in p.get("adjustments", [])]
         return {"tenant_id": view["tenant_id"], "period": p,
@@ -224,7 +224,7 @@ class BillingService:
         return {"period": period, "tenants": rows}
 
     def export(self, ident: Identity, period: str) -> dict:
-        """Operators download a period (DESIGN_LOG 53): every closed tenant's frozen meters and its adjustments, as
+        """Operators download a period (ADR 53): every closed tenant's frozen meters and its adjustments, as
         CSV; tenants not closed yet aren't in it."""
         if not ident.is_platform_admin:
             raise Forbidden("this needs the platform admin role")

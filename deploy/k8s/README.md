@@ -6,7 +6,7 @@ the minikube cluster below was deleted then, and its steps stay as the explanati
 
 **Practice, not production.** Kind is the dev stack since 2026-11-12 (compose the second; CI's stack tests still use
 compose). Nothing here is supported or tested in CI yet. The rules still apply: the
-invariants in `CLAUDE.md` (credentials per service, the no-egress extractor of `docs/DESIGN_LOG.md` 28) hold here
+invariants in `CLAUDE.md` (credentials per service, the no-egress extractor of ADR 28 in `docs/adr/`) hold here
 too.
 
 ## Step 1: the cluster (done 2026-11-06)
@@ -93,7 +93,7 @@ readiness while Postgres is down (`kubectl scale statefulset postgres --replicas
 
 ## The extractor (done 2026-11-06, ahead of step 3)
 
-`deploy/k8s/base/extractor.yaml`: its own pod (not a sidecar: DESIGN_LOG 28) serving `tcp://0.0.0.0:9000`, a
+`deploy/k8s/base/extractor.yaml`: its own pod (not a sidecar: ADR 28) serving `tcp://0.0.0.0:9000`, a
 Service `extractor`, and a NetworkPolicy with no egress and ingress only from pods labelled `role: extract-worker`.
 No Kubernetes API token, no other services' addresses in its environment, the runtime's seccomp filter,
 read-only filesystem but an in-memory `/tmp`, no capabilities, non-root. The label is the gate: anyone who

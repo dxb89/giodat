@@ -289,7 +289,7 @@ class Settings:
     jwt_platform_admin_role: str = "platform_admin"
     # serve /v1/platform/* (cross-tenant operator API) only from an internal instance
     platform_api_enabled: bool = False
-    # billing (DESIGN_LOG 53): the first period closed and billed, 'YYYY-MM' (the first full month after release);
+    # billing (ADR 53): the first period closed and billed, 'YYYY-MM' (the first full month after release);
     # empty: billing off, nothing closes
     billing_first_period: str = ""
     # where closed periods are pushed: "" (none: they wait, metered) or "file" (BILLING_EXPORT_PATH, the lab's stand-in
@@ -297,7 +297,7 @@ class Settings:
     billing_provider: str = ""
     billing_export_path: str = "billing/reports.jsonl"
     billing_retention_s: int = 315_576_000   # 10 years: closed periods and adjustments (accounting rules, ~7-10 years)
-    # distributed tracing (OpenTelemetry, DESIGN_LOG 48): OTLP over HTTP to a collector or Jaeger; empty: off
+    # distributed tracing (OpenTelemetry, ADR 48): OTLP over HTTP to a collector or Jaeger; empty: off
     otel_exporter_otlp_endpoint: str = ""
 
     # identity cache: suspensions/deactivations take effect within this window

@@ -1,5 +1,5 @@
 .PHONY: kind-up kind-e2e kind-load-ingest kind-oidc-refresh-check kind-rollout-check kind-restore-drill kind-upgrade-drill kind-load-probe up down test test-fast lint typecheck check e2e search-eval load-ingest load-probe oidc-refresh-check ollama-seed logs web-test web-e2e admin-e2e alerts-test lock migrate
-kind-up:       # the dev stack (kind, DESIGN_LOG 56): build, push to the lab registry, clean, apply (asks; AUTO_APPROVE=1
+kind-up:       # the dev stack (kind, ADR 56): build, push to the lab registry, clean, apply (asks; AUTO_APPROVE=1
                # doesn't), push this tree as `lab` and wait for Argo CD's sync (deploy/terraform/SETUP.md: a new machine)
 	deploy/terraform/kind-up.sh
 kind-e2e:      # the stack tests against kind, through port-forwards (stopped however it ends); other targets the same

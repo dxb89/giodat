@@ -1,5 +1,5 @@
 #!/bin/sh
-# Deploys the app's images tagged TAG in the lab's registry (deploy/registry) the GitOps way (DESIGN_LOG 58): this
+# Deploys the app's images tagged TAG in the lab's registry (deploy/registry) the GitOps way (ADR 58): this
 # tree (committed or not) with the overlay's images pinned to those images' digests, as a write-back commit on top of
 # HEAD, force-pushed (with lease) as Gitea's `lab`; then waits until Argo CD has synced that commit and the app is
 # healthy, and deletes the builds nothing is tagged with any more. make kind-up (TAG dev), make kind-upgrade-drill.

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Terraform's state bucket (DESIGN_LOG 43): keys, certificate, the container, the bucket with versioning. Idempotent:
+# Terraform's state bucket (ADR 43): keys, certificate, the container, the bucket with versioning. Idempotent:
 # rerun it after a reboot or to check it. Writes ~/.config/giodat/tfstate (your user only): s3.json (both keys),
 # tls/, and env (Terraform's key and the CA bundle: `. ~/.config/giodat/tfstate/env` before terraform).
 set -eu

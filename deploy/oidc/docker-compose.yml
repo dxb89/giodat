@@ -1,4 +1,4 @@
-# The kind lab's identity provider (DESIGN_LOG 57), outside the cluster as a real one is: the same mock as compose's
+# The kind lab's identity provider (ADR 57), outside the cluster as a real one is: the same mock as compose's
 # docker-compose.oidc.yml (oidc/config.json: `default` stands in for the customers' IdP, `staff` for the company's).
 # The browser and the pods must call it by the same URL (the issuer in a token is the URL it was asked through):
 # http://oidc.localhost:8090. Browsers send *.localhost to 127.0.0.1 (the published port); on kind's network the

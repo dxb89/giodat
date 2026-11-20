@@ -99,7 +99,7 @@ new index, swap, delete the old one (`curl -u giodat-admin -X DELETE localhost:9
 ## Kind: Elasticsearch stays yellow, a replica unassigned
 
 `_cluster/allocation/explain` (as the `elastic` user, its password on stdin: `curl -K-`) names the decider. Disk
-watermarks are the usual one on kind: its nodes see the host's shared disk (kind sets them in free space, DESIGN_LOG
+watermarks are the usual one on kind: its nodes see the host's shared disk (kind sets them in free space, ADR
 60; free host disk first). ECK restarts nodes only while the cluster is green, so a config change can't fix a yellow
 cluster by itself: set the same watermark values as a transient cluster setting (`PUT _cluster/settings`), and ECK
 continues once the replica is placed.
@@ -266,14 +266,14 @@ docker compose start embeddings   # ready in seconds: /readyz shows embedder ok
 
 ## A user purge that never finished
 
-A purge is a job for the deleter (DESIGN_LOG 37): the user was deactivated at once, and the audit log gets
+A purge is a job for the deleter (ADR 37): the user was deactivated at once, and the audit log gets
 `admin.user_purge_done` when every file is deleted and every share revoked. No such entry after a while: look for
 the deleter's `sending message <user id> to DLQ` error (a purge job's key is the user id). The user stays deactivated
 meanwhile, nothing half-deleted is lost. Fix the cause, then purge again (the console, or
 `python -m giodat admin user-purge <user id>`): it's idempotent and carries on with what's left. A purge sent by a
 new API to an older deleter dead-letters the same way (deploy the workers first).
 
-The deleter also refuses a purge Postgres holds no request for (DESIGN_LOG 49): the deleter logs `purge: refused, no
+The deleter also refuses a purge Postgres holds no request for (ADR 49): the deleter logs `purge: refused, no
 request recorded` and counts `giodat_deleter_refused_total{kind="purge"}`. Expected for a forged message (find who
 wrote it: the retry topics, `kafka/access.json`); for a real purge that's a purge queued by a release before migration
 015 (no `purge_requested_at`), or a user reactivated meanwhile (that withdraws the request). Purge again: it records
@@ -282,7 +282,7 @@ expected from the outbox, so investigate it as an attack.
 
 ## Billing periods not reaching the provider
 
-`BillingPushBehind`: a closed period of a linked tenant has waited over a day (DESIGN_LOG 53). Housekeeping retries
+`BillingPushBehind`: a closed period of a linked tenant has waited over a day (ADR 53). Housekeeping retries
 every run, so once the cause is gone it catches up on its own; nothing is lost meanwhile (the closed rows are the
 queue). Check housekeeping's `billing: push failed` warnings (with `tenant_id` and `period`) and
 `giodat_billing_push_failed_total`: the provider down, refusing (a wrong `billing_customer_id`: an operator fixes it on
@@ -349,7 +349,7 @@ goes for a ClamAV or `extractor` outage.
 | `JWT_SECRET` (dev, HS256) | `api`, `api-internal`, the web apps' `DEV_JWT_SECRET` | Change all together; every session and token becomes invalid, everyone signs in again. Production uses `JWT_JWKS_URL`: the IdP rotates keys, the API refetches on an unknown `kid` (cached 5 min). |
 | `ANTHROPIC_API_KEY` | `api`, `api-internal` | Set the new key, restart both, revoke the old one. |
 
-**On the kind lab** the values live in OpenBao (`deploy/openbao`, DESIGN_LOG 42): change them there and nowhere else.
+**On the kind lab** the values live in OpenBao (`deploy/openbao`, ADR 42): change them there and nowhere else.
 ESO copies the change into the Secret within a minute and Reloader restarts the workloads that use it. First
 `. ~/.config/giodat/openbao/env` and `b() { docker exec -i -e BAO_TOKEN giodat-openbao-openbao-1 bao "$@"; }`. A new
 value goes in on stdin (never on a command line); each change is a new version (`b kv rollback -mount=giodat
@@ -380,7 +380,7 @@ refresh: the cluster keeps the Secrets it has, rotations wait.
 
 ## Terraform's state (kind lab)
 
-The state is in the versioned bucket of `deploy/tfstate` (DESIGN_LOG 43). First `. ~/.config/giodat/tfstate/env` and
+The state is in the versioned bucket of `deploy/tfstate` (ADR 43). First `. ~/.config/giodat/tfstate/env` and
 `. ~/.config/giodat/openbao/env`.
 
 - **"Error acquiring the state lock"** with no other run going (a run killed mid-way leaves its lock file): check no
