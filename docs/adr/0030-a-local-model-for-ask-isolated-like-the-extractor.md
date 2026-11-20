@@ -1,7 +1,7 @@
 # 30. A local model for ask, isolated like the extractor
 
 - Date: 2026-11-07
-- Status: Accepted; a busy model degrades instead of 503 since 31
+- Status: Accepted; a busy or failing model degrades instead of 503 since 31
 
 With the user: `ask` can be answered by a local model through Ollama (`LLM_BACKEND=ollama`), opt-in through
 `docker-compose.ollama.yml`, so ask works without a Claude key or for practice. The adapter implements the same LLM

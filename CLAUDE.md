@@ -440,7 +440,8 @@ number of security findings.
     chart files' comments, the CLI's `--help` (`__main__.py`), and the docstrings and comments of the code changed.
   Stale means: a command or step that no longer works, a number, state or version the change moved (a DONE item, a
   count, a default), a "next step" it finished, a sentence it made false. The "Verified:" line names the docs
-  checked. ADRs are history: add a new one, don't rewrite old ones (only their Status line, `docs/adr/README.md`).
+  checked. ADRs are history: add a new one, don't rewrite old ones (only their Status line and corrections of facts
+  they got wrong: `docs/adr/README.md`).
   **Changes to this file (CLAUDE.md) need the user's review and go-ahead** (the user, 2026-11-19): show the diff and
   wait for an explicit yes before committing it, even when the rule above calls for the edit; a CLAUDE.md change
   rides in no commit the user hasn't seen.

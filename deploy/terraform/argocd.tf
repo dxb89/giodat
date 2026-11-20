@@ -1,4 +1,4 @@
-# GitOps on kind (STATUS: kind closer to production, j; ADR): Argo CD deploys the app, the overlay
+# GitOps on kind (STATUS: kind closer to production, j; ADR 58): Argo CD deploys the app, the overlay
 # deploy/k8s/overlays/kind, from the `lab` branch of the lab's Gitea, as production deploys from its Git. `make kind-up`
 # pushes `lab`: this tree's state plus one write-back commit with the image digests (kind-up.sh). Auto-sync with prune
 # and self-heal: what runs is what `lab` says, and a manual kubectl change is reverted. Terraform keeps the rest: the

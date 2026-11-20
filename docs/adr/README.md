@@ -8,7 +8,9 @@ which can't change) is ADR 27, and a bare number inside a record ("see 19", "cha
 Records are history: add, don't edit. When a decision changes, write a new record that names the old one and
 says what changed and why, and update the old one's **Status** line to point to it. The only other edits to an
 old record are corrections of facts it got wrong. A new record: the next number, `NNNN-short-title.md`, the
-same header (title, Date, Status), and a line in the table below.
+same header (title, Date, Status), and a line in the table below (`tests/unit/test_docs.py` checks the table
+against the records). Date is the day a record was first committed: 1-13 came with the repository's first commit,
+not on the days they were decided.
 
 | # | Decision | Date | Status |
 |---|---|---|---|
@@ -41,7 +43,7 @@ same header (title, Date, Status), and a line in the table below.
 | 27 | [The stateful names renamed now, not when public](0027-the-stateful-names-renamed-now-not-when-public.md) | 2026-11-05 | Accepted; changes 26 |
 | 28 | [On Kubernetes the extractor is its own pod, not a sidecar](0028-on-kubernetes-the-extractor-is-its-own-pod-not-a-sidecar.md) | 2026-11-06 | Accepted |
 | 29 | [The old role dropped without ever failing a migration](0029-the-old-role-dropped-without-ever-failing-a-migration.md) | 2026-11-06 | Accepted; its known limit settled by 52 |
-| 30 | [A local model for ask, isolated like the extractor](0030-a-local-model-for-ask-isolated-like-the-extractor.md) | 2026-11-07 | Accepted; a busy model degrades instead of 503 since 31 |
+| 30 | [A local model for ask, isolated like the extractor](0030-a-local-model-for-ask-isolated-like-the-extractor.md) | 2026-11-07 | Accepted; a busy or failing model degrades instead of 503 since 31 |
 | 31 | [A busy or failing model degrades ask to quoting the passages](0031-a-busy-or-failing-model-degrades-ask-to-quoting-the-passages.md) | 2026-11-07 | Accepted |
 | 32 | [Terraform owns the platform, Kustomize the app](0032-terraform-owns-the-platform-kustomize-the-app.md) | 2026-11-11 | Accepted; deploying the app replaced by 58 (Argo CD), credentials moved by 42; its "not yet" done by 33-35 and 43 |
 | 33 | [Elasticsearch through ECK, security on, one user per job](0033-elasticsearch-through-eck-security-on-one-user-per-job.md) | 2026-11-11 | Accepted |
