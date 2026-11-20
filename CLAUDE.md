@@ -471,7 +471,7 @@ ask before testing at a new kind of seam: a new area or subpackage, an app's fir
   result; through the port (`c.repo`) when the effect is only visible there (outbox messages, quota, statuses no
   service method returns).
 - **Config and structure** → static tests: `test_deploy_config.py` (compose, `s3.json`), `test_layers.py` (imports),
-  `test_ts_sync.py` (Python and TypeScript agree), `test_docs.py` (the README documents every setting). **Stack** → `tests/e2e` (`make e2e`), browser → `make web-e2e` /
+  `test_ts_sync.py` (Python and TypeScript agree), `test_docs.py` (the README documents every setting; the ADR index matches its records). **Stack** → `tests/e2e` (`make e2e`), browser → `make web-e2e` /
   `make admin-e2e`, on kind first (`make kind-e2e`); alerts → `make alerts-test`. `make search-eval` measures quality; it isn't a test.
 - **TypeScript:** `packages/shared` holds code that is framework-free (no React/Next) and knows nothing app-specific
   (no app routes, components or server actions), whether one app uses it today or more; it's tested there with

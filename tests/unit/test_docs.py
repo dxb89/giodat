@@ -18,8 +18,10 @@ def test_the_adr_index_matches_every_record():
     # the index repeats each record's title, date and status: a superseded decision must change both, or readers of
     # the index see a decision as current that its own record says was replaced
     adr = ROOT / "docs/adr"
-    rows = {m[2]: m for m in re.findall(r"^\| (\d+) \| \[(.+)\]\((\S+)\) \| (\S+) \| (.+) \|$",
-                                         (adr / "README.md").read_text(), flags=re.M)}
+    index = (adr / "README.md").read_text()
+    found = re.findall(r"^\| (\d+) \| \[(.+)\]\((\S+)\) \| (\S+) \| (.+) \|$", index, flags=re.M)
+    rows = {m[2]: m for m in found}
+    assert len(rows) == len(found), "a record listed twice in the index"
     records = sorted(adr.glob("[0-9][0-9][0-9][0-9]-*.md"))
     assert len(records) > 60  # the pattern still finds them
     assert sorted(rows) == sorted(r.name for r in records)
@@ -28,4 +30,5 @@ def test_the_adr_index_matches_every_record():
         assert head, f"{record.name}: no '# N. Title', '- Date:', '- Status:' header"
         n, title, date, status = head.groups()
         assert record.name.startswith(f"{int(n):04d}-"), record.name
+        # the index writes a title's | as / (a | would end the table cell)
         assert rows[record.name] == (n, title.replace("|", "/"), record.name, date, status), record.name
