@@ -1,0 +1,9 @@
+# gitleaks false positives, checked by hand 2026-11-20 (gitleaks v8.28.0, every commit): none is a secret.
+# The name of a key inside a Kubernetes Secret (Grafana's password comes from OpenBao), not a password
+ce4485bce0cbab2e613b4e8a09b40ea060ba9f84:deploy/terraform/monitoring.tf:hashicorp-tf-password:44
+# A made-up DEV_JWT_SECRET for tests only
+f499d83f6c0d0b508bb3e3c08abd3726be6ea874:packages/shared/src/oidc.test.ts:generic-api-key:86
+0f5bf3faa2d2cbd8c4c4edf51277d07fb6f13952:packages/shared/src/auth.test.ts:generic-api-key:8
+# A function signature (`key` is a storage object's name)
+4bd0881380b96df2f31157988289be41682eb627:searchsvc/adapters/s3.py:generic-api-key:162
+4bd0881380b96df2f31157988289be41682eb627:searchsvc/adapters/memory.py:generic-api-key:118

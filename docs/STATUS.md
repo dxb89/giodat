@@ -443,6 +443,11 @@ partitions, ADR 46; 6: PgBouncer and replica reads, 47; 7: ADR 36-38), and 9's d
 
 ## Security audits
 
+- 2026-11-20, secret scan of the whole history before a public mirror (gitleaks v8.28.0, all 317 commits at
+  `fe404e5`): no secret. Five false positives (a Secret's key name, a test-only JWT secret, a function signature),
+  each read and listed with its reason in `.gitleaksignore`; with it, gitleaks finds nothing. Also grepped by hand:
+  no private keys, API tokens, personal email or home paths in any commit (authors `bach <bach>`). Not scanned:
+  files never committed. Before publishing (not done): no LICENSE yet; never a self-hosted runner on a public repo.
 - 2026-11-19, full audit (all 17 classes, the design pass, the whole repo at `6d24748`, 81 commits since the last; the
   kind lab checked live: pods' Secrets and service-account tokens, NetworkPolicies, the storage keys' origin, the
   backups store). No high or medium findings; three low, **all open, to fix later** (the user's call):
