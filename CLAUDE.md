@@ -294,10 +294,11 @@ the answer to "Rulings" below.
   migrations, retries, auth, deploys), say in one line what that common practice is; where this repo does otherwise,
   say why (a Ruling, the load, a `shortcut:` comment naming its limit and when to upgrade). Reviews check the same
   thing. Where common practice and a Ruling here disagree, the Ruling stands, or ask the user.
-- **Installed skills** (ponytail, tdd, karpathy-guidelines, codebase-design, ...) apply where this file is silent;
-  where they differ, this file wins. The deliberate duplications above and the Rulings below are decisions, not
-  findings (a test fake is a second adapter, so a port with one real implementation can be a real seam); proof is a
-  failing test in the suite, never an assert in production code.
+- **Installed skills** (ponytail, tdd, karpathy-guidelines, codebase-design, ...; `.claude/settings.json` offers
+  their plugins to a fresh clone) apply where this file is silent; where they differ, this file wins. The deliberate
+  duplications above and the Rulings below are decisions, not findings (a test fake is a second adapter, so a port
+  with one real implementation can be a real seam); proof is a failing test in the suite, never an assert in
+  production code.
 
 ### Rulings
 
@@ -455,12 +456,12 @@ number of security findings.
 - Commit messages say what changed, why, and a "Verified:" line with what actually ran (suites, stack tests, a
   reproduction). When images changed, commit only after the stack tests passed on the rebuilt stack: kind
   (`make kind-up`, `make kind-e2e`), and compose too when the change touches it or its own features.
-- **Reviews for code commits** (docs-only commits skip them): run `ponytail-review` on the uncommitted change and
-  fix or answer its findings before committing; after committing, run `mattpocock-skills:code-review` against the
-  commit before the change (CLAUDE.md is the standard; the spec is the request or its STATUS.md task) and fix its
-  findings in a follow-up commit. Follow-up commits get both reviews too, until a `code-review` finds nothing left to
-  fix (judgement calls the user chooses to keep count as nothing left). The "Verified:" line lists the reviews that
-  ran.
+- **Reviews for code commits** (docs-only commits skip them, but wait for the user: show the diff and commit only
+  after their yes): run `ponytail-review` on the uncommitted change and fix or answer its findings before committing;
+  after committing, run `mattpocock-skills:code-review` against the commit before the change (CLAUDE.md is the
+  standard; the spec is the request or its STATUS.md task) and fix its findings in a follow-up commit. Follow-up
+  commits get both reviews too, until a `code-review` finds nothing left to fix (judgement calls the user chooses to
+  keep count as nothing left). The "Verified:" line lists the reviews that ran.
 
 ## Tests
 

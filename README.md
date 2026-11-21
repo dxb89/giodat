@@ -445,6 +445,9 @@ Files larger than `MULTIPART_THRESHOLD` get `upload.type = "multipart"` with one
 
 ## Tests
 
+Working with Claude Code: `.claude/settings.json` offers the plugins whose review skills CLAUDE.md's
+review loop uses (optional; read a plugin's hooks before enabling it).
+
 ```bash
 uv sync
 TEST_DATABASE_URL=postgresql://postgres:dev@localhost:5432/postgres uv run pytest tests/unit tests/integration
