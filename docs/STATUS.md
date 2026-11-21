@@ -404,6 +404,16 @@ version); there is no "unlimited" value.
      the bytes reserved until `PENDING_TTL_S` (24 h); a second click reserves them again. Fix: end it (`FAILED`) on a
      copy failure and re-raise; test with a failing `store.copy`.
   5. `uploads.py` redefines `DEAD`; import `domain.DEAD`.
+- **Housekeeping, reviewed 2026-11-21 (for later; read, nothing run):** its jobs run one after another
+  (`Housekeeper.run_once`), on purpose: the usage rollup must finish before the billing close, and every call has a
+  time limit, so a slow run only delays cleanup. Left:
+  1. `expire_idempotency_keys` is one unbatched UPDATE (`postgres.py`): after a backlog (housekeeping down for days)
+     it can pass the 5 s `statement_timeout`, roll back, and fail the same way every hour, for good. Fix: batch it like
+     `_purge`; test: a backlog larger than a batch ends cleared.
+  2. Pruning takes at most 500 versions a run (`versions_to_prune`), ~12k a day: a big tenant lowering
+     `keep_versions` waits days for its quota back. Raise or loop only if that happens.
+  3. A job failing every run shows only in the logs (billing alone has an alert): a failed-jobs counter labelled by
+     job and an alert on it (with the design review's "housekeeping hasn't completed a run" below).
 - **Design review, 2026-11-19** (`docs/DESIGN_REVIEW_2026-11-19.md`, for later), in its suggested order:
   1. Now: the background jobs (reviewed item 5): the code audit's billing fix above, and an alert when housekeeping
      hasn't completed a run for a few hours (not only its pod down).
