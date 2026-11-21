@@ -638,8 +638,8 @@ class PostgresRepo:
             out.append(Tenant(**d))
         return out
 
-    # A tenant's live files, live versions and active users: the dashboard's stats and the usage snapshot count them
-    # the same way (one rule for "live")
+    # A tenant's live files and versions and its active users: the dashboard's stats and the usage snapshot count them
+    # the same way (one rule for "live"). Needs the outer query's `tenants t` and the `dead` parameter (_DEAD).
     _LIVE_COUNTS: LiteralString = """
           (SELECT count(*) FROM files f WHERE f.tenant_id = t.tenant_id AND f.deleted_at IS NULL),
           (SELECT count(*) FROM file_versions v JOIN files f ON f.file_id = v.file_id
