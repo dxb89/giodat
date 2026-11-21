@@ -657,7 +657,8 @@ class PostgresRepo:
     # Counters from the audit log (which actions count: domain.ACTION_COUNTERS, passed in, as the memory repo reads
     # it). A new row always gets the live snapshot (taken now, the closest we have: a day nobody rolled up isn't
     # billed as zero storage); an existing row's is overwritten only by a snapshot run. Only tenants that existed
-    # before the day ended get a row: the days before a tenant existed count as zero (ADR 53).
+    # before the day ended get a row: the days before a tenant existed count as zero (ADR 53). The counter columns
+    # are domain.COUNTERS written out (a new one: here too; the shared test fails on Postgres until it is).
     _ROLLUP_SQL: LiteralString = """
         WITH counts AS (
           SELECT tenant_id,
