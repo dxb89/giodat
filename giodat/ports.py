@@ -226,8 +226,9 @@ class AdminRepo(Protocol):
         """{"files", "versions", "users_active", "users_deactivated", "storage_bytes"}"""
         ...
     def rollup_usage(self, day: date, snapshot: bool) -> int:
-        """Upsert tenant_usage_daily for `day` (a date) for every tenant: counters
-        from the audit log; snapshot columns only when snapshot=True."""
+        """Upsert tenant_usage_daily for `day` (a date) for every tenant created before the day ended (earlier days
+        count as zero): counters from the audit log; the live snapshot in a new row, and in an existing one only when
+        snapshot=True. Returns the rows written."""
         ...
     def list_ai_tokens(self, tenant_id: str, since: str, until: str) -> dict[str, tuple[int, int]]:
         """Model -> (input, output) tokens over the days since..until (inclusive, 'YYYY-MM-DD'), as rolled up."""

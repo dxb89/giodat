@@ -397,7 +397,9 @@ version); there is no "unlimited" value.
      `snapshot=False`) inserts its row with `storage_bytes` at the column default, 0 (`migrations/006`), so
      `storage_gb_months` counts 0 instead of carrying the day before, and the close freezes it. Fix: always insert
      the live snapshot values, overwrite them only when `snapshot=True` (`postgres.py` `rollup_usage`, its memory
-     twin); test: a rollup on D+1 with none on D keeps D's storage at `used_bytes`.
+     twin); test: a rollup on D+1 with none on D keeps D's storage at `used_bytes`. Rows written with 0 before the
+     fix aren't repaired: none matters until a close (the first is 4 December, for November); before it, check kind's
+     November rows for a day with `storage_bytes` 0 while the tenant held data.
   2. The memory repo accepts update fields Postgres refuses (architecture candidate 1 above; invariants 6, 9).
   3. `kind-e2e.sh`, `kind-load-ingest.sh`, `kind-load-probe.sh` export an empty JWT secret when OpenBao is sealed (a
      wall of 401s): copy `kind-upgrade-drill.sh`'s guard (or architecture candidate 3).

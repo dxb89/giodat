@@ -182,20 +182,20 @@ def test_rerolling_a_day_keeps_the_snapshot_it_already_has(c):
     upload(c, ALICE, "a.txt", b"first")
     day = c.usage.today()
     c.repo.rollup_usage(day, snapshot=True)
-    before = c.repo.reserved_bytes("acme")
+    snapshot_bytes = c.repo.reserved_bytes("acme")
     upload(c, ALICE, "b.txt", b"after the day's snapshot")
     c.repo.rollup_usage(day, snapshot=False)
     row = c.repo.list_usage("acme", day.isoformat(), day.isoformat())[0]
-    assert (row.storage_bytes, row.files) == (before, 1)
+    assert (row.storage_bytes, row.files) == (snapshot_bytes, 1)
 
 
 def test_no_usage_row_for_a_day_before_the_tenant_existed(c):
     # ADR 53: those days count as zero; a row there would carry today's storage into a day (or month) it never had
     idents(c)
     upload(c, ALICE, "a.txt", b"created today")
-    before = c.usage.today() - timedelta(days=1)
-    assert c.repo.rollup_usage(before, snapshot=False) == 0
-    assert c.repo.list_usage("acme", before.isoformat(), before.isoformat()) == []
+    day_before = c.usage.today() - timedelta(days=1)
+    assert c.repo.rollup_usage(day_before, snapshot=False) == 0
+    assert c.repo.list_usage("acme", day_before.isoformat(), day_before.isoformat()) == []
 
 
 def test_late_events_picked_up_by_rerolling_yesterday():
