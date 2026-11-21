@@ -238,7 +238,7 @@ def test_llm_tokens_counted(c):
 
 def test_both_repositories_count_audit_actions_by_the_one_rule(c):
     # domain.ACTION_COUNTERS is the only place that says which audit actions count;
-    # the Postgres rollup builds its SQL from it, the memory repo reads it directly
+    # the Postgres rollup gets its actions as parameters, the memory repo reads it directly
     from giodat.domain import ACTION_COUNTERS, COUNTERS, LLM_TOKENS_ACTION, AuditEvent, Tenant
     if c.repo.get_tenant("rule") is None:
         c.repo.create_tenant(Tenant("rule", quota_bytes=100, created_at=0))
