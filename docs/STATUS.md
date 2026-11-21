@@ -418,6 +418,12 @@ version); there is no "unlimited" value.
      `keep_versions` waits days for its quota back. Raise or loop only if that happens.
   3. A job failing every run shows only in the logs (billing alone has an alert): a failed-jobs counter labelled by
      job and an alert on it (with the design review's "housekeeping hasn't completed a run" below).
+- **Audit events outside the change's transaction (found 2026-11-22, for later; read, not verified):**
+  `AuditService.record` writes the event after the change it records, in its own transaction. Data-returning reads
+  fail closed (invariant 10), but an admin or sharing action whose audit write fails stays committed with no event
+  (counted in `AUDIT_ERRORS`, logged). First: list which actions that covers. If they must be all-or-nothing, the
+  fix is the repo method taking the audit event into its own transaction (as `transition` takes `outbox`), not a
+  unit of work (ADR 21: one transition, one transaction).
 - **Design review, 2026-11-19** (`docs/DESIGN_REVIEW_2026-11-19.md`, for later), in its suggested order:
   1. Now: the background jobs (reviewed item 5): the code audit's billing fix above (done 2026-11-21), and an alert
      when housekeeping hasn't completed a run for a few hours (not only its pod down).

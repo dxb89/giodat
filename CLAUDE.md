@@ -289,6 +289,11 @@ the answer to "Rulings" below.
 - **One owner per shared value:** a value two services must agree on is defined once and checked
   (`test_deploy_config.py`); a rule Python and TypeScript both hold is kept in both and checked (`test_ts_sync.py`).
   Add a new pair to those tests.
+- **Production practice, not demo code:** write and design as experienced teams do in production, sized to this
+  project's stated load (README) rather than the largest company's. For a design choice or a familiar pattern (SQL,
+  migrations, retries, auth, deploys), say in one line what that common practice is; where this repo does otherwise,
+  say why (a Ruling, the load, a `shortcut:` comment naming its limit and when to upgrade). Reviews check the same
+  thing. Where common practice and a Ruling here disagree, the Ruling stands, or ask the user.
 - **Installed skills** (ponytail, tdd, karpathy-guidelines, codebase-design, ...) apply where this file is silent;
   where they differ, this file wins. The deliberate duplications above and the Rulings below are decisions, not
   findings (a test fake is a second adapter, so a port with one real implementation can be a real seam); proof is a
