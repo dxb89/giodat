@@ -638,19 +638,22 @@ class PostgresRepo:
             out.append(Tenant(**d))
         return out
 
-    _STATS_SQL = """
-        SELECT
+    # A tenant's live files, live versions and active users: the dashboard's stats and the usage snapshot count them
+    # the same way (one rule for "live")
+    _LIVE_COUNTS: LiteralString = """
           (SELECT count(*) FROM files f WHERE f.tenant_id = t.tenant_id AND f.deleted_at IS NULL),
           (SELECT count(*) FROM file_versions v JOIN files f ON f.file_id = v.file_id
-            WHERE f.tenant_id = t.tenant_id AND f.deleted_at IS NULL AND v.status <> ALL(%s)),
-          (SELECT count(*) FROM users u WHERE u.tenant_id = t.tenant_id AND u.status = 'active'),
+            WHERE f.tenant_id = t.tenant_id AND f.deleted_at IS NULL AND v.status <> ALL(%(dead)s)),
+          (SELECT count(*) FROM users u WHERE u.tenant_id = t.tenant_id AND u.status = 'active')"""
+
+    _STATS_SQL: LiteralString = "SELECT" + _LIVE_COUNTS + """,
           (SELECT count(*) FROM users u WHERE u.tenant_id = t.tenant_id AND u.status = 'deactivated'),
           t.used_bytes
-        FROM tenants t WHERE t.tenant_id = %s"""
+        FROM tenants t WHERE t.tenant_id = %(tenant_id)s"""
 
     def tenant_stats(self, tenant_id: str) -> dict:
         with self.read_pool.connection() as conn:
-            row = conn.execute(_q(self._STATS_SQL), (_DEAD, tenant_id)).fetchone()
+            row = conn.execute(self._STATS_SQL, {"dead": _DEAD, "tenant_id": tenant_id}).fetchone()
         keys = ("files", "versions", "users_active", "users_deactivated", "storage_bytes")
         return dict(zip(keys, (int(x) for x in row), strict=True)) if row else dict.fromkeys(keys, 0)
 
@@ -673,11 +676,7 @@ class PostgresRepo:
         SELECT t.tenant_id, %(day)s::date,
           COALESCE(c.uploads, 0), COALESCE(c.downloads, 0), COALESCE(c.searches, 0), COALESCE(c.asks, 0),
           COALESCE(c.llm_tokens, 0),
-          t.used_bytes,
-          (SELECT count(*) FROM files f WHERE f.tenant_id = t.tenant_id AND f.deleted_at IS NULL),
-          (SELECT count(*) FROM file_versions v JOIN files f ON f.file_id = v.file_id
-            WHERE f.tenant_id = t.tenant_id AND f.deleted_at IS NULL AND v.status <> ALL(%(dead)s)),
-          (SELECT count(*) FROM users u WHERE u.tenant_id = t.tenant_id AND u.status = 'active')
+          t.used_bytes,""" + _LIVE_COUNTS + """
         FROM tenants t LEFT JOIN counts c ON c.tenant_id = t.tenant_id
         WHERE t.created_at < %(end)s
         ON CONFLICT (tenant_id, day) DO UPDATE SET
