@@ -392,11 +392,12 @@ version); there is no "unlimited" value.
   5. The last env reads into `Settings` (speculative, small): `OCR`, `ES_REFRESH` (`bootstrap.py`), `LOG_LEVEL`,
      `LOG_FORMAT`, `METRICS_PORT` (`__main__.py`); unchecked whether `test_docs.py` already sees them.
 - **Code audit, 2026-11-19 (`ponytail-audit`, for later; read, nothing run):**
-  1. **Billing (fix first):** a UTC day with no housekeeping run is billed as zero storage. The next day's re-roll of
-     yesterday (`UsageService.rollup`, `snapshot=False`) inserts its row with `storage_bytes` at the column default, 0
-     (`migrations/006`), so `storage_gb_months` counts 0 instead of carrying the day before, and the close freezes it.
-     Fix: always insert the live snapshot values, overwrite them only when `snapshot=True` (`postgres.py`
-     `rollup_usage`, its memory twin); test: a rollup on D+1 with none on D keeps D's storage at `used_bytes`.
+  1. **Billing:** fixed 2026-11-21 (a new row gets the live snapshot, in both repos). Was: a UTC day with no
+     housekeeping run is billed as zero storage. The next day's re-roll of yesterday (`UsageService.rollup`,
+     `snapshot=False`) inserts its row with `storage_bytes` at the column default, 0 (`migrations/006`), so
+     `storage_gb_months` counts 0 instead of carrying the day before, and the close freezes it. Fix: always insert
+     the live snapshot values, overwrite them only when `snapshot=True` (`postgres.py` `rollup_usage`, its memory
+     twin); test: a rollup on D+1 with none on D keeps D's storage at `used_bytes`.
   2. The memory repo accepts update fields Postgres refuses (architecture candidate 1 above; invariants 6, 9).
   3. `kind-e2e.sh`, `kind-load-ingest.sh`, `kind-load-probe.sh` export an empty JWT secret when OpenBao is sealed (a
      wall of 401s): copy `kind-upgrade-drill.sh`'s guard (or architecture candidate 3).
@@ -415,8 +416,8 @@ version); there is no "unlimited" value.
   3. A job failing every run shows only in the logs (billing alone has an alert): a failed-jobs counter labelled by
      job and an alert on it (with the design review's "housekeeping hasn't completed a run" below).
 - **Design review, 2026-11-19** (`docs/DESIGN_REVIEW_2026-11-19.md`, for later), in its suggested order:
-  1. Now: the background jobs (reviewed item 5): the code audit's billing fix above, and an alert when housekeeping
-     hasn't completed a run for a few hours (not only its pod down).
+  1. Now: the background jobs (reviewed item 5): the code audit's billing fix above (done 2026-11-21), and an alert
+     when housekeeping hasn't completed a run for a few hours (not only its pod down).
   2. Before outside customers: a tenant-isolation test over every tenant-scoped repository method (item 1; row-level
      security later if wanted), and decide production's target so compose and kind stop being two copies (item 4).
   3. Before connectors or bulk import: pipeline fairness (item 2): more partitions, then a per-tenant in-flight cap

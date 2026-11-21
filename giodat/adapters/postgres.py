@@ -662,23 +662,26 @@ class PostgresRepo:
         exprs.append("COALESCE(sum((details->>'tokens')::bigint) FILTER (WHERE action = %s), 0) AS llm_tokens")
         counters = (f"counts AS (SELECT tenant_id, {', '.join(exprs)} FROM audit_events "
                     "WHERE created_at >= %s AND created_at < %s GROUP BY tenant_id)")
-        snap_cols = snap_vals = snap_set = ""
-        if snapshot:
-            snap_cols = ", storage_bytes, files, versions, users"
-            snap_vals = """, t.used_bytes,
+        # a new row always gets the live snapshot (taken now, the closest we have: a day nobody rolled up isn't billed
+        # as zero storage); an existing row's is overwritten only by a snapshot run. Only tenants that existed before
+        # the day ended get a row: the days before a tenant existed count as zero (ADR 53)
+        snap_cols = ", storage_bytes, files, versions, users"
+        snap_vals = """, t.used_bytes,
               (SELECT count(*) FROM files f WHERE f.tenant_id = t.tenant_id AND f.deleted_at IS NULL),
               (SELECT count(*) FROM file_versions v JOIN files f ON f.file_id = v.file_id
                 WHERE f.tenant_id = t.tenant_id AND f.deleted_at IS NULL AND v.status <> ALL(%s)),
               (SELECT count(*) FROM users u WHERE u.tenant_id = t.tenant_id AND u.status = 'active')"""
+        snap_set = ""
+        if snapshot:
             snap_set = (", storage_bytes = EXCLUDED.storage_bytes, files = EXCLUDED.files, "
                         "versions = EXCLUDED.versions, users = EXCLUDED.users")
         sql = f"""WITH {counters}
             INSERT INTO tenant_usage_daily (tenant_id, day, {', '.join(COUNTERS)}{snap_cols})
             SELECT t.tenant_id, %s::date, {', '.join(f"COALESCE(c.{k}, 0)" for k in COUNTERS)}{snap_vals}
-            FROM tenants t LEFT JOIN counts c ON c.tenant_id = t.tenant_id
+            FROM tenants t LEFT JOIN counts c ON c.tenant_id = t.tenant_id WHERE t.created_at < %s
             ON CONFLICT (tenant_id, day) DO UPDATE SET
               {', '.join(f"{k} = EXCLUDED.{k}" for k in COUNTERS)}{snap_set}"""
-        params = [*actions.values(), LLM_TOKENS_ACTION, start, end, day.isoformat()] + ([_DEAD] if snapshot else [])
+        params = [*actions.values(), LLM_TOKENS_ACTION, start, end, day.isoformat(), _DEAD, end]
         with self.pool.connection() as conn, conn.transaction():
             cur = conn.execute(_q(sql), params)
             n = cur.rowcount

@@ -296,16 +296,22 @@ class MemoryRepo:
                         c[ACTION_COUNTERS[e.action]] += 1
                     if e.action == LLM_TOKENS_ACTION:
                         c["llm_tokens"] += int(e.details.get("tokens", 0) or 0)
-            for tid in self.tenants:
-                row = self.usage.get((tid, key_day)) or UsageDay(tenant_id=tid, day=key_day)
+            rows = 0
+            for tid, tenant in self.tenants.items():
+                if tenant.created_at >= end:  # as Postgres: no row for a day before the tenant existed
+                    continue
+                row = self.usage.get((tid, key_day))
+                new = row is None
+                row = row or UsageDay(tenant_id=tid, day=key_day)
                 for k, v in counts.get(tid, {k: 0 for k in COUNTERS}).items():
                     setattr(row, k, v)
-                if snapshot:
+                if snapshot or new:  # as Postgres: a new row gets the live snapshot, an existing one keeps its own
                     stats = self.tenant_stats(tid)
                     row.storage_bytes, row.files, row.versions = \
                         stats["storage_bytes"], stats["files"], stats["versions"]
                     row.users = stats["users_active"]
                 self.usage[(tid, key_day)] = row
+                rows += 1
             # billing's AI meters (per model, input and output apart) and seats, as the Postgres rollup
             for key in [k for k in self.ai_tokens if k[1] == key_day]:
                 del self.ai_tokens[key]
@@ -322,7 +328,7 @@ class MemoryRepo:
                         e.actor_id in self.erased_seat or acct.purge_requested_at is None):
                     seat = self.erased_seat.get(e.actor_id, (e.actor_id, ""))[0]
                     self.seats.setdefault((e.tenant_id, day.strftime("%Y-%m")), set()).add(seat)
-            return len(self.tenants)
+            return rows
 
     # ---------------------------------------------------------------- billing
     def tenant_ids_created_before(self, before: float) -> list[str]:

@@ -1,6 +1,6 @@
 """Tenant-admin / platform-operator services and daily usage rollups."""
 import time
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 from helpers import drain, upload
@@ -152,7 +152,7 @@ def test_snapshots_carry_forward_and_counters_dont():
     from giodat.adapters.memory import MemoryRepo
     from giodat.domain import AuditEvent, Tenant
     repo = MemoryRepo()
-    repo.create_tenant(Tenant("acme", quota_bytes=100))
+    repo.create_tenant(Tenant("acme", quota_bytes=100, created_at=0))
     d0 = date(2026, 10, 1)
     clock = [day_bounds(d0)[0] + 3600]
     svc = UsageService(repo, clock=lambda: clock[0])
@@ -165,11 +165,44 @@ def test_snapshots_carry_forward_and_counters_dont():
     assert [p["searches"] for p in s["points"]] == [1, 0, 0, 0]
 
 
+def test_rerolling_a_day_that_has_no_row_records_the_live_snapshot_not_zero(c):
+    # a UTC day without a housekeeping run gets its row from the next day's re-roll of yesterday; zero storage there
+    # would be billed (the close freezes it)
+    idents(c)
+    upload(c, ALICE, "a.txt", b"storage that must be billed")
+    day = c.usage.today()
+    c.repo.rollup_usage(day, snapshot=False)
+    row = c.repo.list_usage("acme", day.isoformat(), day.isoformat())[0]
+    assert row.storage_bytes == c.repo.reserved_bytes("acme") > 0
+    assert (row.files, row.versions, row.users) == (1, 1, 3)
+
+
+def test_rerolling_a_day_keeps_the_snapshot_it_already_has(c):
+    idents(c)
+    upload(c, ALICE, "a.txt", b"first")
+    day = c.usage.today()
+    c.repo.rollup_usage(day, snapshot=True)
+    before = c.repo.reserved_bytes("acme")
+    upload(c, ALICE, "b.txt", b"after the day's snapshot")
+    c.repo.rollup_usage(day, snapshot=False)
+    row = c.repo.list_usage("acme", day.isoformat(), day.isoformat())[0]
+    assert (row.storage_bytes, row.files) == (before, 1)
+
+
+def test_no_usage_row_for_a_day_before_the_tenant_existed(c):
+    # ADR 53: those days count as zero; a row there would carry today's storage into a day (or month) it never had
+    idents(c)
+    upload(c, ALICE, "a.txt", b"created today")
+    before = c.usage.today() - timedelta(days=1)
+    assert c.repo.rollup_usage(before, snapshot=False) == 0
+    assert c.repo.list_usage("acme", before.isoformat(), before.isoformat()) == []
+
+
 def test_late_events_picked_up_by_rerolling_yesterday():
     from giodat.adapters.memory import MemoryRepo
     from giodat.domain import AuditEvent, Tenant
     repo = MemoryRepo()
-    repo.create_tenant(Tenant("acme", quota_bytes=100))
+    repo.create_tenant(Tenant("acme", quota_bytes=100, created_at=0))
     day1 = date(2026, 10, 1)
     clock = [day_bounds(day1)[1] - 60]  # 23:59 on day 1
     svc = UsageService(repo, clock=lambda: clock[0])
@@ -208,7 +241,7 @@ def test_both_repositories_count_audit_actions_by_the_one_rule(c):
     # the Postgres rollup builds its SQL from it, the memory repo reads it directly
     from giodat.domain import ACTION_COUNTERS, COUNTERS, LLM_TOKENS_ACTION, AuditEvent, Tenant
     if c.repo.get_tenant("rule") is None:
-        c.repo.create_tenant(Tenant("rule", quota_bytes=100))
+        c.repo.create_tenant(Tenant("rule", quota_bytes=100, created_at=0))
     day = date(2026, 10, 1)
     at = day_bounds(day)[0] + 60
     for action in ACTION_COUNTERS:
