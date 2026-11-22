@@ -224,6 +224,8 @@ class MemoryRepo:
         self.status_changed: dict[tuple[str, int], float] = {}
         # (file_id, version) -> when its bytes were in storage (Postgres: file_versions.uploaded_at, ADR 62)
         self.uploaded_at: dict[tuple[str, int], float] = {}
+        # (file_id, version) -> when it went from live to dead (Postgres: file_versions.ended_at, ADR 62)
+        self.ended_at: dict[tuple[str, int], float] = {}
 
     def ping(self, timeout: float) -> None:
         if getattr(self, "down", False):  # tests flip this to simulate an outage
@@ -292,10 +294,17 @@ class MemoryRepo:
             for r in rows:  # as Postgres: lowered to the bytes held at the day's end, never raised
                 end = day_bounds(date.fromisoformat(r.day))[1]
                 held = sum(v.size for (f, n), v in self.versions.items()
-                           if self.heads[f]["tenant_id"] == r.tenant_id and v.status not in DEAD
-                           and v.status != FileStatus.PENDING and self.uploaded_at.get((f, n), v.updated_at) < end)
+                           if self.heads[f]["tenant_id"] == r.tenant_id and self._held_at(f, n, v, end))
                 r.storage_bytes = min(r.storage_bytes, held)
             return len(rows)
+
+    def _held_at(self, f: str, n: int, v: FileRecord, end: float) -> bool:
+        # as Postgres's _SETTLE_SQL: bytes arrived before `end` and not ended by then
+        live = v.status not in DEAD and v.status != FileStatus.PENDING
+        arrived = self.uploaded_at.get((f, n), v.updated_at if live else None)
+        ended = self.ended_at.get((f, n))
+        return arrived is not None and arrived < end and (
+            v.status not in DEAD or (ended is not None and ended >= end))
 
     def rollup_usage(self, day: date, snapshot: bool) -> int:
         start, end = day_bounds(day)
@@ -623,6 +632,7 @@ class MemoryRepo:
                 self.uploaded_at[(v.file_id, v.version)] = fields.get("updated_at", time.time())
             if v.status not in DEAD and to_status in DEAD:
                 self._release(v)
+                self.ended_at[(v.file_id, v.version)] = fields.get("updated_at", time.time())
             v.status = to_status
             for k, val in fields.items():
                 setattr(v, k, val)
@@ -643,12 +653,14 @@ class MemoryRepo:
             head["deleted"] = True
             for (f, _), v in self.versions.items():
                 if f == file_id and v.status != FileStatus.DELETED:
+                    now = time.time()
                     if v.status not in DEAD:
                         self._release(v)
+                        self.ended_at[(f, v.version)] = now
                     v.status = FileStatus.DELETED
                     v.reason = reason or v.reason
                     v.reason_code = reason_code
-                    v.updated_at = time.time()
+                    v.updated_at = now
             for m in outbox:
                 self._push(m)
         metrics.FILE_TRANSITIONS.inc(to=FileStatus.DELETED.value)

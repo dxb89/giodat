@@ -369,8 +369,8 @@ The API surfaces:
 - **Counters from the audit log:** uploads, downloads, searches, questions, LLM tokens.
 - The housekeeping worker re-rolls today and yesterday every run, so it's idempotent and late events still count.
   Re-rolling yesterday keeps its snapshots and lowers its storage to the bytes held at the day's end: versions whose
-  bytes had arrived by then (migration `020`: `uploaded_at`) and that are still live; the close does the same for the
-  whole month first. A day that has no row yet (no run that day) gets storage 0 and the live files, versions and
+  bytes had arrived by then and that hadn't ended by then (migrations `020` and `021`: `uploaded_at`, `ended_at`); the
+  close does the same for the whole month first. A day that has no row yet (no run that day) gets storage 0 and the live files, versions and
   users. Billed storage is never more than a day held (ADR 62). A day before the tenant existed gets no row.
 - Series are zero-filled, and snapshot values carry forward over days without a rollup.
 - **For billing** (ADR 53): the AI tokens per day and model, input and output apart (`tenant_usage_tokens`, migration `016`: an ask records both and its model, a degraded answer none), and each billing period's **seats**, the tenant's own users who acted at least once (`tenant_seats`; never `system` or an operator acting in the tenant).

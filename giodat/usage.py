@@ -4,7 +4,7 @@
 - snapshots (storage_bytes, files, versions, users): taken when the day is
   rolled up "live", i.e. today's row is refreshed on every housekeeping run and
   freezes at the last run of the day. The next day's re-roll lowers its storage
-  to the bytes held at the day's end (arrived, still live), and gives a day with
+  to the bytes held at the day's end (arrived, not yet ended), and gives a day with
   no run storage 0: billing never counts bytes a day didn't hold (ADR 62);
 - counters (uploads, downloads, searches, asks, llm_tokens): counted from the
   audit log, so re-running a rollup is idempotent and late events are picked up
@@ -64,7 +64,7 @@ class UsageService:
         today = self.today()
         yesterday = today - timedelta(days=1)
         n = self.repo.rollup_usage(yesterday, snapshot=False)
-        self.repo.settle_storage(yesterday, yesterday)
+        self.settle(yesterday, yesterday)
         n += self.repo.rollup_usage(today, snapshot=True)
         return n
 

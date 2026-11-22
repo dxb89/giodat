@@ -232,7 +232,8 @@ class AdminRepo(Protocol):
         ...
     def settle_storage(self, since: date, until: date) -> int:
         """Lower each row's storage_bytes in since..until (inclusive) to the bytes its tenant held at the day's end:
-        versions whose bytes arrived before it and that are still live. Never raises one, never adds a row (ADR 62).
+        versions whose bytes arrived before it and that hadn't ended by then. Never raises one, never adds a row
+        (ADR 62).
         Returns the rows looked at."""
         ...
     def list_ai_tokens(self, tenant_id: str, since: str, until: str) -> dict[str, tuple[int, int]]:

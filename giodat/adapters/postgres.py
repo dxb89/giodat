@@ -289,6 +289,8 @@ class PostgresRepo:
                     fields["status_changed_at"] = fields["updated_at"]
                 if old_status == FileStatus.PENDING and to_status not in DEAD and to_status != old_status:
                     fields["uploaded_at"] = fields["updated_at"]   # its bytes are in storage (ADR 62)
+                if old_status not in DEAD and to_status in DEAD:
+                    fields["ended_at"] = fields["updated_at"]      # held until now (ADR 62)
                 sets = ", ".join(["status = %s"] + [f"{k} = %s" for k in fields])
                 conn.execute(_q(f"UPDATE file_versions SET {sets} WHERE file_id = %s AND version = %s"),
                              [to_status.value, *fields.values(), file_id, ver])
@@ -316,8 +318,10 @@ class PostgresRepo:
                 assert live is not None  # an aggregate: always one row
                 self._release(conn, head[0], int(live[0]))
                 conn.execute("UPDATE file_versions SET status = 'deleted', updated_at = %s, reason_code = %s, "
-                             "reason = COALESCE(NULLIF(%s, ''), reason) WHERE file_id = %s AND status <> 'deleted'",
-                             (now, reason_code, reason, file_id))
+                             "reason = COALESCE(NULLIF(%s, ''), reason), "
+                             "ended_at = CASE WHEN status <> ALL(%s) THEN %s ELSE ended_at END "
+                             "WHERE file_id = %s AND status <> 'deleted'",
+                             (now, reason_code, reason, _DEAD, now, file_id))
                 self._insert_outbox(conn, outbox)
         metrics.FILE_TRANSITIONS.inc(to=FileStatus.DELETED.value)
         return True
@@ -721,27 +725,27 @@ class PostgresRepo:
                 (day.strftime("%Y-%m"), start, end))
         return n
 
-    # The bytes a tenant held at the end of a finished day, as a lower bound (ADR 62): versions whose bytes arrived
-    # before then and that are still live now (a dead version never comes back; a pending one is a reservation, not
-    # bytes). Close it with the day's end as epoch seconds and `)`. Needs the outer `t.tenant_id` and the `not_held`
-    # parameter (_NOT_HELD). One correlated sum per tenant and day: fine at this load, the index on
-    # files (tenant_id, status) serves the join; a running total per version event is the upgrade.
-    _HELD_BYTES: LiteralString = """
-            (SELECT COALESCE(sum(v.size), 0) FROM file_versions v JOIN files f ON f.file_id = v.file_id
-              WHERE f.tenant_id = t.tenant_id AND v.status <> ALL(%(not_held)s)
-                AND COALESCE(v.uploaded_at, v.updated_at) < """
-
     # Lowers each row of the days to what the tenant held at the day's end, never raises it (ADR 62): the hourly
-    # snapshot can hold bytes deleted after it, and reservations whose bytes never came. Rows only: a day without one
+    # snapshot can hold bytes deleted after it, and reservations whose bytes never came. Held: a version whose bytes
+    # arrived before the day ended (uploaded_at; older live rows: updated_at, never earlier than the arrival) and
+    # that hadn't ended by then (ended_at; a dead version without one never counts). Rows only: a day without one
     # stays without. The day's end: UTC midnight after it, as epoch seconds (domain.day_bounds).
+    # shortcut: one correlated sum per row, fine at this load (files (tenant_id, status) serves the join); a daily
+    # total kept per version event is the upgrade when tenants hold many versions.
     _SETTLE_SQL: LiteralString = """
-        UPDATE tenant_usage_daily t SET storage_bytes = LEAST(t.storage_bytes,""" + _HELD_BYTES + """
-          extract(epoch FROM (t.day + 1)::timestamp AT TIME ZONE 'UTC')))
+        UPDATE tenant_usage_daily t SET storage_bytes = LEAST(t.storage_bytes, (
+          SELECT COALESCE(sum(v.size), 0) FROM file_versions v JOIN files f ON f.file_id = v.file_id
+          WHERE f.tenant_id = t.tenant_id
+            AND COALESCE(v.uploaded_at, CASE WHEN v.status <> ALL(%(not_held)s) THEN v.updated_at END)
+                < extract(epoch FROM (t.day + 1)::timestamp AT TIME ZONE 'UTC')
+            AND (v.status <> ALL(%(dead)s)
+                 OR v.ended_at >= extract(epoch FROM (t.day + 1)::timestamp AT TIME ZONE 'UTC'))))
         WHERE t.day >= %(since)s AND t.day <= %(until)s"""
 
     def settle_storage(self, since: date, until: date) -> int:
         with self.pool.connection() as conn:
-            return conn.execute(self._SETTLE_SQL, {"not_held": _NOT_HELD, "since": since, "until": until}).rowcount
+            return conn.execute(self._SETTLE_SQL, {"not_held": _NOT_HELD, "dead": _DEAD, "since": since,
+                                                   "until": until}).rowcount
 
     # ================================================================ billing
     def tenant_ids_created_before(self, before: float) -> list[str]:

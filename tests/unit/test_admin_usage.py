@@ -212,6 +212,35 @@ def test_settling_counts_only_bytes_that_had_arrived_by_the_days_end(c):
     assert row.storage_bytes == len(b"arrived")
 
 
+def test_bytes_deleted_after_a_day_are_still_billed_for_it(c):
+    # what a day held at its end: deleting later (before the close, say) doesn't erase the days it was kept
+    from giodat.domain import FileStatus, Tenant
+    c.repo.create_tenant(Tenant("acme", quota_bytes=10**9, created_at=0))
+    idents(c)
+    yesterday = c.usage.today() - timedelta(days=1)
+    clock = c.finalizer.clock
+    c.finalizer.clock = lambda: clock() - 86400   # their bytes arrived yesterday
+    deleted = upload(c, ALICE, "d.txt", b"file deleted today")["file_id"]
+    failed = upload(c, ALICE, "f.txt", b"version ended today")["file_id"]
+    c.repo.rollup_usage(yesterday, snapshot=True)
+    c.uploads.delete(ALICE, deleted)
+    c.repo.transition(failed, [FileStatus.UPLOADED], FileStatus.FAILED, version=1, updated_at=time.time())
+    c.repo.settle_storage(yesterday, yesterday)
+    row = c.repo.list_usage("acme", yesterday.isoformat(), yesterday.isoformat())[0]
+    assert row.storage_bytes == len(b"file deleted today") + len(b"version ended today")
+
+
+def test_settling_never_raises_a_days_storage(c):
+    # bytes that came after the day's last snapshot stay out: settling only ever lowers (ADR 62)
+    idents(c)
+    upload(c, ALICE, "a.txt", b"in the snapshot")
+    day = c.usage.today()
+    c.repo.rollup_usage(day, snapshot=True)
+    upload(c, ALICE, "b.txt", b"after the last run, before midnight")
+    c.repo.settle_storage(day, day)
+    assert c.repo.list_usage("acme", day.isoformat(), day.isoformat())[0].storage_bytes == len(b"in the snapshot")
+
+
 def test_no_usage_row_for_a_day_before_the_tenant_existed(c):
     # ADR 53: those days count as zero; a row there would carry today's storage into a day (or month) it never had
     idents(c)

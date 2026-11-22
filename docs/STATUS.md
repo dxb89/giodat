@@ -414,7 +414,8 @@ version); there is no "unlimited" value.
      for a tenant that existed; 287 zero rows were days before their tenant existed, which the fix stops writing; no
      billing period closed yet). Changed 2026-11-22 (ADR 62, never overbill): a day no run recorded gets storage 0,
      and billing counts a day without a row as zero instead of carrying the day before; the next day's re-roll and
-     the close lower a day's storage to the bytes held at its end (arrived by then: migration 020, and still live).
+     the close lower a day's storage to the bytes held at its end (arrived and not yet ended by then: migrations
+     020 and 021); the monthly figure rounds down.
   2. The memory repo accepts update fields Postgres refuses (architecture candidate 1 above; invariants 6, 9).
   3. `kind-e2e.sh`, `kind-load-ingest.sh`, `kind-load-probe.sh` export an empty JWT secret when OpenBao is sealed (a
      wall of 401s): copy `kind-upgrade-drill.sh`'s guard (or architecture candidate 3).

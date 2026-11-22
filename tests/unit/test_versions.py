@@ -1,4 +1,6 @@
 """Versioning + editor role."""
+import time
+
 import pytest
 from helpers import drain, init_body, upload
 
@@ -190,6 +192,27 @@ def test_restore_reindexes_without_rescanning(c):
     assert c.repo.get(fid).current_version == 3
     with pytest.raises(Conflict):
         c.uploads.restore(ALICE, fid, 3)  # already current
+
+
+def test_a_restore_is_billed_from_when_its_copy_finished(c):
+    # its bytes exist once copied: a copy that ends after midnight isn't billed for the day before (ADR 62)
+    fid = setup_file(c)
+    put_version(c, ALICE, fid, V2)
+    drain(c)
+    day = c.usage.today()
+    held = c.repo.reserved_bytes(ALICE.tenant_id)
+    now = [time.time()]
+    c.uploads.clock = lambda: now[0]
+    copy = c.uploads.store.copy
+
+    def copy_past_midnight(*args):
+        copy(*args)
+        now[0] += 86400
+    c.uploads.store.copy = copy_past_midnight
+    c.uploads.restore(BOB, fid, 1)
+    c.repo.rollup_usage(day, snapshot=True)
+    c.repo.settle_storage(day, day)
+    assert c.repo.list_usage(ALICE.tenant_id, day.isoformat(), day.isoformat())[0].storage_bytes == held
 
 
 def test_delete_version_and_file(c):

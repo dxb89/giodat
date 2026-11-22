@@ -499,7 +499,7 @@ class UploadService:
         self.store.copy(self.s.clean_bucket, src.artifact_key, self.s.clean_bucket, rec.artifact_key)
         msg = stage_message(self.s.topics.extracted, file_id, rec.version)
         self.repo.transition(file_id, [FileStatus.PENDING], FileStatus.EXTRACTED, outbox=[msg],
-                             version=rec.version, updated_at=now)
+                             version=rec.version, updated_at=self.clock())   # copied: its bytes exist from now
         self._audit(user, "version.restore", file_id, version=rec.version, restored_from=version)
         return self._public(self._reload(file_id, rec.version))
 

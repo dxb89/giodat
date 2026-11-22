@@ -66,7 +66,7 @@ not on the days they were decided.
 | 50 | [Which links on the kind lab are encrypted, and which are not](0050-which-links-on-the-kind-lab-are-encrypted-and-which-are-not.md) | 2026-11-12 | Accepted |
 | 51 | [Postgres backups outside the cluster](0051-postgres-backups-outside-the-cluster.md) | 2026-11-12 | Accepted |
 | 52 | [Migrations serialised across the cluster](0052-migrations-serialised-across-the-cluster.md) | 2026-11-12 | Accepted |
-| 53 | [Usage metering for billing: the plan](0053-usage-metering-for-billing-the-plan.md) | 2026-11-12 | Accepted; built 2026-11-12 (STATUS); storage for missed days and the last hour amended by ADR 62 |
+| 53 | [Usage metering for billing: the plan](0053-usage-metering-for-billing-the-plan.md) | 2026-11-12 | Accepted; built 2026-11-12 (STATUS); billed storage (missed days, bytes held at a day's end, rounding) amended by ADR 62 |
 | 54 | [Monitoring on kind: kube-prometheus-stack, compose's rules](0054-monitoring-on-kind-kube-prometheus-stack-compose-s-rules.md) | 2026-11-12 | Accepted |
 | 55 | [Ask on kind: an outside model service, like Claude's API](0055-ask-on-kind-an-outside-model-service-like-claude-s-api.md) | 2026-11-12 | Accepted |
 | 56 | [Kind is the dev stack, compose the second](0056-kind-is-the-dev-stack-compose-the-second.md) | 2026-11-12 | Accepted; `kind-up` deploys through Argo CD since 58; kind has SSO since 57 |

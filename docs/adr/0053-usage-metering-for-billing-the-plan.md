@@ -1,7 +1,7 @@
 # 53. Usage metering for billing: the plan
 
 - Date: 2026-11-12
-- Status: Accepted; built 2026-11-12 (STATUS); storage for missed days and the last hour amended by ADR 62
+- Status: Accepted; built 2026-11-12 (STATUS); billed storage (missed days, bytes held at a day's end, rounding) amended by ADR 62
 
 Settled with the user in a grilling session; not built yet (STATUS). Terms: GLOSSARY "Billing".
 - **Giodat meters, a billing provider prices and invoices.** Giodat is the source of truth for what was used, never
