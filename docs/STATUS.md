@@ -436,6 +436,24 @@ version); there is no "unlimited" value.
   (counted in `AUDIT_ERRORS`, logged). First: list which actions that covers. If they must be all-or-nothing, the
   fix is the repo method taking the audit event into its own transaction (as `transition` takes `outbox`), not a
   unit of work (ADR 21: one transition, one transaction).
+- **Audit retention against common practice (reviewed 2026-11-22; read, not verified).** The pruning itself is the
+  usual approach: ~13 months (`AUDIT_RETENTION_S`), monthly partitions dropped whole (ADR 46), append-only (trigger
+  plus no `UPDATE` grant), batched purge in housekeeping.
+  1. **Soon (security classes 16, 17):** the app role has plain `DELETE` on `audit_events`
+     (`migrations/013_audit_partitions.sql:135`), so a compromised API or worker could delete any audit row,
+     today's included. Fix: revoke `DELETE` from `giodat_app`; purge only through a `SECURITY DEFINER` function that
+     refuses rows younger than the retention (as the partition drop already does). First reproduce: delete a fresh
+     audit row as `giodat_app`.
+
+  Before outside customers, or when a contract asks:
+  2. Archive a month to write-once storage (an S3 bucket with Object Lock, a cold storage class) before dropping it,
+     kept longer than the hot table (e.g. PCI DSS: 12 months, 3 readily available).
+  3. Legal hold: pause deletion for one tenant during an investigation or a lawsuit (also under "Ideas").
+  4. Retention per tenant (contracts fix their own).
+  5. Audit log export or streaming to the customer's tools (S3, Splunk, Datadog); today only `GET /v1/audit`.
+
+  Unchecked: how a user purge treats their audit rows under GDPR erasure (`actor_id` kept or pseudonymised, as
+  billing seats are).
 - **Design review, 2026-11-19** (`docs/DESIGN_REVIEW_2026-11-19.md`, for later), in its suggested order:
   1. Now: the background jobs (reviewed item 5): the code audit's billing fix above (done 2026-11-21), and an alert
      when housekeeping hasn't completed a run for a few hours (not only its pod down).
