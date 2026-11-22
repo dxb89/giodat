@@ -433,6 +433,20 @@ version); there is no "unlimited" value.
      `keep_versions` waits days for its quota back. Raise or loop only if that happens.
   3. A job failing every run shows only in the logs (billing alone has an alert): a failed-jobs counter labelled by
      job and an alert on it (with the design review's "housekeeping hasn't completed a run" below).
+- **Usage rollup and billed-storage settling at scale (measured 2026-11-23, synthetic data on Postgres 16):** before,
+  settling was one sum per usage row over the whole `files` table (no index covered deleted files), and the rollup
+  counted each tenant's users without an index: at kind's size (2,100 tenants, 2,200 files) the month close's
+  settling took 5.7 s, over the 5 s statement timeout; at 5,000 tenants and 3M versions the rollup took 30 s and
+  settling one day 230 s. Now settling is one pass over the versions, the live counts are grouped, `users` has an
+  index (migration 022) and both run with a 120 s timeout: at 5,000 tenants and 3M versions, rollup 3.1 s, settling
+  one day 4.2 s, a month 7.1 s. Left: both grow with the versions (one full read per run); past ~30M versions, keep a
+  per-tenant daily total as versions arrive and end (the `shortcut:` on `_SETTLE_SQL`).
+- **The migration runner can't build an index CONCURRENTLY (found 2026-11-23, for later):** a `-- migrate:
+  no-transaction` `CREATE INDEX CONCURRENTLY` deadlocks with a second runner waiting for the advisory lock (the build
+  waits for the waiter's statement, which waits for the build's lock; `test_concurrent_runs_apply_each_migration_once`
+  fails with one), though README offers it for exactly that. Migration 022 builds its small index in a transaction
+  instead. Fix when a large table needs one: wait for the lock with `pg_try_advisory_lock` in a loop (no statement
+  left waiting), and keep the concurrent-runs test with such a migration in it.
 - **Audit events outside the change's transaction (found 2026-11-22, for later; read, not verified):**
   `AuditService.record` writes the event after the change it records, in its own transaction. Data-returning reads
   fail closed (invariant 10), but an admin or sharing action whose audit write fails stays committed with no event

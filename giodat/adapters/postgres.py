@@ -43,6 +43,10 @@ _NOT_HELD = [*_DEAD, FileStatus.PENDING.value]   # billed storage: dead, or rese
 # during the rollout) gets its old updated_at as its arrival, so the days it was kept stay billed. In an UPDATE the
 # right side reads the row as it was before. ADR 62.
 _ARRIVAL_OR_OLD_UPDATE: LiteralString = "COALESCE(uploaded_at, updated_at)"
+# The daily usage rollup and the billing close's settling read every tenant: batch statements, given longer than the
+# requests' statement timeout (5 s: DB_STATEMENT_TIMEOUT_MS, or the login role's behind PgBouncer). For this
+# transaction only, so it is safe with PgBouncer's transaction pooling. They write only the usage tables.
+_BATCH_TIMEOUT: LiteralString = "SET LOCAL statement_timeout = '120s'"
 
 # (FileRecord field, SQL expression) for the version+file join
 _FIELDS = (
@@ -654,17 +658,24 @@ class PostgresRepo:
         return out
 
     # A tenant's live files and versions and its active users: the dashboard's stats and the usage snapshot count them
-    # the same way (one rule for "live"). Needs the outer query's `tenants t` and the `dead` parameter (_DEAD).
-    _LIVE_COUNTS: LiteralString = """
-          (SELECT count(*) FROM files f WHERE f.tenant_id = t.tenant_id AND f.deleted_at IS NULL),
-          (SELECT count(*) FROM file_versions v JOIN files f ON f.file_id = v.file_id
-            WHERE f.tenant_id = t.tenant_id AND f.deleted_at IS NULL AND v.status <> ALL(%(dead)s)),
-          (SELECT count(*) FROM users u WHERE u.tenant_id = t.tenant_id AND u.status = 'active')"""
+    # the same way (one rule for "live"). _LIVE_JOINS goes after the outer query's `tenants t` and needs the `dead`
+    # parameter (_DEAD); _LIVE_COUNTS selects from it. Grouped once for all tenants, not one count per tenant: the
+    # rollup counts every tenant (one per-tenant count was 9 s at 5,000 tenants and 3M versions); a query for one
+    # tenant still reads only its rows (the tenant's condition reaches the groups).
+    _LIVE_JOINS: LiteralString = """
+        LEFT JOIN (SELECT tenant_id, count(*) AS n FROM files WHERE deleted_at IS NULL GROUP BY tenant_id) lf
+          ON lf.tenant_id = t.tenant_id
+        LEFT JOIN (SELECT f.tenant_id, count(*) AS n FROM file_versions v JOIN files f ON f.file_id = v.file_id
+                   WHERE f.deleted_at IS NULL AND v.status <> ALL(%(dead)s) GROUP BY f.tenant_id) lv
+          ON lv.tenant_id = t.tenant_id
+        LEFT JOIN (SELECT tenant_id, count(*) AS n FROM users WHERE status = 'active' GROUP BY tenant_id) lu
+          ON lu.tenant_id = t.tenant_id"""
+    _LIVE_COUNTS: LiteralString = " COALESCE(lf.n, 0), COALESCE(lv.n, 0), COALESCE(lu.n, 0)"
 
     _STATS_SQL: LiteralString = "SELECT" + _LIVE_COUNTS + """,
           (SELECT count(*) FROM users u WHERE u.tenant_id = t.tenant_id AND u.status = 'deactivated'),
           t.used_bytes
-        FROM tenants t WHERE t.tenant_id = %(tenant_id)s"""
+        FROM tenants t""" + _LIVE_JOINS + " WHERE t.tenant_id = %(tenant_id)s"
 
     def tenant_stats(self, tenant_id: str) -> dict:
         with self.read_pool.connection() as conn:
@@ -693,7 +704,7 @@ class PostgresRepo:
           COALESCE(c.uploads, 0), COALESCE(c.downloads, 0), COALESCE(c.searches, 0), COALESCE(c.asks, 0),
           COALESCE(c.llm_tokens, 0),
           CASE WHEN %(snapshot)s THEN t.used_bytes ELSE 0 END,""" + _LIVE_COUNTS + """
-        FROM tenants t LEFT JOIN counts c ON c.tenant_id = t.tenant_id
+        FROM tenants t LEFT JOIN counts c ON c.tenant_id = t.tenant_id""" + _LIVE_JOINS + """
         WHERE t.created_at < %(end)s
         ON CONFLICT (tenant_id, day) DO UPDATE SET
           uploads = EXCLUDED.uploads, downloads = EXCLUDED.downloads, searches = EXCLUDED.searches,
@@ -709,6 +720,7 @@ class PostgresRepo:
         params = {**actions, "llm_action": LLM_TOKENS_ACTION, "start": start, "end": end, "day": day.isoformat(),
                   "dead": _DEAD, "snapshot": snapshot}
         with self.pool.connection() as conn, conn.transaction():
+            conn.execute(_BATCH_TIMEOUT)
             cur = conn.execute(self._ROLLUP_SQL, params)
             n = cur.rowcount
             # billing's AI meters: tokens per model, input and output apart, recounted for the day (idempotent)
@@ -737,23 +749,46 @@ class PostgresRepo:
     # snapshot can hold bytes deleted after it, and reservations whose bytes never came. Held: a version whose bytes
     # arrived before the day ended (uploaded_at; older live rows: updated_at, never earlier than the arrival) and
     # that hadn't ended by then (ended_at; a dead version without one never counts). Rows only: a day without one
-    # stays without. The day's end: UTC midnight after it, as epoch seconds (domain.day_bounds).
-    # shortcut: one correlated sum per row, fine at this load (files (tenant_id, status) serves the join); a daily
-    # total kept per version event is the upgrade when tenants hold many versions.
+    # stays without.
+    # One pass over the versions for all the days (the close settles a month): each adds its size from its arrival's
+    # UTC day and takes it off from its end's (never before its arrival's), a day holds the running sum, and what came
+    # before the first day is folded into it. Days are numbered since 1970-01-01; floor(x) / 86400 is exact, so
+    # "arrived before the day's end" and "ended at or after it" hold to the last fraction of a second (a conversion
+    # to a date or numeric could round a time just before midnight up to it).
+    # shortcut: reads every version at each call (about 4 s at 3M versions); a per-tenant daily total kept as
+    # versions arrive and end is the upgrade past that.
     _SETTLE_SQL: LiteralString = """
-        UPDATE tenant_usage_daily t SET storage_bytes = LEAST(t.storage_bytes, (
-          SELECT COALESCE(sum(v.size), 0) FROM file_versions v JOIN files f ON f.file_id = v.file_id
-          WHERE f.tenant_id = t.tenant_id
-            AND COALESCE(v.uploaded_at, CASE WHEN v.status <> ALL(%(not_held)s) THEN v.updated_at END)
-                < extract(epoch FROM (t.day + 1)::timestamp AT TIME ZONE 'UTC')
-            AND (v.status <> ALL(%(dead)s)
-                 OR v.ended_at >= extract(epoch FROM (t.day + 1)::timestamp AT TIME ZONE 'UTC'))))
-        WHERE t.day >= %(since)s AND t.day <= %(until)s"""
+        WITH counted AS (
+          SELECT f.tenant_id, v.size,
+            floor(COALESCE(v.uploaded_at, CASE WHEN v.status <> ALL(%(not_held)s) THEN v.updated_at END))::bigint
+              / 86400 AS arrived,
+            CASE WHEN v.status = ANY(%(dead)s) THEN floor(v.ended_at)::bigint / 86400 END AS ended
+          FROM file_versions v JOIN files f ON f.file_id = v.file_id
+          WHERE COALESCE(v.uploaded_at, CASE WHEN v.status <> ALL(%(not_held)s) THEN v.updated_at END) IS NOT NULL
+            AND (v.status <> ALL(%(dead)s) OR v.ended_at IS NOT NULL)),
+        deltas AS (
+          SELECT tenant_id, GREATEST(arrived, %(first)s) AS day, size AS bytes FROM counted
+          WHERE arrived <= %(last)s
+          UNION ALL
+          SELECT tenant_id, GREATEST(ended, arrived, %(first)s), -size FROM counted
+          WHERE ended IS NOT NULL AND GREATEST(ended, arrived) <= %(last)s
+          UNION ALL
+          SELECT tenant_id, day - date '1970-01-01', 0 FROM tenant_usage_daily
+          WHERE day >= %(since)s AND day <= %(until)s),
+        held AS (
+          SELECT tenant_id, day, sum(sum(bytes)) OVER (PARTITION BY tenant_id ORDER BY day) AS bytes
+          FROM deltas GROUP BY tenant_id, day)
+        UPDATE tenant_usage_daily t SET storage_bytes = LEAST(t.storage_bytes, h.bytes)
+        FROM held h WHERE h.tenant_id = t.tenant_id AND h.day = t.day - date '1970-01-01'
+          AND t.day >= %(since)s AND t.day <= %(until)s"""
 
     def settle_storage(self, since: date, until: date) -> int:
-        with self.pool.connection() as conn:
-            return conn.execute(self._SETTLE_SQL, {"not_held": _NOT_HELD, "dead": _DEAD, "since": since,
-                                                   "until": until}).rowcount
+        epoch = date(1970, 1, 1)
+        with self.pool.connection() as conn, conn.transaction():
+            conn.execute(_BATCH_TIMEOUT)
+            return conn.execute(self._SETTLE_SQL, {
+                "not_held": _NOT_HELD, "dead": _DEAD, "since": since, "until": until,
+                "first": (since - epoch).days, "last": (until - epoch).days}).rowcount
 
     # ================================================================ billing
     def tenant_ids_created_before(self, before: float) -> list[str]:

@@ -288,6 +288,88 @@ def test_settling_never_raises_a_days_storage(c):
     assert c.repo.list_usage("acme", day.isoformat(), day.isoformat())[0].storage_bytes == len(b"in the snapshot")
 
 
+def test_settling_several_days_at_once_gives_each_day_what_it_held_at_its_end(c):
+    # the close settles a whole month in one go; arrivals and ends exactly on a midnight belong to the next day
+    from giodat.domain import FileStatus, Tenant
+    c.repo.create_tenant(Tenant("acme", quota_bytes=10**9, created_at=0))
+    idents(c)
+    d1 = c.usage.today() - timedelta(days=5)
+    days = [d1 + timedelta(days=n) for n in range(4)]
+    clock = c.finalizer.clock
+
+    def arriving_at(t, name, data):
+        c.finalizer.clock = lambda: t
+        return upload(c, ALICE, name, data)["file_id"]
+
+    arriving_at(day_bounds(d1)[0] - 3600, "a.txt", b"kept all along")
+    ended = arriving_at(day_bounds(days[1])[0] + 60, "b.txt", b"arrives on day 2, ends at midnight")
+    arriving_at(day_bounds(days[2])[0], "c.txt", b"arrives at midnight, day 3")
+    c.finalizer.clock = clock
+    for d in days:
+        c.repo.rollup_usage(d, snapshot=True)   # every row: all three
+    c.repo.transition(ended, [FileStatus.UPLOADED], FileStatus.FAILED, version=1, updated_at=day_bounds(days[1])[1])
+    c.repo.settle_storage(days[0], days[-1])
+    rows = c.repo.list_usage("acme", days[0].isoformat(), days[-1].isoformat())
+    a, b, cc = len(b"kept all along"), len(b"arrives on day 2, ends at midnight"), len(b"arrives at midnight, day 3")
+    assert [r.storage_bytes for r in rows] == [a, a + b, a + cc, a + cc]
+
+
+def test_a_version_whose_end_is_stamped_before_its_arrival_is_never_counted(c):
+    # hosts' clocks apart: the end can be stamped before the arrival; it held nothing on any day, and taking it off
+    # must not lower the days before it arrived either
+    from giodat.domain import FileStatus, Tenant
+    c.repo.create_tenant(Tenant("acme", quota_bytes=10**9, created_at=0))
+    idents(c)
+    days = [c.usage.today() - timedelta(days=n) for n in (4, 3, 2)]
+    clock = c.finalizer.clock
+    c.finalizer.clock = lambda: day_bounds(days[0])[0] - 3600
+    upload(c, ALICE, "a.txt", b"kept all along")
+    c.finalizer.clock = lambda: day_bounds(days[1])[0] + 60
+    skewed = upload(c, ALICE, "s.txt", b"ended a day before it arrived")["file_id"]
+    c.finalizer.clock = clock
+    for d in days:
+        c.repo.rollup_usage(d, snapshot=True)
+    c.repo.transition(skewed, [FileStatus.UPLOADED], FileStatus.FAILED, version=1,
+                      updated_at=day_bounds(days[0])[0] + 60)
+    c.repo.settle_storage(days[0], days[-1])
+    rows = c.repo.list_usage("acme", days[0].isoformat(), days[-1].isoformat())
+    assert [r.storage_bytes for r in rows] == [len(b"kept all along")] * 3
+
+
+def test_a_live_version_from_before_migration_020_is_still_billed(c):
+    # no uploaded_at: a live version's updated_at stands for its arrival (never earlier than it)
+    from giodat.domain import Tenant
+    c.repo.create_tenant(Tenant("acme", quota_bytes=10**9, created_at=0))
+    idents(c)
+    yesterday = c.usage.today() - timedelta(days=1)
+    clock = c.finalizer.clock
+    c.finalizer.clock = lambda: clock() - 86400
+    fid = upload(c, ALICE, "old.txt", b"verified before migration 020")["file_id"]
+    c.finalizer.clock = clock
+    _as_before_migration_020(c, fid)
+    c.repo.rollup_usage(yesterday, snapshot=True)
+    c.repo.settle_storage(yesterday, yesterday)
+    row = c.repo.list_usage("acme", yesterday.isoformat(), yesterday.isoformat())[0]
+    assert row.storage_bytes == len(b"verified before migration 020")
+
+
+def test_live_counts_leave_out_deleted_files_dead_versions_and_deactivated_users(c):
+    # one rule for "live", in the dashboard's stats and the usage snapshot alike
+    from giodat.domain import FileStatus
+    i = idents(c)
+    upload(c, ALICE, "a.txt", b"live file")
+    c.uploads.delete(ALICE, upload(c, ALICE, "d.txt", b"deleted file")["file_id"])
+    failed = upload(c, ALICE, "f.txt", b"live file, its only version failed")["file_id"]
+    c.repo.transition(failed, [FileStatus.UPLOADED], FileStatus.FAILED, version=1)
+    c.tenant_admin.set_user_status(i["root"], "bob", AccountStatus.DEACTIVATED)
+    stats = c.tenant_admin.overview(i["root"])["stats"]
+    assert (stats["files"], stats["versions"], stats["users_active"], stats["users_deactivated"]) == (2, 1, 2, 1)
+    day = c.usage.today()
+    c.repo.rollup_usage(day, snapshot=True)
+    row = c.repo.list_usage("acme", day.isoformat(), day.isoformat())[0]
+    assert (row.files, row.versions, row.users) == (2, 1, 2)
+
+
 def test_no_usage_row_for_a_day_before_the_tenant_existed(c):
     # ADR 53: those days count as zero; a row there would carry today's storage into a day (or month) it never had
     idents(c)

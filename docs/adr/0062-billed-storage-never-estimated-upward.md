@@ -33,6 +33,7 @@ minutes count from the next day, and versions that ended before migration 021 ar
 they ended. The times come from the hosts' clocks (kept by NTP): a delete within seconds of midnight stamped by a
 fast clock counts for that day, one way left to bill over, by seconds' worth of a day; no clock removes it. The
 other: a restore made before this change and still not indexed has an `updated_at` from before its copy finished, so
-a copy that ran across midnight counts for that day, by as long as the copy took. Settling is one correlated sum per
-tenant and day, fine at this load (the index on files (tenant_id, status) serves it; a `shortcut:` in
-`postgres.py`); a daily total kept per version event is the upgrade.
+a copy that ran across midnight counts for that day, by as long as the copy took. Settling reads every version once
+per call, whatever the number of days (each adds its size from its arrival's day and takes it off from its end's; a
+day holds the running sum): about 4 s at 3M versions, so the rollup and the close run it with a longer statement
+timeout of their own; a daily total kept per version event is the upgrade (a `shortcut:` in `postgres.py`).
