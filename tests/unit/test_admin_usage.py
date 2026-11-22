@@ -165,7 +165,7 @@ def test_snapshots_carry_forward_and_counters_dont():
     assert [p["searches"] for p in s["points"]] == [1, 0, 0, 0]
 
 
-def test_rerolling_a_day_that_has_no_row_records_the_live_snapshot_not_zero(c):
+def test_rerolling_a_day_that_has_no_row_records_its_storage_not_zero(c):
     # a UTC day without a housekeeping run gets its row from the next day's re-roll of yesterday; zero storage there
     # would be billed (the close freezes it)
     idents(c)
@@ -177,16 +177,30 @@ def test_rerolling_a_day_that_has_no_row_records_the_live_snapshot_not_zero(c):
     assert (row.files, row.versions, row.users) == (1, 1, 3)
 
 
-def test_rerolling_a_day_keeps_the_snapshot_it_already_has(c):
+def test_rerolling_a_missed_day_never_bills_storage_uploaded_after_it_ended(c):
+    # the re-roll runs the next day: the live storage would bill that day's uploads for the day before (ADR 62)
+    from giodat.domain import Tenant
+    c.repo.create_tenant(Tenant("acme", quota_bytes=10**9, created_at=0))
     idents(c)
-    upload(c, ALICE, "a.txt", b"first")
+    upload(c, ALICE, "a.txt", b"uploaded today, after yesterday ended")
+    yesterday = c.usage.today() - timedelta(days=1)
+    c.repo.rollup_usage(yesterday, snapshot=False)
+    row = c.repo.list_usage("acme", yesterday.isoformat(), yesterday.isoformat())[0]
+    assert row.storage_bytes == 0
+
+
+def test_rerolling_a_day_drops_storage_deleted_since_its_snapshot(c):
+    # the day's snapshot is its last hourly run; what was deleted after it isn't billed for that day (ADR 62)
+    idents(c)
+    upload(c, ALICE, "a.txt", b"kept")
+    gone = upload(c, ALICE, "b.txt", b"deleted after the snapshot")["file_id"]
     day = c.usage.today()
     c.repo.rollup_usage(day, snapshot=True)
-    snapshot_bytes = c.repo.reserved_bytes("acme")
-    upload(c, ALICE, "b.txt", b"after the day's snapshot")
+    c.uploads.delete(ALICE, gone)
     c.repo.rollup_usage(day, snapshot=False)
     row = c.repo.list_usage("acme", day.isoformat(), day.isoformat())[0]
-    assert (row.storage_bytes, row.files) == (snapshot_bytes, 1)
+    assert row.storage_bytes == len(b"kept") == c.repo.reserved_bytes("acme")
+    assert row.files == 2  # not billed: the row keeps the snapshot's counts
 
 
 def test_no_usage_row_for_a_day_before_the_tenant_existed(c):

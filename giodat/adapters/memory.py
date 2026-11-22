@@ -310,6 +310,10 @@ class MemoryRepo:
                     row.storage_bytes, row.files, row.versions = \
                         stats["storage_bytes"], stats["files"], stats["versions"]
                     row.users = stats["users_active"]
+                if not snapshot:  # as Postgres: billed storage, the bytes still live of versions from before the end
+                    row.storage_bytes = sum(v.size for (f, _), v in self.versions.items()
+                                            if self.heads[f]["tenant_id"] == tid and v.status not in DEAD
+                                            and v.created_at < end)
                 self.usage[(tid, key_day)] = row
                 rows += 1
             # billing's AI meters (per model, input and output apart) and seats, as the Postgres rollup

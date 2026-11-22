@@ -4,7 +4,9 @@
 - snapshots (storage_bytes, files, versions, users): taken when the day is
   rolled up "live", i.e. today's row is refreshed on every housekeeping run and
   freezes at the last run of the day; a day with no run gets them from the next
-  day's re-roll of yesterday (the closest value there is);
+  day's re-roll of yesterday. That re-roll also lowers yesterday's storage to the
+  bytes still live of versions created before it ended, so billing never counts
+  bytes a day didn't hold (ADR 62);
 - counters (uploads, downloads, searches, asks, llm_tokens): counted from the
   audit log, so re-running a rollup is idempotent and late events are picked up
   by re-rolling yesterday too.

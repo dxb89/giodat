@@ -22,15 +22,14 @@ def ts(d: str, hour: int = 12) -> float:
 def test_storage_is_the_daily_average_over_every_day_of_the_month_in_decimal_gb_months():
     # 30 days: 3 GB for the first 10 days, then 6 GB: (10*3 + 20*6) / 30 = 5
     days = {f"2026-11-{d:02d}": (3 if d <= 10 else 6) * 10**9 for d in range(1, 31)}
-    assert storage_gb_months(days, "2026-11", before=0) == Decimal("5.000")
+    assert storage_gb_months(days, "2026-11") == Decimal("5.000")
 
 
-def test_a_day_without_a_snapshot_carries_the_last_one_and_days_before_the_tenant_count_zero():
-    # nothing before the 21st (the tenant was created then); 9 GB on the 21st, no rows after: carried to the 30th
-    assert storage_gb_months({"2026-11-21": 9 * 10**9}, "2026-11", before=0) == Decimal("3.000")    # 10/30 * 9
-    # a value from before the month carries in until the first row
-    assert storage_gb_months({"2026-11-16": 0}, "2026-11", before=3 * 10**9) == Decimal("1.500")    # 15/30 * 3
-    assert storage_gb_months({}, "2026-02", before=10**9 // 3) == Decimal("0.333")                   # rounded
+def test_a_day_without_a_snapshot_counts_zero():
+    # never an estimate that could overbill (ADR 62): days before the tenant existed, and days no rollup recorded
+    assert storage_gb_months({"2026-11-21": 9 * 10**9}, "2026-11") == Decimal("0.300")               # 1/30 * 9
+    assert storage_gb_months({"2026-11-01": 3 * 10**9, "2026-11-03": 3 * 10**9}, "2026-11") == Decimal("0.200")
+    assert storage_gb_months({"2026-02-01": 10**9 // 3 * 28}, "2026-02") == Decimal("0.333")          # rounded
 
 
 # ------------------------------------------------------------------ the close

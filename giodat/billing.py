@@ -81,16 +81,12 @@ def _days(period: str) -> list[date]:
     return [first + timedelta(days=i) for i in range((nxt - first).days)]
 
 
-def storage_gb_months(snapshots: Mapping[str, int], period: str, before: int,
-                      through: Optional[date] = None) -> Decimal:
+def storage_gb_months(snapshots: Mapping[str, int], period: str, through: Optional[date] = None) -> Decimal:
     """The period's storage: each day's end-of-day bytes averaged over every day of the month, in decimal GB
-    (10^9), 3 decimals. A day without a snapshot carries the last one (as the usage chart does); `before` is the
-    last value before the month (0 for a tenant created during it: its first days count as zero)."""
-    last, total = before, 0
+    (10^9), 3 decimals. A day without a snapshot counts as zero: before the tenant existed, or a day no rollup
+    recorded (never an estimate that could bill more than the tenant held: ADR 62)."""
     days = [d for d in _days(period) if through is None or d <= through]   # an open period: the days so far
-    for d in days:
-        last = snapshots.get(d.isoformat(), last)
-        total += last
+    total = sum(snapshots.get(d.isoformat(), 0) for d in days)
     return (Decimal(total) / len(days) / Decimal(10**9)).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
 
 
@@ -151,13 +147,8 @@ class BillingService:
         return closed
 
     def _storage(self, tenant_id: str, period: str, days: list[date], through: Optional[date] = None) -> Decimal:
-        # the month's rows, plus the weeks before it for the value carried in
-        rows = self.admin_repo.list_usage(tenant_id, (days[0] - timedelta(days=40)).isoformat(),
-                                          days[-1].isoformat())
-        first = days[0].isoformat()
-        before = [r for r in rows if r.day < first]
-        carried = before[-1].storage_bytes if before else 0
-        return storage_gb_months({r.day: r.storage_bytes for r in rows if r.day >= first}, period, carried, through)
+        rows = self.admin_repo.list_usage(tenant_id, days[0].isoformat(), days[-1].isoformat())
+        return storage_gb_months({r.day: r.storage_bytes for r in rows}, period, through)
 
     def period(self, tenant_id: str, period: str) -> dict:
         """A tenant's meters for a period: frozen once closed, so far until then."""

@@ -66,7 +66,7 @@ not on the days they were decided.
 | 50 | [Which links on the kind lab are encrypted, and which are not](0050-which-links-on-the-kind-lab-are-encrypted-and-which-are-not.md) | 2026-11-12 | Accepted |
 | 51 | [Postgres backups outside the cluster](0051-postgres-backups-outside-the-cluster.md) | 2026-11-12 | Accepted |
 | 52 | [Migrations serialised across the cluster](0052-migrations-serialised-across-the-cluster.md) | 2026-11-12 | Accepted |
-| 53 | [Usage metering for billing: the plan](0053-usage-metering-for-billing-the-plan.md) | 2026-11-12 | Accepted; built 2026-11-12 (STATUS) |
+| 53 | [Usage metering for billing: the plan](0053-usage-metering-for-billing-the-plan.md) | 2026-11-12 | Accepted; built 2026-11-12 (STATUS); storage for missed days and the last hour amended by ADR 62 |
 | 54 | [Monitoring on kind: kube-prometheus-stack, compose's rules](0054-monitoring-on-kind-kube-prometheus-stack-compose-s-rules.md) | 2026-11-12 | Accepted |
 | 55 | [Ask on kind: an outside model service, like Claude's API](0055-ask-on-kind-an-outside-model-service-like-claude-s-api.md) | 2026-11-12 | Accepted |
 | 56 | [Kind is the dev stack, compose the second](0056-kind-is-the-dev-stack-compose-the-second.md) | 2026-11-12 | Accepted; `kind-up` deploys through Argo CD since 58; kind has SSO since 57 |
@@ -75,3 +75,4 @@ not on the days they were decided.
 | 59 | [An upgrade drill on kind: back to the previous release, then forward, under traffic](0059-an-upgrade-drill-on-kind-back-to-the-previous-release-then.md) | 2026-11-18 | Accepted |
 | 60 | [Kafka and Elasticsearch on three nodes each: tried, measured, reverted](0060-kafka-and-elasticsearch-on-three-nodes-each-tried-measured.md) | 2026-11-18 | Reverted: kept as the record of the trial |
 | 61 | [The edge limits each address before the API does; no external load balancer on kind](0061-the-edge-limits-each-address-before-the-api-does-no.md) | 2026-11-18 | Accepted |
+| 62 | [Billed storage is never estimated upward](0062-billed-storage-never-estimated-upward.md) | 2026-11-22 | Accepted |

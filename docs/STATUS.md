@@ -412,7 +412,9 @@ version); there is no "unlimited" value.
      twin); test: a rollup on D+1 with none on D keeps D's storage at `used_bytes`. Rows written with 0 before the
      fix aren't repaired: checked on kind 2026-11-21, none to repair (no row with every snapshot column at its default
      for a tenant that existed; 287 zero rows were days before their tenant existed, which the fix stops writing; no
-     billing period closed yet).
+     billing period closed yet). Refined 2026-11-22 (ADR 62, never overbill): the live snapshot could bill a missed
+     day for the next morning's uploads; a re-roll now records the bytes still live of versions created before the
+     day ended, and billing counts a day without a row as zero instead of carrying the day before.
   2. The memory repo accepts update fields Postgres refuses (architecture candidate 1 above; invariants 6, 9).
   3. `kind-e2e.sh`, `kind-load-ingest.sh`, `kind-load-probe.sh` export an empty JWT secret when OpenBao is sealed (a
      wall of 401s): copy `kind-upgrade-drill.sh`'s guard (or architecture candidate 3).

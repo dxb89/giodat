@@ -658,10 +658,12 @@ class PostgresRepo:
         return dict(zip(keys, (int(x) for x in row), strict=True)) if row else dict.fromkeys(keys, 0)
 
     # Counters from the audit log (which actions count: domain.ACTION_COUNTERS, passed in, as the memory repo reads
-    # it). A new row always gets the live snapshot (taken now, the closest we have: a day nobody rolled up isn't
-    # billed as zero storage); an existing row's is overwritten only by a snapshot run. Only tenants that existed
-    # before the day ended get a row: the days before a tenant existed count as zero (ADR 53). The counter columns
-    # are domain.COUNTERS written out (a new one: here too; the shared test fails on Postgres until it is).
+    # it). Storage, which is billed: a snapshot run takes the live bytes; a re-roll of a finished day takes the bytes
+    # of the versions created before it ended and still live now, a lower bound of its end-of-day storage (dead
+    # versions never come back), so a re-roll never bills a day for bytes it didn't hold (ADR 62). The other
+    # snapshots aren't billed: a new row gets them live, an existing one keeps its own unless a snapshot run. Only
+    # tenants that existed before the day ended get a row (ADR 53). The counter columns are domain.COUNTERS written
+    # out (a new one: here too; the shared test fails on Postgres until it is).
     _ROLLUP_SQL: LiteralString = """
         WITH counts AS (
           SELECT tenant_id,
@@ -676,13 +678,16 @@ class PostgresRepo:
         SELECT t.tenant_id, %(day)s::date,
           COALESCE(c.uploads, 0), COALESCE(c.downloads, 0), COALESCE(c.searches, 0), COALESCE(c.asks, 0),
           COALESCE(c.llm_tokens, 0),
-          t.used_bytes,""" + _LIVE_COUNTS + """
+          CASE WHEN %(snapshot)s THEN t.used_bytes ELSE
+            (SELECT COALESCE(sum(v.size), 0) FROM file_versions v JOIN files f ON f.file_id = v.file_id
+              WHERE f.tenant_id = t.tenant_id AND v.status <> ALL(%(dead)s) AND v.created_at < %(end)s) END,""" \
+        + _LIVE_COUNTS + """
         FROM tenants t LEFT JOIN counts c ON c.tenant_id = t.tenant_id
         WHERE t.created_at < %(end)s
         ON CONFLICT (tenant_id, day) DO UPDATE SET
           uploads = EXCLUDED.uploads, downloads = EXCLUDED.downloads, searches = EXCLUDED.searches,
           asks = EXCLUDED.asks, llm_tokens = EXCLUDED.llm_tokens,
-          storage_bytes = CASE WHEN %(snapshot)s THEN EXCLUDED.storage_bytes ELSE tenant_usage_daily.storage_bytes END,
+          storage_bytes = EXCLUDED.storage_bytes,
           files = CASE WHEN %(snapshot)s THEN EXCLUDED.files ELSE tenant_usage_daily.files END,
           versions = CASE WHEN %(snapshot)s THEN EXCLUDED.versions ELSE tenant_usage_daily.versions END,
           users = CASE WHEN %(snapshot)s THEN EXCLUDED.users ELSE tenant_usage_daily.users END"""
