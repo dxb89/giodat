@@ -310,8 +310,9 @@ def test_settling_several_days_at_once_gives_each_day_what_it_held_at_its_end(c)
     c.repo.transition(ended, [FileStatus.UPLOADED], FileStatus.FAILED, version=1, updated_at=day_bounds(days[1])[1])
     c.repo.settle_storage(days[0], days[-1])
     rows = c.repo.list_usage("acme", days[0].isoformat(), days[-1].isoformat())
-    a, b, cc = len(b"kept all along"), len(b"arrives on day 2, ends at midnight"), len(b"arrives at midnight, day 3")
-    assert [r.storage_bytes for r in rows] == [a, a + b, a + cc, a + cc]
+    kept, ends = len(b"kept all along"), len(b"arrives on day 2, ends at midnight")
+    late = len(b"arrives at midnight, day 3")
+    assert [r.storage_bytes for r in rows] == [kept, kept + ends, kept + late, kept + late]
 
 
 def test_a_version_whose_end_is_stamped_before_its_arrival_is_never_counted(c):
@@ -334,6 +335,25 @@ def test_a_version_whose_end_is_stamped_before_its_arrival_is_never_counted(c):
     c.repo.settle_storage(days[0], days[-1])
     rows = c.repo.list_usage("acme", days[0].isoformat(), days[-1].isoformat())
     assert [r.storage_bytes for r in rows] == [len(b"kept all along")] * 3
+
+
+def test_an_upload_that_ended_before_its_bytes_came_takes_nothing_off(c):
+    # a pending upload that expires has an end but no arrival: it never added its size, so it mustn't subtract it
+    from giodat.domain import FileStatus, Tenant
+    c.repo.create_tenant(Tenant("acme", quota_bytes=10**9, created_at=0))
+    idents(c)
+    yesterday = c.usage.today() - timedelta(days=1)
+    clock = c.finalizer.clock
+    c.finalizer.clock = lambda: clock() - 2 * 86400
+    upload(c, ALICE, "a.txt", b"kept all along")
+    c.finalizer.clock = clock
+    pending = upload(c, ALICE, "p.txt", b"never finished, expired yesterday", complete=False)["file_id"]
+    c.repo.rollup_usage(yesterday, snapshot=True)
+    c.repo.transition(pending, [FileStatus.PENDING], FileStatus.EXPIRED, version=1,
+                      updated_at=day_bounds(yesterday)[0] + 60)
+    c.repo.settle_storage(yesterday, yesterday)
+    row = c.repo.list_usage("acme", yesterday.isoformat(), yesterday.isoformat())[0]
+    assert row.storage_bytes == len(b"kept all along")
 
 
 def test_a_live_version_from_before_migration_020_is_still_billed(c):

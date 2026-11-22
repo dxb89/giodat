@@ -116,7 +116,7 @@ The schema lives in `migrations/NNN_name.sql`, and `python -m giodat migrate` ap
   Where the migrate login can't connect to `postgres` (some managed services), it logs a warning and runs on its own
   database's lock.
 - **Applied migrations can't be edited:** the checksum check refuses it. Add a new file instead.
-- **No transaction when you need it:** `-- migrate: no-transaction` as the first line, for `CREATE INDEX CONCURRENTLY`.
+- **No transaction when you need it:** `-- migrate: no-transaction` as the first line, for `CREATE INDEX CONCURRENTLY`. Not yet safe with several `migrate` runs at once: a run waiting for the lock and a concurrent index build deadlock (`docs/STATUS.md`); until the runner waits differently, build indexes on small tables in a transaction, and run a concurrent build only from a single `migrate`.
 - **`--status` / `--check`:** list the state, or exit 1 if anything is pending (use it as a deploy gate).
 - **Deploy order:** migrate, then roll out code. So migrations must work with the release that's already running (add columns now, drop old ones in a later release).
 - **Databases created by the old setup** (schema applied by Postgres initdb): adopt them once with `docker compose run --rm migrate python -m giodat migrate --baseline 7`, or recreate with `docker compose down -v`.

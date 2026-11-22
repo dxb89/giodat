@@ -8,7 +8,9 @@ transaction, and recorded in `schema_migrations` with a checksum:
   roles: ADR 29, 52);
 - a migration that was edited after being applied is an error (write a new one);
 - `-- migrate: no-transaction` on the first line runs a file outside a
-  transaction (e.g. `CREATE INDEX CONCURRENTLY`); such a file holds exactly one statement;
+  transaction (e.g. `CREATE INDEX CONCURRENTLY`); such a file holds exactly one statement. A concurrent build
+  deadlocks with a second run waiting for the advisory lock (it waits for that run's statement): run it from a
+  single `migrate` until the wait is a `pg_try_advisory_lock` loop (docs/STATUS.md);
 - databases created before this tool existed (schema applied by Postgres
   initdb) are adopted with `--baseline N`: versions <= N are recorded as
   already applied, later ones run.

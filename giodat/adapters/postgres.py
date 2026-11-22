@@ -43,9 +43,9 @@ _NOT_HELD = [*_DEAD, FileStatus.PENDING.value]   # billed storage: dead, or rese
 # during the rollout) gets its old updated_at as its arrival, so the days it was kept stay billed. In an UPDATE the
 # right side reads the row as it was before. ADR 62.
 _ARRIVAL_OR_OLD_UPDATE: LiteralString = "COALESCE(uploaded_at, updated_at)"
-# The daily usage rollup and the billing close's settling read every tenant: batch statements, given longer than the
-# requests' statement timeout (5 s: DB_STATEMENT_TIMEOUT_MS, or the login role's behind PgBouncer). For this
-# transaction only, so it is safe with PgBouncer's transaction pooling. They write only the usage tables.
+# The daily usage rollup and the billing close's settling read every tenant: batch statements, given their own
+# statement timeout in place of the requests' (DB_STATEMENT_TIMEOUT_MS, or the login role's behind PgBouncer). For
+# this transaction only, so it is safe with PgBouncer's transaction pooling. They write only the usage tables.
 _BATCH_TIMEOUT: LiteralString = "SET LOCAL statement_timeout = '120s'"
 
 # (FileRecord field, SQL expression) for the version+file join
@@ -663,14 +663,15 @@ class PostgresRepo:
     # rollup counts every tenant (one per-tenant count was 9 s at 5,000 tenants and 3M versions); a query for one
     # tenant still reads only its rows (the tenant's condition reaches the groups).
     _LIVE_JOINS: LiteralString = """
-        LEFT JOIN (SELECT tenant_id, count(*) AS n FROM files WHERE deleted_at IS NULL GROUP BY tenant_id) lf
-          ON lf.tenant_id = t.tenant_id
+        LEFT JOIN (SELECT tenant_id, count(*) AS n FROM files WHERE deleted_at IS NULL GROUP BY tenant_id) live_files
+          ON live_files.tenant_id = t.tenant_id
         LEFT JOIN (SELECT f.tenant_id, count(*) AS n FROM file_versions v JOIN files f ON f.file_id = v.file_id
-                   WHERE f.deleted_at IS NULL AND v.status <> ALL(%(dead)s) GROUP BY f.tenant_id) lv
-          ON lv.tenant_id = t.tenant_id
-        LEFT JOIN (SELECT tenant_id, count(*) AS n FROM users WHERE status = 'active' GROUP BY tenant_id) lu
-          ON lu.tenant_id = t.tenant_id"""
-    _LIVE_COUNTS: LiteralString = " COALESCE(lf.n, 0), COALESCE(lv.n, 0), COALESCE(lu.n, 0)"
+                   WHERE f.deleted_at IS NULL AND v.status <> ALL(%(dead)s) GROUP BY f.tenant_id) live_versions
+          ON live_versions.tenant_id = t.tenant_id
+        LEFT JOIN (SELECT tenant_id, count(*) AS n FROM users WHERE status = 'active' GROUP BY tenant_id)
+          active_users ON active_users.tenant_id = t.tenant_id"""
+    _LIVE_COUNTS: LiteralString = """
+          COALESCE(live_files.n, 0), COALESCE(live_versions.n, 0), COALESCE(active_users.n, 0)"""
 
     _STATS_SQL: LiteralString = "SELECT" + _LIVE_COUNTS + """,
           (SELECT count(*) FROM users u WHERE u.tenant_id = t.tenant_id AND u.status = 'deactivated'),
@@ -758,20 +759,24 @@ class PostgresRepo:
     # shortcut: reads every version at each call (about 4 s at 3M versions); a per-tenant daily total kept as
     # versions arrive and end is the upgrade past that.
     _SETTLE_SQL: LiteralString = """
-        WITH counted AS (
-          SELECT f.tenant_id, v.size,
-            floor(COALESCE(v.uploaded_at, CASE WHEN v.status <> ALL(%(not_held)s) THEN v.updated_at END))::bigint
-              / 86400 AS arrived,
-            CASE WHEN v.status = ANY(%(dead)s) THEN floor(v.ended_at)::bigint / 86400 END AS ended
-          FROM file_versions v JOIN files f ON f.file_id = v.file_id
-          WHERE COALESCE(v.uploaded_at, CASE WHEN v.status <> ALL(%(not_held)s) THEN v.updated_at END) IS NOT NULL
-            AND (v.status <> ALL(%(dead)s) OR v.ended_at IS NOT NULL)),
+        WITH bounds AS (
+          SELECT %(since)s::date - date '1970-01-01' AS first_day,
+                 %(until)s::date - date '1970-01-01' AS last_day),
+        days_held AS (    -- versions that held bytes, by the day their bytes arrived and the day they ended
+          SELECT * FROM (
+            SELECT f.tenant_id, v.size,
+              floor(COALESCE(v.uploaded_at, CASE WHEN v.status <> ALL(%(not_held)s) THEN v.updated_at END))::bigint
+                / 86400 AS arrived,
+              CASE WHEN v.status = ANY(%(dead)s) THEN floor(v.ended_at)::bigint / 86400 END AS ended
+            FROM file_versions v JOIN files f ON f.file_id = v.file_id
+            WHERE v.status <> ALL(%(dead)s) OR v.ended_at IS NOT NULL) x
+          WHERE arrived IS NOT NULL),
         deltas AS (
-          SELECT tenant_id, GREATEST(arrived, %(first)s) AS day, size AS bytes FROM counted
-          WHERE arrived <= %(last)s
+          SELECT tenant_id, GREATEST(arrived, first_day) AS day, size AS bytes FROM days_held, bounds
+          WHERE arrived <= last_day
           UNION ALL
-          SELECT tenant_id, GREATEST(ended, arrived, %(first)s), -size FROM counted
-          WHERE ended IS NOT NULL AND GREATEST(ended, arrived) <= %(last)s
+          SELECT tenant_id, GREATEST(ended, arrived, first_day), -size FROM days_held, bounds
+          WHERE ended IS NOT NULL AND GREATEST(ended, arrived) <= last_day
           UNION ALL
           SELECT tenant_id, day - date '1970-01-01', 0 FROM tenant_usage_daily
           WHERE day >= %(since)s AND day <= %(until)s),
@@ -783,12 +788,10 @@ class PostgresRepo:
           AND t.day >= %(since)s AND t.day <= %(until)s"""
 
     def settle_storage(self, since: date, until: date) -> int:
-        epoch = date(1970, 1, 1)
         with self.pool.connection() as conn, conn.transaction():
             conn.execute(_BATCH_TIMEOUT)
-            return conn.execute(self._SETTLE_SQL, {
-                "not_held": _NOT_HELD, "dead": _DEAD, "since": since, "until": until,
-                "first": (since - epoch).days, "last": (until - epoch).days}).rowcount
+            return conn.execute(self._SETTLE_SQL, {"not_held": _NOT_HELD, "dead": _DEAD, "since": since,
+                                                   "until": until}).rowcount
 
     # ================================================================ billing
     def tenant_ids_created_before(self, before: float) -> list[str]:
