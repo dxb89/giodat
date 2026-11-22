@@ -13,7 +13,7 @@ import logging
 import re
 import time
 from datetime import date, datetime, timedelta, timezone
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_DOWN, Decimal
 from typing import TYPE_CHECKING, Callable, Mapping, Optional
 
 from . import metrics
@@ -83,11 +83,11 @@ def _days(period: str) -> list[date]:
 
 def storage_gb_months(snapshots: Mapping[str, int], period: str, through: Optional[date] = None) -> Decimal:
     """The period's storage: each day's end-of-day bytes averaged over every day of the month, in decimal GB
-    (10^9), 3 decimals. A day without a snapshot counts as zero: before the tenant existed, or a day no rollup
-    recorded (never an estimate that could bill more than the tenant held: ADR 62)."""
+    (10^9), 3 decimals, rounded down. A day without a snapshot counts as zero: before the tenant existed, or a day
+    no rollup recorded (never an estimate that could bill more than the tenant held: ADR 62)."""
     days = [d for d in _days(period) if through is None or d <= through]   # an open period: the days so far
     total = sum(snapshots.get(d.isoformat(), 0) for d in days)
-    return (Decimal(total) / len(days) / Decimal(10**9)).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+    return (Decimal(total) / len(days) / Decimal(10**9)).quantize(Decimal("0.001"), rounding=ROUND_DOWN)
 
 
 def previous_period(today: date) -> str:
@@ -134,20 +134,23 @@ class BillingService:
         Returns how many tenants were closed now."""
         period = parse_period(period)
         days = _days(period)
+        due = [t for t in self.repo.tenant_ids_created_before(_end(period))
+               if self.repo.get_billing_period(t, period) is None]
+        if due:
+            self.usage.settle(days[0], days[-1])
         closed = 0
-        for tenant_id in self.repo.tenant_ids_created_before(_end(period)):
-            if self.repo.get_billing_period(tenant_id, period) is not None:
-                continue
+        for tenant_id in due:
             seats = self.usage.seat_entries(tenant_id, period)
             closed += self.repo.close_billing_period(ClosedPeriod(
                 tenant_id=tenant_id, period=period, closed_at=self.clock(), seats=len(seats),
-                storage_gb_months=self._storage(tenant_id, period, days),
+                storage_gb_months=self._storage(tenant_id, period),
                 ai_tokens=self.usage.ai_tokens(tenant_id, period), seat_list=[u for u, _ in seats],
                 seat_erased_on=[e for _, e in seats]))
         return closed
 
-    def _storage(self, tenant_id: str, period: str, days: list[date], through: Optional[date] = None) -> Decimal:
-        rows = self.admin_repo.list_usage(tenant_id, days[0].isoformat(), days[-1].isoformat())
+    def _storage(self, tenant_id: str, period: str, through: Optional[date] = None) -> Decimal:
+        first, nxt = period_bounds(period)
+        rows = self.admin_repo.list_usage(tenant_id, first.isoformat(), (nxt - timedelta(days=1)).isoformat())
         return storage_gb_months({r.day: r.storage_bytes for r in rows}, period, through)
 
     def period(self, tenant_id: str, period: str) -> dict:
@@ -162,10 +165,9 @@ class BillingService:
                     "ai_tokens": {m: {"input": i, "output": o} for m, (i, o) in sorted(frozen.ai_tokens.items())},
                     "pushed": frozen.pushed_at is not None,
                     "adjustments": [_adjustment(a) for a in self.repo.list_adjustments(tenant_id, period)]}
-        days = _days(period)
         seats = self.usage.seats(tenant_id, period)
         return {"period": period, "closed": False, "seats": len(seats), "seat_list": seats,
-                "storage_gb_months": str(self._storage(tenant_id, period, days, through=self.usage.today())),
+                "storage_gb_months": str(self._storage(tenant_id, period, through=self.usage.today())),
                 "ai_tokens": {m: {"input": i, "output": o}
                               for m, (i, o) in sorted(self.usage.ai_tokens(tenant_id, period).items())},
                 "pushed": False, "adjustments": []}

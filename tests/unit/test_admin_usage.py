@@ -165,31 +165,19 @@ def test_snapshots_carry_forward_and_counters_dont():
     assert [p["searches"] for p in s["points"]] == [1, 0, 0, 0]
 
 
-def test_rerolling_a_day_that_has_no_row_records_its_storage_not_zero(c):
-    # a UTC day without a housekeeping run gets its row from the next day's re-roll of yesterday; zero storage there
-    # would be billed (the close freezes it)
+def test_a_day_no_run_recorded_gets_zero_storage_from_the_reroll(c):
+    # a UTC day without a housekeeping run gets its row from the next day's re-roll of yesterday: storage, which is
+    # billed, is 0 rather than an estimate that could overbill (ADR 62); the counts aren't billed and are live
     idents(c)
-    upload(c, ALICE, "a.txt", b"storage that must be billed")
+    upload(c, ALICE, "a.txt", b"held, but nobody recorded it that day")
     day = c.usage.today()
     c.repo.rollup_usage(day, snapshot=False)
     row = c.repo.list_usage("acme", day.isoformat(), day.isoformat())[0]
-    assert row.storage_bytes == c.repo.reserved_bytes("acme") > 0
+    assert row.storage_bytes == 0
     assert (row.files, row.versions, row.users) == (1, 1, 3)
 
 
-def test_rerolling_a_missed_day_never_bills_storage_uploaded_after_it_ended(c):
-    # the re-roll runs the next day: the live storage would bill that day's uploads for the day before (ADR 62)
-    from giodat.domain import Tenant
-    c.repo.create_tenant(Tenant("acme", quota_bytes=10**9, created_at=0))
-    idents(c)
-    upload(c, ALICE, "a.txt", b"uploaded today, after yesterday ended")
-    yesterday = c.usage.today() - timedelta(days=1)
-    c.repo.rollup_usage(yesterday, snapshot=False)
-    row = c.repo.list_usage("acme", yesterday.isoformat(), yesterday.isoformat())[0]
-    assert row.storage_bytes == 0
-
-
-def test_rerolling_a_day_drops_storage_deleted_since_its_snapshot(c):
+def test_the_next_days_rollup_lowers_storage_deleted_after_the_snapshot(c):
     # the day's snapshot is its last hourly run; what was deleted after it isn't billed for that day (ADR 62)
     idents(c)
     upload(c, ALICE, "a.txt", b"kept")
@@ -197,10 +185,31 @@ def test_rerolling_a_day_drops_storage_deleted_since_its_snapshot(c):
     day = c.usage.today()
     c.repo.rollup_usage(day, snapshot=True)
     c.uploads.delete(ALICE, gone)
-    c.repo.rollup_usage(day, snapshot=False)
+    c.usage.clock = lambda: time.time() + 86400   # the next day's run
+    c.usage.rollup()
     row = c.repo.list_usage("acme", day.isoformat(), day.isoformat())[0]
-    assert row.storage_bytes == len(b"kept") == c.repo.reserved_bytes("acme")
+    assert row.storage_bytes == len(b"kept")
     assert row.files == 2  # not billed: the row keeps the snapshot's counts
+
+
+def test_settling_counts_only_bytes_that_had_arrived_by_the_days_end(c):
+    # a reservation isn't bytes held: an upload still pending, or one whose bytes arrived after the day ended, isn't
+    # billed for the day (ADR 62)
+    from giodat.domain import FileStatus
+    idents(c)
+    arrived = upload(c, ALICE, "a.txt", b"arrived")["file_id"]
+    upload(c, ALICE, "p.txt", b"never finished", complete=False)
+    late = upload(c, ALICE, "l.txt", b"arrives tomorrow", verify=False)["file_id"]
+    day = c.usage.today()
+    c.repo.rollup_usage(day, snapshot=True)   # used_bytes: all three reservations
+    clock = c.finalizer.clock
+    c.finalizer.clock = lambda: clock() + 86400
+    c.finalizer.finalize(late)
+    # touched after the day (a reconciler re-send moves updated_at): its bytes had still arrived in time
+    c.repo.transition(arrived, [FileStatus.UPLOADED], FileStatus.UPLOADED, version=1, updated_at=clock() + 86400)
+    c.repo.settle_storage(day, day)
+    row = c.repo.list_usage("acme", day.isoformat(), day.isoformat())[0]
+    assert row.storage_bytes == len(b"arrived")
 
 
 def test_no_usage_row_for_a_day_before_the_tenant_existed(c):

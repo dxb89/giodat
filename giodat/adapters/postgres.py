@@ -38,6 +38,7 @@ if TYPE_CHECKING:  # for annotations only
     from psycopg import Connection
 
 _DEAD = [s.value for s in DEAD]
+_NOT_HELD = [*_DEAD, FileStatus.PENDING.value]   # billed storage: dead, or reserved but no bytes yet (ADR 62)
 
 # (FileRecord field, SQL expression) for the version+file join
 _FIELDS = (
@@ -286,6 +287,8 @@ class PostgresRepo:
                     fields["attempts"] = 0
                 if old_status != to_status:  # same-status updates (re-sends) don't move it
                     fields["status_changed_at"] = fields["updated_at"]
+                if old_status == FileStatus.PENDING and to_status not in DEAD and to_status != old_status:
+                    fields["uploaded_at"] = fields["updated_at"]   # its bytes are in storage (ADR 62)
                 sets = ", ".join(["status = %s"] + [f"{k} = %s" for k in fields])
                 conn.execute(_q(f"UPDATE file_versions SET {sets} WHERE file_id = %s AND version = %s"),
                              [to_status.value, *fields.values(), file_id, ver])
@@ -658,12 +661,11 @@ class PostgresRepo:
         return dict(zip(keys, (int(x) for x in row), strict=True)) if row else dict.fromkeys(keys, 0)
 
     # Counters from the audit log (which actions count: domain.ACTION_COUNTERS, passed in, as the memory repo reads
-    # it). Storage, which is billed: a snapshot run takes the live bytes; a re-roll of a finished day takes the bytes
-    # of the versions created before it ended and still live now, a lower bound of its end-of-day storage (dead
-    # versions never come back), so a re-roll never bills a day for bytes it didn't hold (ADR 62). The other
-    # snapshots aren't billed: a new row gets them live, an existing one keeps its own unless a snapshot run. Only
-    # tenants that existed before the day ended get a row (ADR 53). The counter columns are domain.COUNTERS written
-    # out (a new one: here too; the shared test fails on Postgres until it is).
+    # it). Snapshots: a snapshot run writes the live ones; a re-roll keeps a row's own, and a row it creates (no run
+    # that day) gets storage 0, which is billed, and the live counts, which aren't (ADR 62: never an estimate that
+    # could overbill; settle_storage lowers the rows that have a snapshot). Only tenants that existed before the day
+    # ended get a row (ADR 53). The counter columns are domain.COUNTERS written out (a new one: here too; the shared
+    # test fails on Postgres until it is).
     _ROLLUP_SQL: LiteralString = """
         WITH counts AS (
           SELECT tenant_id,
@@ -678,16 +680,13 @@ class PostgresRepo:
         SELECT t.tenant_id, %(day)s::date,
           COALESCE(c.uploads, 0), COALESCE(c.downloads, 0), COALESCE(c.searches, 0), COALESCE(c.asks, 0),
           COALESCE(c.llm_tokens, 0),
-          CASE WHEN %(snapshot)s THEN t.used_bytes ELSE
-            (SELECT COALESCE(sum(v.size), 0) FROM file_versions v JOIN files f ON f.file_id = v.file_id
-              WHERE f.tenant_id = t.tenant_id AND v.status <> ALL(%(dead)s) AND v.created_at < %(end)s) END,""" \
-        + _LIVE_COUNTS + """
+          CASE WHEN %(snapshot)s THEN t.used_bytes ELSE 0 END,""" + _LIVE_COUNTS + """
         FROM tenants t LEFT JOIN counts c ON c.tenant_id = t.tenant_id
         WHERE t.created_at < %(end)s
         ON CONFLICT (tenant_id, day) DO UPDATE SET
           uploads = EXCLUDED.uploads, downloads = EXCLUDED.downloads, searches = EXCLUDED.searches,
           asks = EXCLUDED.asks, llm_tokens = EXCLUDED.llm_tokens,
-          storage_bytes = EXCLUDED.storage_bytes,
+          storage_bytes = CASE WHEN %(snapshot)s THEN EXCLUDED.storage_bytes ELSE tenant_usage_daily.storage_bytes END,
           files = CASE WHEN %(snapshot)s THEN EXCLUDED.files ELSE tenant_usage_daily.files END,
           versions = CASE WHEN %(snapshot)s THEN EXCLUDED.versions ELSE tenant_usage_daily.versions END,
           users = CASE WHEN %(snapshot)s THEN EXCLUDED.users ELSE tenant_usage_daily.users END"""
@@ -721,6 +720,28 @@ class PostgresRepo:
                 "WHERE a.created_at >= %s AND a.created_at < %s ON CONFLICT DO NOTHING",
                 (day.strftime("%Y-%m"), start, end))
         return n
+
+    # The bytes a tenant held at the end of a finished day, as a lower bound (ADR 62): versions whose bytes arrived
+    # before then and that are still live now (a dead version never comes back; a pending one is a reservation, not
+    # bytes). Close it with the day's end as epoch seconds and `)`. Needs the outer `t.tenant_id` and the `not_held`
+    # parameter (_NOT_HELD). One correlated sum per tenant and day: fine at this load, the index on
+    # files (tenant_id, status) serves the join; a running total per version event is the upgrade.
+    _HELD_BYTES: LiteralString = """
+            (SELECT COALESCE(sum(v.size), 0) FROM file_versions v JOIN files f ON f.file_id = v.file_id
+              WHERE f.tenant_id = t.tenant_id AND v.status <> ALL(%(not_held)s)
+                AND COALESCE(v.uploaded_at, v.updated_at) < """
+
+    # Lowers each row of the days to what the tenant held at the day's end, never raises it (ADR 62): the hourly
+    # snapshot can hold bytes deleted after it, and reservations whose bytes never came. Rows only: a day without one
+    # stays without. The day's end: UTC midnight after it, as epoch seconds (domain.day_bounds).
+    _SETTLE_SQL: LiteralString = """
+        UPDATE tenant_usage_daily t SET storage_bytes = LEAST(t.storage_bytes,""" + _HELD_BYTES + """
+          extract(epoch FROM (t.day + 1)::timestamp AT TIME ZONE 'UTC')))
+        WHERE t.day >= %(since)s AND t.day <= %(until)s"""
+
+    def settle_storage(self, since: date, until: date) -> int:
+        with self.pool.connection() as conn:
+            return conn.execute(self._SETTLE_SQL, {"not_held": _NOT_HELD, "since": since, "until": until}).rowcount
 
     # ================================================================ billing
     def tenant_ids_created_before(self, before: float) -> list[str]:

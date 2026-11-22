@@ -1,7 +1,7 @@
 """Billing (ADR 53): the close freezes each tenant's meters for a billing period. Through the services and
 ports, so every test runs on both repositories (the `c` fixture)."""
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 
 import pytest
@@ -32,6 +32,12 @@ def test_a_day_without_a_snapshot_counts_zero():
     assert storage_gb_months({"2026-02-01": 10**9 // 3 * 28}, "2026-02") == Decimal("0.333")          # rounded
 
 
+def test_storage_is_rounded_down_never_up():
+    # never billed above what was held, rounding included (ADR 62): 0.0005 and 0.0019 GB-months
+    assert storage_gb_months({"2026-11-01": 15 * 10**6}, "2026-11") == Decimal("0.000")
+    assert storage_gb_months({"2026-11-01": 57 * 10**6}, "2026-11") == Decimal("0.001")
+
+
 # ------------------------------------------------------------------ the close
 def test_closing_a_period_freezes_seats_storage_and_tokens_and_a_second_close_changes_nothing(c):
     from giodat.domain import AuditEvent
@@ -57,6 +63,20 @@ def test_closing_a_period_freezes_seats_storage_and_tokens_and_a_second_close_ch
     c.usage.rollup()
     assert c.billing.close(period) == 0
     assert c.billing.period("acme", period) == frozen
+
+
+def test_the_close_never_freezes_a_snapshot_above_what_the_day_held(c):
+    # a day's last hourly snapshot, never re-rolled (housekeeping down from that evening past the next day), can hold
+    # bytes the day didn't hold at its end (deleted that night; here: arrived later): the close lowers it first
+    from giodat.domain import Tenant
+    c.repo.create_tenant(Tenant("acme", quota_bytes=10**12, created_at=0))
+    c.identity.resolve(ALICE)
+    upload(c, ALICE, "a.txt", b"x" * 10**6)
+    for d in range(1, 32):   # each evening's run: live bytes (they arrived later, in fact), 0.001 GB-months
+        c.repo.rollup_usage(date(2026, 1, d), snapshot=True)
+    assert c.repo.list_usage("acme", "2026-01-15", "2026-01-15")[0].storage_bytes == 10**6
+    c.billing.close("2026-01")
+    assert c.billing.period("acme", "2026-01")["storage_gb_months"] == "0.000"
 
 
 def test_an_open_period_shows_its_meters_so_far(c):

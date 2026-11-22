@@ -368,16 +368,17 @@ The API surfaces:
 - **Snapshots:** storage, files, versions, active users.
 - **Counters from the audit log:** uploads, downloads, searches, questions, LLM tokens.
 - The housekeeping worker re-rolls today and yesterday every run, so it's idempotent and late events still count.
-  Re-rolling yesterday keeps its snapshots, except storage: that becomes the bytes of the versions created before the
-  day ended and still live now, never more than the day held (ADR 62). A day that has no row yet (no run that day)
-  gets the live files, versions and users. A day before the tenant existed gets no row.
+  Re-rolling yesterday keeps its snapshots and lowers its storage to the bytes held at the day's end: versions whose
+  bytes had arrived by then (migration `020`: `uploaded_at`) and that are still live; the close does the same for the
+  whole month first. A day that has no row yet (no run that day) gets storage 0 and the live files, versions and
+  users. Billed storage is never more than a day held (ADR 62). A day before the tenant existed gets no row.
 - Series are zero-filled, and snapshot values carry forward over days without a rollup.
 - **For billing** (ADR 53): the AI tokens per day and model, input and output apart (`tenant_usage_tokens`, migration `016`: an ask records both and its model, a degraded answer none), and each billing period's **seats**, the tenant's own users who acted at least once (`tenant_seats`; never `system` or an operator acting in the tenant).
 
 **Billing** (ADR 53; the words: GLOSSARY "Billing"). Giodat meters, a billing provider prices and invoices.
 A billing period is a calendar month (UTC). Three days after it ends (late rollups are in by then), housekeeping
 **closes** it: each tenant's seats (with the list of who), storage (the daily snapshots averaged over every day of the
-month, decimal GB-months, 3 decimals; a day without a snapshot counts as zero, ADR 62) and AI tokens per model, input and output apart, are frozen in `billing_periods`
+month, decimal GB-months, 3 decimals rounded down; a day without a snapshot counts as zero, ADR 62) and AI tokens per model, input and output apart, are frozen in `billing_periods`
 (migration `017`). A closed period is never recomputed, and the services' database role can't change its numbers.
 Until then a period shows its meters so far. Nothing closes until `BILLING_FIRST_PERIOD` is set, and never a month
 before it; a month whose close housekeeping missed (it was down) closes on its next run, oldest first, unless it's

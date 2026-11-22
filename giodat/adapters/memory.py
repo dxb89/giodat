@@ -222,6 +222,8 @@ class MemoryRepo:
         self.stage_outages: dict[str, tuple[float, float]] = {}  # stage -> (down_since, seen_at)
         # (file_id, version) -> when its status last *changed* (Postgres: file_versions.status_changed_at)
         self.status_changed: dict[tuple[str, int], float] = {}
+        # (file_id, version) -> when its bytes were in storage (Postgres: file_versions.uploaded_at, ADR 62)
+        self.uploaded_at: dict[tuple[str, int], float] = {}
 
     def ping(self, timeout: float) -> None:
         if getattr(self, "down", False):  # tests flip this to simulate an outage
@@ -284,6 +286,17 @@ class MemoryRepo:
                 "storage_bytes": t.used_bytes if t else 0,
             }
 
+    def settle_storage(self, since: date, until: date) -> int:
+        with self.lock:
+            rows = [r for r in self.usage.values() if since.isoformat() <= r.day <= until.isoformat()]
+            for r in rows:  # as Postgres: lowered to the bytes held at the day's end, never raised
+                end = day_bounds(date.fromisoformat(r.day))[1]
+                held = sum(v.size for (f, n), v in self.versions.items()
+                           if self.heads[f]["tenant_id"] == r.tenant_id and v.status not in DEAD
+                           and v.status != FileStatus.PENDING and self.uploaded_at.get((f, n), v.updated_at) < end)
+                r.storage_bytes = min(r.storage_bytes, held)
+            return len(rows)
+
     def rollup_usage(self, day: date, snapshot: bool) -> int:
         start, end = day_bounds(day)
         key_day = day.isoformat()
@@ -305,15 +318,10 @@ class MemoryRepo:
                 row = row or UsageDay(tenant_id=tid, day=key_day)
                 for k, v in counts.get(tid, {k: 0 for k in COUNTERS}).items():
                     setattr(row, k, v)
-                if snapshot or new:  # as Postgres: a new row gets the live snapshot, an existing one keeps its own
-                    stats = self.tenant_stats(tid)
-                    row.storage_bytes, row.files, row.versions = \
-                        stats["storage_bytes"], stats["files"], stats["versions"]
-                    row.users = stats["users_active"]
-                if not snapshot:  # as Postgres: billed storage, the bytes still live of versions from before the end
-                    row.storage_bytes = sum(v.size for (f, _), v in self.versions.items()
-                                            if self.heads[f]["tenant_id"] == tid and v.status not in DEAD
-                                            and v.created_at < end)
+                if snapshot or new:  # as Postgres: a snapshot run writes the live ones, a re-roll's new row the
+                    stats = self.tenant_stats(tid)  # live counts and storage 0 (billed: never estimated, ADR 62)
+                    row.storage_bytes = stats["storage_bytes"] if snapshot else 0
+                    row.files, row.versions, row.users = stats["files"], stats["versions"], stats["users_active"]
                 self.usage[(tid, key_day)] = row
                 rows += 1
             # billing's AI meters (per model, input and output apart) and seats, as the Postgres rollup
@@ -611,6 +619,8 @@ class MemoryRepo:
                 v.attempts = 0
             if v.status != to_status:
                 self.status_changed[(v.file_id, v.version)] = fields.get("updated_at", time.time())
+            if v.status == FileStatus.PENDING and to_status not in DEAD and to_status != v.status:
+                self.uploaded_at[(v.file_id, v.version)] = fields.get("updated_at", time.time())
             if v.status not in DEAD and to_status in DEAD:
                 self._release(v)
             v.status = to_status

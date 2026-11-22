@@ -227,9 +227,13 @@ class AdminRepo(Protocol):
         ...
     def rollup_usage(self, day: date, snapshot: bool) -> int:
         """Upsert tenant_usage_daily for `day` (a date) for every tenant created before the day ended (earlier days
-        count as zero): counters from the audit log; the live snapshot in a new row, and in an existing one only when
-        snapshot=True, except storage_bytes when snapshot=False: the bytes of the versions created before the day
-        ended and still live (ADR 62). Returns the rows written."""
+        count as zero). Counters: from the audit log. Snapshots: snapshot=True writes the live ones; otherwise a row
+        keeps its own, and a new row gets the live counts and storage 0 (ADR 62). Returns the rows written."""
+        ...
+    def settle_storage(self, since: date, until: date) -> int:
+        """Lower each row's storage_bytes in since..until (inclusive) to the bytes its tenant held at the day's end:
+        versions whose bytes arrived before it and that are still live. Never raises one, never adds a row (ADR 62).
+        Returns the rows looked at."""
         ...
     def list_ai_tokens(self, tenant_id: str, since: str, until: str) -> dict[str, tuple[int, int]]:
         """Model -> (input, output) tokens over the days since..until (inclusive, 'YYYY-MM-DD'), as rolled up."""

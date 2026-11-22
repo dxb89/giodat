@@ -3,10 +3,9 @@
 `tenant_usage_daily` holds one row per tenant per UTC day:
 - snapshots (storage_bytes, files, versions, users): taken when the day is
   rolled up "live", i.e. today's row is refreshed on every housekeeping run and
-  freezes at the last run of the day; a day with no run gets them from the next
-  day's re-roll of yesterday. That re-roll also lowers yesterday's storage to the
-  bytes still live of versions created before it ended, so billing never counts
-  bytes a day didn't hold (ADR 62);
+  freezes at the last run of the day. The next day's re-roll lowers its storage
+  to the bytes held at the day's end (arrived, still live), and gives a day with
+  no run storage 0: billing never counts bytes a day didn't hold (ADR 62);
 - counters (uploads, downloads, searches, asks, llm_tokens): counted from the
   audit log, so re-running a rollup is idempotent and late events are picked up
   by re-rolling yesterday too.
@@ -51,14 +50,21 @@ class UsageService:
         """The seats so far as (user_id, None) or (None, erased on): what the close freezes."""
         return self.repo.list_seats(tenant_id, period)
 
+    def settle(self, since: date, until: date) -> None:
+        """Lower the days' storage to what each tenant held at each day's end (ADR 62): the close does it first, so
+        a snapshot no re-roll lowered (housekeeping down from that evening past the next day) isn't billed."""
+        self.repo.settle_storage(since, until)
+
     def today(self) -> date:
         return datetime.fromtimestamp(self.clock(), tz=timezone.utc).date()
 
     def rollup(self) -> int:
-        """Re-roll yesterday's counters (late events) and today's counters +
-        snapshots. Idempotent; safe to run as often as you like."""
+        """Re-roll yesterday's counters (late events) and settle its storage, and
+        today's counters + snapshots. Idempotent; safe to run as often as you like."""
         today = self.today()
-        n = self.repo.rollup_usage(today - timedelta(days=1), snapshot=False)
+        yesterday = today - timedelta(days=1)
+        n = self.repo.rollup_usage(yesterday, snapshot=False)
+        self.repo.settle_storage(yesterday, yesterday)
         n += self.repo.rollup_usage(today, snapshot=True)
         return n
 
