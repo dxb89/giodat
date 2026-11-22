@@ -314,7 +314,19 @@ Per-service credentials (2026-11-03): unit + integration pass as the `searchsvc_
 
 ### Decisions pending
 
-None. (The cross-database migrate race was decided 2026-11-12: serialised across the cluster, ADR 52.)
+- **Remove the in-memory repository? (raised 2026-11-22; the user: leave it for now, to consider.)** `MemoryRepo`
+  (~690 lines of `adapters/memory.py`) mirrors `PostgresRepo` (invariant 9): 15 of the month's 20 commits touching
+  `postgres.py` changed it too, and it already drifts (architecture candidate 1 under Tasks). Common practice: test
+  repositories and services against the real database in a container; fakes only for external systems with simple
+  behaviour. Options: (1) remove `MemoryRepo`, Postgres-only for repos and services, keeping the other memory
+  adapters (store, bus, index, scanner, limiters, billing provider) and `drain()` (recommended); (2) Postgres-only
+  for new areas only (ADR 21's suggestion); (3) keep both. Costs of (1): the quick run goes from 43 s (memory only)
+  to ~2-2.5 min (today memory + Postgres: 3 min 4 s), mostly won back by a migrated template database cloned per
+  test and `pytest-xdist` (a new dev dependency); every run needs Postgres (CI already requires it). Steps if chosen:
+  an ADR, the `c` fixture Postgres-only, the `memory_only` tests ported or deleted, `MemoryRepo` deleted, invariant 9
+  and CLAUDE.md's twin rules rewritten (a CLAUDE.md diff for the user).
+
+(The cross-database migrate race was decided 2026-11-12: serialised across the cluster, ADR 52.)
 
 The platform decisions were settled on 2026-11-05 (ADR 26). Before going public the user checks the name's
 trademarks and registers a domain; whether "asset" replaces "file" is decided with the first DAM spec.
