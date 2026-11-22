@@ -40,9 +40,9 @@ if TYPE_CHECKING:  # for annotations only
 _DEAD = [s.value for s in DEAD]
 _NOT_HELD = [*_DEAD, FileStatus.PENDING.value]   # billed storage: dead, or reserved but no bytes yet (ADR 62)
 # Ending a version that holds bytes: one without uploaded_at (from before migration 020, or verified by older code
-# during the rollout) gets its old updated_at, never earlier than the arrival, so the days it was kept stay billed.
-# The right side reads the row before the update. ADR 62.
-_ARRIVED_BY_NOW = ", uploaded_at = COALESCE(uploaded_at, updated_at)"
+# during the rollout) gets its old updated_at as its arrival, so the days it was kept stay billed. In an UPDATE the
+# right side reads the row as it was before. ADR 62.
+_ARRIVAL_OR_OLD_UPDATE: LiteralString = "COALESCE(uploaded_at, updated_at)"
 
 # (FileRecord field, SQL expression) for the version+file join
 _FIELDS = (
@@ -297,7 +297,7 @@ class PostgresRepo:
                     fields["ended_at"] = fields["updated_at"]      # held until now (ADR 62)
                 sets = ", ".join(["status = %s"] + [f"{k} = %s" for k in fields])
                 if old_status not in DEAD and old_status != FileStatus.PENDING and to_status in DEAD:
-                    sets += _ARRIVED_BY_NOW   # a version from before uploaded_at existed keeps its days (ADR 62)
+                    sets += ", uploaded_at = " + _ARRIVAL_OR_OLD_UPDATE
                 conn.execute(_q(f"UPDATE file_versions SET {sets} WHERE file_id = %s AND version = %s"),
                              [to_status.value, *fields.values(), file_id, ver])
                 if old_status not in DEAD and to_status in DEAD:
@@ -326,8 +326,8 @@ class PostgresRepo:
                 conn.execute("UPDATE file_versions SET status = 'deleted', updated_at = %s, reason_code = %s, "
                              "reason = COALESCE(NULLIF(%s, ''), reason), "
                              "ended_at = CASE WHEN status <> ALL(%s) THEN %s ELSE ended_at END, "
-                             "uploaded_at = CASE WHEN status <> ALL(%s) THEN COALESCE(uploaded_at, updated_at) "
-                             "ELSE uploaded_at END "
+                             "uploaded_at = CASE WHEN status <> ALL(%s) THEN " + _ARRIVAL_OR_OLD_UPDATE +
+                             " ELSE uploaded_at END "
                              "WHERE file_id = %s AND status <> 'deleted'",
                              (now, reason_code, reason, _DEAD, now, _NOT_HELD, file_id))
                 self._insert_outbox(conn, outbox)

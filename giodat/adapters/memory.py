@@ -301,7 +301,7 @@ class MemoryRepo:
     def _held_at(self, f: str, n: int, v: FileRecord, end: float) -> bool:
         # as Postgres's _SETTLE_SQL: bytes arrived before `end` and not ended by then
         dead = v.status in DEAD
-        has_bytes = not dead and v.status != FileStatus.PENDING   # not _NOT_HELD: updated_at may stand in
+        has_bytes = not dead and v.status != FileStatus.PENDING   # only these may use updated_at as their arrival
         arrived = self.uploaded_at.get((f, n), v.updated_at if has_bytes else None)
         ended = self.ended_at.get((f, n))
         return arrived is not None and arrived < end and (not dead or (ended is not None and ended >= end))
@@ -633,7 +633,7 @@ class MemoryRepo:
             if v.status not in DEAD and to_status in DEAD:
                 self._release(v)
                 self.ended_at[(v.file_id, v.version)] = fields.get("updated_at", time.time())
-                if v.status != FileStatus.PENDING:  # as Postgres's _ARRIVED_BY_NOW: the old updated_at
+                if v.status != FileStatus.PENDING:  # as Postgres's _ARRIVAL_OR_OLD_UPDATE: the old updated_at
                     self.uploaded_at.setdefault((v.file_id, v.version), v.updated_at)
             v.status = to_status
             for k, val in fields.items():

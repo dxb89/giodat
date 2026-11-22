@@ -31,6 +31,7 @@ change stay as frozen (ADR 53: never recomputed).
 Cost: a day no run recorded bills no storage at all, a whole day for each tenant; bytes that arrive in a day's
 last minutes count from the next day, and versions that ended before migration 021 aren't counted for the days
 before they ended. The times come from the hosts' clocks (kept by NTP): a delete within seconds of midnight
-stamped by a fast clock counts for that day, the one way left to bill over, by seconds' worth of a day; no clock
-removes it. Settling is one correlated sum per tenant and day, fine at this load (the index on files
+stamped by a fast clock counts for that day, one way left to bill over, by seconds' worth of a day; no clock
+removes it. The other: a restore made before this change and still not indexed has an `updated_at` from before its
+copy finished, so a copy that ran across midnight counts for that day (seconds, as above). Settling is one correlated sum per tenant and day, fine at this load (the index on files
 (tenant_id, status) serves it; a `shortcut:` in `postgres.py`); a daily total kept per version event is the upgrade.

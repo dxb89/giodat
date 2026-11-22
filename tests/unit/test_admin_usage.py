@@ -250,7 +250,8 @@ def test_deleting_a_file_keeps_the_end_of_a_version_that_ended_before(c):
 def _as_before_migration_020(c, file_id):
     # a version verified before uploaded_at existed (or by older code during the rollout): no arrival time
     if hasattr(c.repo, "uploaded_at"):
-        c.repo.uploaded_at.pop((file_id, 1))
+        for key in [k for k in c.repo.uploaded_at if k[0] == file_id]:
+            del c.repo.uploaded_at[key]
     else:
         with c.repo.pool.connection() as conn:
             conn.execute("UPDATE file_versions SET uploaded_at = NULL WHERE file_id = %s", (file_id,))
