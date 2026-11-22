@@ -21,7 +21,8 @@ agrees: when a measurement is missing, bill the lower amount and alert on the ga
   `file_versions.uploaded_at` (migration 020) when a version leaves `pending` for a live status (a restore: once
   its copy is made), and `ended_at` (migration 021) when it goes from live to dead. Older rows fall back so that
   they can only underbill: a live version without `uploaded_at` uses `updated_at` (never earlier than the arrival),
-  a dead version without `ended_at` never counts.
+  and ending it stamps that value, so existing data keeps the days it was kept; a dead version without `ended_at`
+  never counts.
 - **Rounding** of the month's GB-months to 3 decimals goes down, not half up: at most 0.001 GB-months under.
 
 Only storage changes: files, versions and users aren't billed and keep ADR 53's rule. Periods closed before this
@@ -29,5 +30,7 @@ change stay as frozen (ADR 53: never recomputed).
 
 Cost: a day no run recorded bills no storage at all, a whole day for each tenant; bytes that arrive in a day's
 last minutes count from the next day, and versions that ended before migration 021 aren't counted for the days
-before they ended. Settling is one correlated sum per tenant and day, fine at this load (the index on files
+before they ended. The times come from the hosts' clocks (kept by NTP): a delete within seconds of midnight
+stamped by a fast clock counts for that day, the one way left to bill over, by seconds' worth of a day; no clock
+removes it. Settling is one correlated sum per tenant and day, fine at this load (the index on files
 (tenant_id, status) serves it; a `shortcut:` in `postgres.py`); a daily total kept per version event is the upgrade.

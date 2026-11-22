@@ -230,6 +230,52 @@ def test_bytes_deleted_after_a_day_are_still_billed_for_it(c):
     assert row.storage_bytes == len(b"file deleted today") + len(b"version ended today")
 
 
+def test_deleting_a_file_keeps_the_end_of_a_version_that_ended_before(c):
+    # a version that failed yesterday held nothing at yesterday's end, even if its file is only deleted today
+    from giodat.domain import FileStatus, Tenant
+    c.repo.create_tenant(Tenant("acme", quota_bytes=10**9, created_at=0))
+    idents(c)
+    yesterday = c.usage.today() - timedelta(days=1)
+    clock = c.finalizer.clock
+    c.finalizer.clock = lambda: clock() - 2 * 86400   # arrived the day before yesterday
+    fid = upload(c, ALICE, "f.txt", b"failed yesterday")["file_id"]
+    c.repo.rollup_usage(yesterday, snapshot=True)
+    start, end = day_bounds(yesterday)
+    c.repo.transition(fid, [FileStatus.UPLOADED], FileStatus.FAILED, version=1, updated_at=start + 60)
+    c.uploads.delete(ALICE, fid)
+    c.repo.settle_storage(yesterday, yesterday)
+    assert c.repo.list_usage("acme", yesterday.isoformat(), yesterday.isoformat())[0].storage_bytes == 0
+
+
+def _as_before_migration_020(c, file_id):
+    # a version verified before uploaded_at existed (or by older code during the rollout): no arrival time
+    if hasattr(c.repo, "uploaded_at"):
+        c.repo.uploaded_at.pop((file_id, 1))
+    else:
+        with c.repo.pool.connection() as conn:
+            conn.execute("UPDATE file_versions SET uploaded_at = NULL WHERE file_id = %s", (file_id,))
+
+
+def test_an_older_version_deleted_after_a_day_is_still_billed_for_it(c):
+    # every version from before migration 020 has no uploaded_at: ending it must not erase the days it was kept
+    from giodat.domain import FileStatus, Tenant
+    c.repo.create_tenant(Tenant("acme", quota_bytes=10**9, created_at=0))
+    idents(c)
+    yesterday = c.usage.today() - timedelta(days=1)
+    clock = c.finalizer.clock
+    c.finalizer.clock = lambda: clock() - 86400
+    deleted = upload(c, ALICE, "d.txt", b"old file deleted today")["file_id"]
+    failed = upload(c, ALICE, "f.txt", b"old version ended today")["file_id"]
+    for fid in (deleted, failed):
+        _as_before_migration_020(c, fid)
+    c.repo.rollup_usage(yesterday, snapshot=True)
+    c.uploads.delete(ALICE, deleted)
+    c.repo.transition(failed, [FileStatus.UPLOADED], FileStatus.FAILED, version=1, updated_at=time.time())
+    c.repo.settle_storage(yesterday, yesterday)
+    row = c.repo.list_usage("acme", yesterday.isoformat(), yesterday.isoformat())[0]
+    assert row.storage_bytes == len(b"old file deleted today") + len(b"old version ended today")
+
+
 def test_settling_never_raises_a_days_storage(c):
     # bytes that came after the day's last snapshot stay out: settling only ever lowers (ADR 62)
     idents(c)

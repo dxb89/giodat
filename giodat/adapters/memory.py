@@ -300,11 +300,11 @@ class MemoryRepo:
 
     def _held_at(self, f: str, n: int, v: FileRecord, end: float) -> bool:
         # as Postgres's _SETTLE_SQL: bytes arrived before `end` and not ended by then
-        live = v.status not in DEAD and v.status != FileStatus.PENDING
-        arrived = self.uploaded_at.get((f, n), v.updated_at if live else None)
+        dead = v.status in DEAD
+        has_bytes = not dead and v.status != FileStatus.PENDING   # not _NOT_HELD: updated_at may stand in
+        arrived = self.uploaded_at.get((f, n), v.updated_at if has_bytes else None)
         ended = self.ended_at.get((f, n))
-        return arrived is not None and arrived < end and (
-            v.status not in DEAD or (ended is not None and ended >= end))
+        return arrived is not None and arrived < end and (not dead or (ended is not None and ended >= end))
 
     def rollup_usage(self, day: date, snapshot: bool) -> int:
         start, end = day_bounds(day)
@@ -633,6 +633,8 @@ class MemoryRepo:
             if v.status not in DEAD and to_status in DEAD:
                 self._release(v)
                 self.ended_at[(v.file_id, v.version)] = fields.get("updated_at", time.time())
+                if v.status != FileStatus.PENDING:  # as Postgres's _ARRIVED_BY_NOW: the old updated_at
+                    self.uploaded_at.setdefault((v.file_id, v.version), v.updated_at)
             v.status = to_status
             for k, val in fields.items():
                 setattr(v, k, val)
@@ -651,12 +653,14 @@ class MemoryRepo:
             if head is None or head["deleted"]:
                 return False
             head["deleted"] = True
+            now = time.time()
             for (f, _), v in self.versions.items():
                 if f == file_id and v.status != FileStatus.DELETED:
-                    now = time.time()
                     if v.status not in DEAD:
                         self._release(v)
                         self.ended_at[(f, v.version)] = now
+                        if v.status != FileStatus.PENDING:  # as Postgres: the old updated_at
+                            self.uploaded_at.setdefault((f, v.version), v.updated_at)
                     v.status = FileStatus.DELETED
                     v.reason = reason or v.reason
                     v.reason_code = reason_code
