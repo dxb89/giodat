@@ -762,24 +762,24 @@ class PostgresRepo:
         WITH bounds AS (
           SELECT %(since)s::date - date '1970-01-01' AS first_day,
                  %(until)s::date - date '1970-01-01' AS last_day),
-        days_held AS (    -- versions that held bytes, by the day their bytes arrived and the day they ended
+        held_versions AS (    -- each with the day its bytes arrived and the day it ended (dead only)
           SELECT * FROM (
             SELECT f.tenant_id, v.size,
               floor(COALESCE(v.uploaded_at, CASE WHEN v.status <> ALL(%(not_held)s) THEN v.updated_at END))::bigint
                 / 86400 AS arrived,
               CASE WHEN v.status = ANY(%(dead)s) THEN floor(v.ended_at)::bigint / 86400 END AS ended
             FROM file_versions v JOIN files f ON f.file_id = v.file_id
-            WHERE v.status <> ALL(%(dead)s) OR v.ended_at IS NOT NULL) x
+            WHERE v.status <> ALL(%(dead)s) OR v.ended_at IS NOT NULL) versions
           WHERE arrived IS NOT NULL),
         deltas AS (
-          SELECT tenant_id, GREATEST(arrived, first_day) AS day, size AS bytes FROM days_held, bounds
+          SELECT tenant_id, GREATEST(arrived, first_day) AS day, size AS bytes FROM held_versions, bounds
           WHERE arrived <= last_day
           UNION ALL
-          SELECT tenant_id, GREATEST(ended, arrived, first_day), -size FROM days_held, bounds
+          SELECT tenant_id, GREATEST(ended, arrived, first_day), -size FROM held_versions, bounds
           WHERE ended IS NOT NULL AND GREATEST(ended, arrived) <= last_day
           UNION ALL
           SELECT tenant_id, day - date '1970-01-01', 0 FROM tenant_usage_daily
-          WHERE day >= %(since)s AND day <= %(until)s),
+          WHERE day >= %(since)s AND day <= %(until)s),    -- the usage rows by date: the index on day serves it
         held AS (
           SELECT tenant_id, day, sum(sum(bytes)) OVER (PARTITION BY tenant_id ORDER BY day) AS bytes
           FROM deltas GROUP BY tenant_id, day)

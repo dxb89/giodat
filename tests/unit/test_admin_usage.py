@@ -337,7 +337,7 @@ def test_a_version_whose_end_is_stamped_before_its_arrival_is_never_counted(c):
     assert [r.storage_bytes for r in rows] == [len(b"kept all along")] * 3
 
 
-def test_an_upload_that_ended_before_its_bytes_came_takes_nothing_off(c):
+def test_an_upload_whose_bytes_never_came_takes_nothing_off_when_it_ends(c):
     # a pending upload that expires has an end but no arrival: it never added its size, so it mustn't subtract it
     from giodat.domain import FileStatus, Tenant
     c.repo.create_tenant(Tenant("acme", quota_bytes=10**9, created_at=0))
