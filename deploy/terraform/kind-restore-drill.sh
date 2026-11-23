@@ -4,7 +4,7 @@
 # backup plus the archived WAL), as after losing the cluster, and its tables must hold what the live ones do. The
 # drill cluster, its volume and its network policy are removed however it ends. ~5-10 minutes. Pass = exit 0.
 set -u
-k() { kubectl --context kind-lab -n giodat "$@"; }
+. "$(dirname "$0")/kind-lib.sh"
 drill=giodat-pg-drill
 counts='select (select count(*) from tenants), (select count(*) from users), (select count(*) from files),
                (select count(*) from file_versions), (select count(*) from audit_events)'

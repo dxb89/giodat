@@ -401,7 +401,10 @@ version); there is no "unlimited" value.
      (`kind_forward`, stopped by `kind_stop_forwards`), the waits (`kind_wait`, `kind_api_ready`), the JWT secret
      (`kind_jwt_secret`: none, as from a sealed OpenBao, stops the script), the edge CA, the APIs' LLM budget. Its
      test runs it with a stub `docker` (`test_a_sealed_openbao_stops_a_kind_script_instead_of_an_empty_token`);
-     another checks no script reads the secret, the CA or a forward itself.
+     another checks no script reads the secret, the CA or a forward itself (`kind-deploy` and `kind-restore-drill`
+     source it too: `k`, `kind_argo`). Two tests still check an order by text position (the probe waits for storage
+     before it runs; the drill builds before the traffic): there the order is the behaviour, and a static test can
+     only read it from the text; running the scripts is the real proof (the kind runs).
   4. One table for the pipeline's stages (worth exploring): a stage is described in `domain.py` (`STAGE_INPUT`),
      `config.py` (`stage_topics`), `finalizer.py` (`_stage_topics`), `bootstrap.py` (`stage()`), `__main__.py`
      (the CLI's choices) and `kafka/access.json` + its tests.

@@ -909,7 +909,7 @@ def test_the_upgrade_drill_rolls_back_to_the_previous_release_then_forward_under
     # forward even after a failed rollback: kind always ends on this tree
     assert "rolling forward anyway" in drill and 'if [ "$status" -eq 0 ]; then' not in drill
     assert '"$tmp/token" &' in drill                                         # a file: an argument shows in ps
-    assert "secret=$(kind_jwt_secret) || exit 1" in drill   # a sealed OpenBao stops the drill (kind-lib.sh)
+    assert "kind_jwt_secret" in drill   # a sealed OpenBao stops it (kind-lib.sh: its own test)
     # this tree's images are built before the traffic: a build on the same machine starved the pods mid-rollout
     build = "docker build -q --label com.docker.compose.project=giodat-dev -t giodat:dev ."
     assert drill.index(build) < drill.index("kind-traffic.py")
@@ -1042,7 +1042,7 @@ def test_both_web_apps_run_next_16_with_a_proxy_on_the_node_runtime():
 
 
 KIND_SCRIPTS = ("kind-e2e", "kind-load-ingest", "kind-load-probe", "kind-upgrade-drill", "kind-oidc-refresh-check",
-                "kind-rollout-check")
+                "kind-rollout-check", "kind-deploy", "kind-restore-drill")
 
 
 def test_the_kind_scripts_reach_the_lab_through_one_library():
@@ -1050,8 +1050,9 @@ def test_the_kind_scripts_reach_the_lab_through_one_library():
     # review 2026-11-19, 3): a fix there reaches every script
     for name in KIND_SCRIPTS:
         script = (ROOT / f"deploy/terraform/{name}.sh").read_text()
-        assert ". deploy/terraform/kind-lib.sh" in script, name
-        assert not re.search(r"port-forward\s+\"?svc/|bao kv get|giodat-edge-ca", script), name
+        assert re.search(r'^\. (deploy/terraform/|"\$\(dirname "\$0"\)/)kind-lib\.sh"?$', script, re.M), name
+        own = r"port-forward\s+\"?svc/|bao kv get|giodat-edge-ca|^k\(\)|--context kind-lab -n (giodat|argocd) "
+        assert not re.search(own, script, re.M), name
 
 
 def _kind_lib(tmp_path, call: str, docker_prints: str) -> subprocess.CompletedProcess[str]:
