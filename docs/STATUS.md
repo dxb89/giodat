@@ -389,10 +389,13 @@ version); there is no "unlimited" value.
      `TENANT_UPDATABLE`, `ACCOUNT_UPDATABLE`); both repos refuse any other field before looking the record up, and
      an update with no fields is False on both (`test_updates_refuse_fields_outside_the_ports_lists_on_both_repos`).
      Was: `MemoryRepo` set whatever it was given, `used_bytes` included (invariants 6, 9).
-  2. The deploy tests read the kind overlay through one module (strong). `test_deploy_config.py` (the most-changed
-     file) parses the overlay about 15 ways (text matches inside patches, a regex target undone by hand, the "deleted
-     on kind" set held twice) and checks the patches' wording, not what kind runs. Best source: `kustomize build`
-     (not in CI: a supply-chain addition, ask first); a shared loader is the cheap first step.
+  2. The deploy tests read the kind overlay in one place (strong): the cheap first step done 2026-11-23. A loader at
+     the top of `test_deploy_config.py` parses the overlay once (`OVERLAY`, `PATCHES`), selects as kustomize does
+     (`Patch.applies_to`: kind, and the target name as an anchored regex), and derives what kind removes
+     (`DELETED_ON_KIND`: a top-level `$patch: delete` only). The old substring test counted the APIs' and web apps'
+     Deployments as deleted (their patches delete env entries), so the hardening test skipped all five; it checks
+     them now. Left: `kustomize build` as the source (what kind really runs), not in CI: a supply-chain addition,
+     ask first.
   3. One sourced setup module for the kind scripts (strong). `kind-e2e`, `kind-load-ingest`, `kind-load-probe`,
      `kind-upgrade-drill`, `kind-oidc-refresh-check` repeat the port-forwards, the readiness wait and the JWT secret
      read; only the upgrade drill fails clearly on a sealed OpenBao (the others export an empty secret: a wall of
