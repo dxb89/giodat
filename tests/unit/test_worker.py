@@ -265,7 +265,7 @@ def test_pipeline_survives_an_elasticsearch_outage(c):
     ({"log_level": "info"}, "LOG_LEVEL"),        # only the long-running commands refused it before
 ])
 def test_an_unusable_setting_stops_the_process_at_start(bad, match):
-    # not at the first question: that request would end in a 500
+    # at start, not later: an LLM setting at the first question (a 500), OCR silently off, a log level at setup
     with pytest.raises(ValueError, match=match):
         Settings(**bad)
 

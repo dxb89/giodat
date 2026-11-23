@@ -596,7 +596,7 @@ def test_on_kind_postgres_backs_up_outside_the_cluster_over_verified_tls():
 
 def test_kind_monitoring_scrapes_what_compose_does_with_the_same_rules_and_job_names():
 
-    # one set of alert rules for both (STATUS: the kind gap): kind loads compose's file as it is
+    # one set of alert rules for both (ADR 54): kind loads compose's file as it is
     tf = (ROOT / "deploy/terraform/monitoring.tf").read_text()
     assert 'yamldecode(file("${path.module}/../../observability/alerts.yml"))' in tf
     docs = list(yaml.safe_load_all((ROOT / "deploy/k8s/overlays/kind/monitoring.yaml").read_text()))
@@ -1028,7 +1028,7 @@ def test_on_kind_each_postgres_cluster_archives_under_its_own_generation():
 
 
 def test_both_web_apps_run_next_16_with_a_proxy_on_the_node_runtime():
-    # Next 16 (STATUS: the upgrade; Next 15 bundled a PostCSS with open advisories): middleware.ts is proxy.ts, which
+    # Next 16 (2026-11-19; Next 15 bundled a PostCSS with open advisories): middleware.ts is proxy.ts, which
     # always runs on the Node.js runtime, the one invariant 15 needs (the proxy and the pages share one OIDC refresh
     # cache per process); no runtime setting to get wrong, no middleware.ts left to run on the edge
     for app in ("web", "admin-web"):
@@ -1046,8 +1046,8 @@ KIND_SCRIPTS = ("kind-e2e", "kind-load-ingest", "kind-load-probe", "kind-upgrade
 
 
 def test_the_kind_scripts_reach_the_lab_through_one_library():
-    # one place for the port-forwards, the readiness waits, the JWT secret and the edge CA (STATUS: architecture
-    # review 2026-11-19, 3): a fix there reaches every script
+    # one place for the port-forwards, the readiness waits, the JWT secret and the edge CA (the architecture
+    # review of 2026-11-19, item 3): a fix there reaches every script
     for name in KIND_SCRIPTS:
         script = (ROOT / f"deploy/terraform/{name}.sh").read_text()
         assert re.search(r'^\. (deploy/terraform/|"\$\(dirname "\$0"\)/)kind-lib\.sh"?$', script, re.M), name
@@ -1087,9 +1087,9 @@ def test_a_sealed_openbao_stops_a_kind_script_instead_of_an_empty_token(tmp_path
 
 
 def test_each_consumer_worker_is_wired_launched_and_allowed_from_one_table(settings, capsys):
-    # Topics.consumers is the one table (STATUS: architecture review 2026-11-19, 4): the CLI offers exactly its workers,
-    # the container wires each to its topic, the retrier may send to exactly those topics, the reconciler re-sends a
-    # stage's files to its worker's topic, and each worker's Kafka login may read its own topic and no other
+    # Topics.consumers is the one table (the architecture review of 2026-11-19, item 4): the CLI offers exactly its
+    # workers, the container wires each to its topic, the retrier may send to exactly those topics, the reconciler
+    # re-sends a stage's files to its worker's topic, and each worker's Kafka login may read its own topic and no other
     import pytest
 
     from giodat.__main__ import main

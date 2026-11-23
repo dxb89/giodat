@@ -1,4 +1,4 @@
-"""Behaviour under load, part 2 (`make load-probe`; STATUS "Load test, the concurrency probe"): overloaded search and
+"""Behaviour under load, part 2 (`make load-probe`; STATUS "Load tests"): overloaded search and
 ask answer fast with 429 (rate limited) or 503 (busy), with Retry-After, and never time out or fail with a 500.
 
 Against the running stack, as it's configured: a fresh tenant with a few documents, then bursts far past the

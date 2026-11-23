@@ -1,6 +1,6 @@
 """Telling an outage from a lost message: a stage worker that hits a transient failure asks
 its own dependencies whether they're up, and records "stage S: dependency down" while one
-isn't. The reconciler doesn't count attempts for a stage in an outage (STATUS: outages)."""
+isn't. The reconciler doesn't count attempts for a stage in an outage (ADR 23)."""
 import pytest
 
 from giodat.outage import OutageWatch, stale_after_s

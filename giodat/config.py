@@ -335,7 +335,8 @@ class Settings:
     topics: Topics = field(default_factory=Topics)
 
     def __post_init__(self) -> None:
-        # a misspelt choice would silently mean the default (no OCR, plain-text logs): refuse it at start
+        # a misspelt choice would mean no OCR or plain-text logs silently, or fail later (the first write, the logging
+        # setup): refuse it at start
         for name, value, allowed in (("OCR", self.ocr, ("none", "tesseract")),
                                      ("LOG_FORMAT", self.log_format, ("json", "text")),
                                      ("LOG_LEVEL", self.log_level, ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")),

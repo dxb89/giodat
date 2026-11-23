@@ -1,4 +1,4 @@
-# Monitoring on kind (STATUS: the gap against compose), kube-prometheus-stack: the Prometheus Operator, Prometheus,
+# Monitoring on kind (ADR 54), kube-prometheus-stack: the Prometheus Operator, Prometheus,
 # Alertmanager, Grafana, kube-state-metrics, node-exporter; metrics-server beside it (kubectl top). What it scrapes in
 # the app namespace (with compose's job names) is the overlay's monitoring.yaml; the alert rules are compose's file,
 # observability/alerts.yml, loaded as is: one set of rules for both (test_deploy_config.py checks it).
