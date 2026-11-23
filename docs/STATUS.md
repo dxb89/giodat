@@ -175,8 +175,10 @@ version); there is no "unlimited" value.
      it is checked; row-level security later if wanted). Production's target decided 2026-11-23: Kubernetes, kind's
      manifests its base, compose shrinking to what kind can't do (ADR 63).
   3. Before connectors or bulk import: pipeline fairness. More partitions done 2026-11-23 (12 a topic, from
-     `kafka/access.json`, compose and kind alike: a stage works on up to 12 files at once). Left, the user's choice
-     to wait for connectors: a per-tenant in-flight cap at the relay, or a bulk lane.
+     `kafka/access.json`, compose and kind alike): the ceiling a stage's workers can scale to; with one worker per
+     stage (today) a stage still handles one file at a time, and a bulk upload still spreads over every partition,
+     so fairness itself comes with the next step. Left, the user's choice to wait for connectors: scale the stages'
+     workers, and a per-tenant in-flight cap at the relay or a bulk lane.
   4. When load is planned: measure Postgres's ceiling on the read path (batched audit writes only if needed); search
      quality alongside, once real documents exist.
   Smaller: encryption at rest and per-tenant keys, tenant export.

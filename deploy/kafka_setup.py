@@ -32,7 +32,8 @@ def bindings(access: dict) -> list[tuple[str, str, str, str, str]]:
 def partitions_to_raise(access: dict, current: dict[str, int]) -> dict[str, int]:
     """The topics with fewer partitions than the file says, and the count they get (Kafka only adds partitions)."""
     want = access["partitions"]
-    return {t: want for t in access["topics"] if current.get(t, want) < want}
+    # 0: a topic just created whose partitions the metadata doesn't show yet (it was made with `want`)
+    return {t: want for t in access["topics"] if 0 < current.get(t, want) < want}
 
 
 def password_env(user: str) -> str:

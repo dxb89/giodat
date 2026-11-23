@@ -61,6 +61,7 @@ def test_another_tenant_finds_nothing_of_the_first_tenants_data(c):
     # the tenant filter alone: acme's own user asked under another tenant, and a share across tenants (the service
     # refuses one; written here straight to the repo) still shows evilcorp nothing
     c.repo.add_share(Share(a[1], "eve", granted_by="alice", role="viewer"))
+    assert set(c.repo.visible_file_ids("acme", "eve", a)) == {a[1]}   # the share is there: the tenant filter hides it
     for tenant, user in (("evilcorp", "eve"), ("evilcorp", "alice")):
         assert c.repo.visible_file_ids(tenant, user, a) == {}, user
         for scope in ("all", "mine", "shared"):

@@ -33,7 +33,17 @@ def test_topics_made_with_fewer_partitions_are_raised_to_the_files_count_and_nev
     access = {"topics": ["a", "b", "c"], "partitions": 12}
     assert kafka_setup.partitions_to_raise(access, {"a": 3, "b": 12, "c": 20}) == {"a": 12}
     assert kafka_setup.partitions_to_raise(access, {}) == {}   # not made yet: created with the count
+    assert kafka_setup.partitions_to_raise(access, {"a": 0}) == {}   # just created, its metadata not there yet
+
+
+def test_every_place_that_makes_topics_takes_their_list_and_count_from_the_file():
+    # one owner (kafka/access.json): compose's setup reads it, kind's chart gets it through Terraform, and the base's
+    # init-topics Job (other clusters) is a checked copy
+    import re
     chart = (ROOT / "deploy/terraform/charts/kafka/templates/topics.yaml").read_text()
     setup = (ROOT / "deploy/kafka_setup.py").read_text()
-    assert "partitions: {{ $.Values.partitions }}" in chart and 'num_partitions=access["partitions"]' in setup
-    assert ACCESS["partitions"] >= 12
+    assert "$.Values.partitions" in chart and 'num_partitions=access["partitions"]' in setup
+    job = (ROOT / "deploy/k8s/base/init-jobs.yaml").read_text().split("name: init-buckets")[0]
+    loop = re.search(r"for t in (.*?); do", job, re.S)
+    assert loop and loop.group(1).replace("\\", " ").split() == ACCESS["topics"]
+    assert re.findall(r"--partitions (\d+)", job) == [str(ACCESS["partitions"])]

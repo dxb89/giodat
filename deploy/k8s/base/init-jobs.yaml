@@ -22,11 +22,13 @@ spec:
           command: ["sh", "-c"]
           args:
             - |
+              # the topics and their partitions as kafka/access.json has them (test_kafka_setup.py checks); an existing
+              # topic keeps its count here (compose's setup and kind's topic operator raise it)
               set -e
               for t in seaweedfs_filer s3-events files.uploaded files.scanned files.extracted files.deleted files.acl \
                        files.dlq files.retry.10s files.retry.1m files.retry.3m files.retry.30s files.retry.2m files.retry.10m; do
                 /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists \
-                  --topic "$t" --partitions 3 --replication-factor 1
+                  --topic "$t" --partitions 12 --replication-factor 1
               done
 ---
 apiVersion: batch/v1

@@ -259,7 +259,7 @@ def test_a_restore_whose_source_is_pruned_during_the_copy_is_a_conflict_not_an_e
     with pytest.raises(Conflict, match="no longer available"):
         c.uploads.restore(BOB, fid, 1)
     assert c.repo.get(fid, 3).status == FileStatus.FAILED
-    assert c.repo.reserved_bytes(ALICE.tenant_id) == held   # its reservation released, what was copied deleted
+    assert c.repo.reserved_bytes(ALICE.tenant_id) == held   # its reservation released, what was copied queued to go
     assert any(v["version"] == 3 for m in c.repo.fetch_outbox() if m.topic == c.settings.topics.deleted
                for v in m.payload["versions"])
 
