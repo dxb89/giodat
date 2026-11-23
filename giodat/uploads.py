@@ -497,12 +497,15 @@ class UploadService:
         try:
             self.store.copy(self.s.clean_bucket, src.object_key, self.s.clean_bucket, rec.object_key)
             self.store.copy(self.s.clean_bucket, src.artifact_key, self.s.clean_bucket, rec.artifact_key)
-        except Exception:
+        except Exception as exc:
             # not left pending with its bytes reserved until the pending TTL: ended now (its reservation
             # released, whatever was copied deleted), and the caller sees the error
             end_version(self.repo, self.s, rec, [FileStatus.PENDING], FileStatus.FAILED,
                         reason="copying the restored content failed", reason_code=ReasonCode.RESTORE_FAILED,
                         now=self.clock())
+            if (self.store.head(self.s.clean_bucket, src.object_key) is None
+                    or self.store.head(self.s.clean_bucket, src.artifact_key) is None):   # pruned meanwhile
+                raise Conflict(f"version {version} content is no longer available") from exc
             raise
         msg = stage_message(self.s.topics.extracted, file_id, rec.version)
         self.repo.transition(file_id, [FileStatus.PENDING], FileStatus.EXTRACTED, outbox=[msg],

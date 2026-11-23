@@ -241,6 +241,23 @@ def test_a_restore_whose_copy_fails_ends_failed_and_gives_its_bytes_back(c):
     assert c.uploads.restore(BOB, fid, 1)["version"] == 4   # trying again works
 
 
+def test_a_restore_whose_source_is_pruned_during_the_copy_is_a_conflict_not_an_error(c):
+    # pruned between the check and the copy: the same answer as when the check sees it (409), not a 500
+    fid = setup_file(c)
+    put_version(c, ALICE, fid, V2)
+    drain(c)
+    src = c.repo.get(fid, 1)
+    copy = c.uploads.store.copy
+
+    def pruned_first(*args):
+        c.store.delete(c.settings.clean_bucket, src.object_key)
+        copy(*args)
+    c.uploads.store.copy = pruned_first
+    with pytest.raises(Conflict, match="no longer available"):
+        c.uploads.restore(BOB, fid, 1)
+    assert c.repo.get(fid, 3).status == FileStatus.FAILED
+
+
 def test_delete_version_and_file(c):
     fid = setup_file(c)
     put_version(c, ALICE, fid, V2)
