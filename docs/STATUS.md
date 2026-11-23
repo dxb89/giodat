@@ -169,8 +169,8 @@ version); there is no "unlimited" value.
   the VM, make Gitea reachable from its network, run `runner-loop.sh`, then retire the dev VM's two runners. If
   `ci.yml`'s GitHub action clones keep breaking (one run in six): mirror the actions in Gitea
   (`DEFAULT_ACTIONS_URL = self`). Compose-only meanwhile: CI's `e2e.yml`. Until it runs, no job checks anything:
-  the local run is the gate, and nothing enforces it. Cheap meanwhile: a pre-push hook (`make lint typecheck` and
-  the unit suite).
+  the local run is the gate; the pre-push hook (`make hooks`, `.githooks/pre-push`) checks lint, types and the unit
+  tests before main is pushed, if installed.
 - **The schema owner is a superuser** (found 2026-11-23): `migrate` connects as `postgres` (compose; kind:
   `deploy/terraform/postgres.tf`), so the owner's `SECURITY DEFINER` functions run as superuser and a hole in one
   reaches COPY PROGRAM and the server's files. Fix: a dedicated owner role with CREATEROLE (migration 011 creates

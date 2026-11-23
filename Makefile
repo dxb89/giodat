@@ -1,4 +1,4 @@
-.PHONY: kind-up kind-e2e kind-load-ingest kind-oidc-refresh-check kind-rollout-check kind-restore-drill kind-upgrade-drill kind-load-probe up down test lint typecheck check e2e search-eval load-ingest load-probe oidc-refresh-check ollama-seed logs web-test web-e2e admin-e2e alerts-test lock migrate
+.PHONY: kind-up kind-e2e kind-load-ingest kind-oidc-refresh-check kind-rollout-check kind-restore-drill kind-upgrade-drill kind-load-probe up down test lint typecheck check e2e search-eval load-ingest load-probe oidc-refresh-check ollama-seed logs web-test web-e2e admin-e2e alerts-test lock migrate hooks
 kind-up:       # the dev stack (kind, ADR 56): build, push to the lab registry, clean, apply (asks; AUTO_APPROVE=1
                # doesn't), push this tree as `lab` and wait for Argo CD's sync (deploy/terraform/SETUP.md: a new machine)
 	deploy/terraform/kind-up.sh
@@ -29,6 +29,8 @@ lint:          # ruff (rules in pyproject.toml); `uv run ruff check --fix ...` f
 typecheck:     # ty (pre-1.0; version pinned by uv.lock)
 	uv run ty check
 check: lint typecheck test
+hooks:         # the pre-push hook (.githooks/pre-push): lint, types and the unit tests before main is pushed
+	git config core.hooksPath .githooks
 e2e:
 	E2E_API_URL=http://localhost:8000 uv run pytest tests/e2e -m e2e   # needs the stack; no sudo
 # one shell (backslashes): the trap brings back the normal settings however it ends (done, failed start, Ctrl-C)

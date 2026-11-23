@@ -452,6 +452,7 @@ review loop uses (optional; read a plugin's hooks before enabling it).
 
 ```bash
 uv sync
+make hooks                                 # once: lint, types and the unit tests run before a push of main
 TEST_DATABASE_URL=postgresql://postgres:dev@localhost:5432/postgres uv run pytest tests/unit tests/integration
                                            # against Postgres (compose's Postgres alone is fine beside kind; without
                                            # TEST_DATABASE_URL: local binaries, then testcontainers)
