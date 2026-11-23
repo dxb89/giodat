@@ -1114,7 +1114,8 @@ def test_each_consumer_worker_is_wired_launched_and_allowed_from_one_table(setti
         acls = KAFKA["users"][f"giodat-{name}"]
         assert {a["name"] for a in acls if a["type"] == "topic" and "Read" in a["operations"]} == {topic}, name
         service = COMPOSE[f"worker-{name}"]
-        assert service["command"] == command[name] and service["environment"]["KAFKA_USERNAME"] == f"giodat-{name}"
+        assert service["command"] == command[name], name
+        assert service["environment"]["KAFKA_USERNAME"] == f"giodat-{name}", name
         container = base[f"worker-{name}"]["spec"]["template"]["spec"]["containers"][0]
         assert container["command"] == command[name], name
         assert kind_logins[f"worker-{name}"] == f"giodat-{name}", name

@@ -262,8 +262,9 @@ def test_pipeline_survives_an_elasticsearch_outage(c):
     ({"ocr": "Tesseract"}, "OCR"),               # misspelt: silently no OCR before
     ({"log_format": "jsonl"}, "LOG_FORMAT"),     # silently plain-text logs before
     ({"es_refresh": "wait-for"}, "ES_REFRESH"),  # an error at the first write before
+    ({"log_level": "info"}, "LOG_LEVEL"),        # only the long-running commands refused it before
 ])
-def test_an_unusable_llm_or_billing_setting_stops_the_process_at_start(bad, match):
+def test_an_unusable_setting_stops_the_process_at_start(bad, match):
     # not at the first question: that request would end in a 500
     with pytest.raises(ValueError, match=match):
         Settings(**bad)

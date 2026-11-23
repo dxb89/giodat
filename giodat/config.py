@@ -338,6 +338,7 @@ class Settings:
         # a misspelt choice would silently mean the default (no OCR, plain-text logs): refuse it at start
         for name, value, allowed in (("OCR", self.ocr, ("none", "tesseract")),
                                      ("LOG_FORMAT", self.log_format, ("json", "text")),
+                                     ("LOG_LEVEL", self.log_level, ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")),
                                      ("ES_REFRESH", self.es_refresh, ("false", "true", "wait_for"))):
             if value not in allowed:
                 raise ValueError(f"{name} {value!r}: one of {', '.join(allowed)}")
