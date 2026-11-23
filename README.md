@@ -690,6 +690,24 @@ Don't expose port 9100 publicly.
   - If you raise `PENDING_TTL_S` above a day, raise `DaysAfterInitiation` too.
 - **Quota:** `tenants.used_bytes` is reserved with a single conditional `UPDATE` in the insert transaction (O(1), race-free). Bytes are released in the same transaction that moves a file to rejected, failed, expired or deleted. Migration `004` backfills the counter.
 
+## Target load
+
+What designs are sized for (CLAUDE.md, "Production practice"): a first production year, with room to grow ten times
+in tenants. Agreed 2026-11-23; not yet measured on a production-like environment (`docs/STATUS.md`).
+
+| | Target | Where it comes from |
+|---|---|---|
+| Tenants | 500 active; designs hold 5,000 | rollup and settling measured at 5,000 tenants, 3M versions (STATUS "Measured") |
+| Users | 20,000; ~40 per tenant, 2,000 in the largest | |
+| Files | 2M files, 3M versions; 200k files in the largest tenant | settling's `shortcut:` holds to ~30M versions |
+| Storage | ~2 TB (~4 GiB per tenant) | `TENANT_QUOTA_BYTES` 10 GiB |
+| Uploads | 1 file/s on average; peaks of 10 files/s for 10 min | the `upload` group's per-tenant limit (600/min); 12 partitions |
+| Searchable | p95 within 5 min at the average rate; a peak drained within 1 h | needs the embeddings service's GPU image (its "Load" note above) |
+| Searches | 50/s at peak, p95 under 1 s | the `search` group's per-tenant limit (3,000/min) |
+| Asks | 2/s at peak, p95 under 30 s; beyond, the extractive fallback | `ASK_MAX_CONCURRENT`, `LLM_TIMEOUT_S` |
+| Availability | 99.9% a month (~43 min down) | |
+| Data loss / recovery | at most 5 min lost (RPO); back within 1 h (RTO) | WAL archiving, the restore drill (`make kind-restore-drill`) |
+
 ## Timeouts and capacity
 
 | Setting | Default | Effect |

@@ -181,8 +181,11 @@ version); there is no "unlimited" value.
 - **A scheduled dependency scan** (found 2026-11-23): the scan runs only when a lock changes or with an audit, and
   no bot runs Renovate, so a new CVE in an unchanged dependency goes unseen. Weekly on the CI runner once it runs;
   until then by hand, weekly, results under "Security audits".
-- **README states no target load** (found 2026-11-23): CLAUDE.md's "Production practice" sizes designs to it.
-  Needs the user's numbers (tenants, users, files and versions per tenant, uploads and searches per second).
+- **Gaps against the target load** (README "Target load", agreed 2026-11-23):
+  1. Embedding on CPU, ~7 chunks/s (~0.35 files/s at ~20 chunks a file), is below even the 1 file/s average:
+     production needs the embeddings service's GPU image (same model, no reindex) or the backlog grows.
+  2. Searches under load take 8-10 s on kind against a p95 of 1 s: the lab on one machine, but no capacity test
+     on a production-like environment exists yet ("Load tests").
 - **Terraform on kind:** OpenBao's lab shortcuts (one unseal key on disk, the root token in use; production:
   auto-unseal and the IdP).
 - **Production deployment config** (Kubernetes, ADR 63: an overlay on `deploy/k8s`, the provider undecided):
