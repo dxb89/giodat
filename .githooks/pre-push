@@ -1,14 +1,23 @@
 #!/bin/sh
 # Checks before main leaves this machine (no CI runs until the isolated runner exists: docs/STATUS.md). Installed by
-# `make hooks` (core.hooksPath). Only a push of main is checked: `make kind-up`'s push of `lab` isn't held up.
+# `make hooks` (core.hooksPath, shared by every worktree; a checkout without .githooks has no hook). Only a push to
+# main is checked: `make kind-up`'s push of `lab` isn't held up, and deleting main isn't checked.
+# The checks run on the working tree, so the pushed commit must be HEAD and the tree clean.
 # Postgres: TEST_DATABASE_URL, else local binaries or Docker; GIODAT_REQUIRE_POSTGRES=1 fails rather than skipping.
 # Skip once, knowingly: git push --no-verify.
 set -eu
-main=no
-while read -r _local_ref _local_sha remote_ref _remote_sha; do
-  [ "$remote_ref" = refs/heads/main ] && main=yes
+zero=0000000000000000000000000000000000000000
+check=no
+while read -r _local_ref local_sha remote_ref _remote_sha; do
+  [ "$remote_ref" = refs/heads/main ] || continue
+  [ "$local_sha" = "$zero" ] && continue
+  if [ "$local_sha" != "$(git rev-parse HEAD)" ] || [ -n "$(git status --porcelain)" ]; then
+    echo "pre-push: main must be pushed from a clean checkout of that commit (HEAD), so the checks test what is pushed; --no-verify skips them" >&2
+    exit 1
+  fi
+  check=yes
 done
-[ "$main" = yes ] || exit 0
+[ "$check" = yes ] || exit 0
 echo "pre-push: make lint typecheck, then the unit tests (main only; skip: --no-verify)" >&2
 make --no-print-directory lint typecheck
 GIODAT_REQUIRE_POSTGRES=1 uv run pytest tests/unit -q -p no:cacheprovider
