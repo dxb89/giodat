@@ -24,6 +24,7 @@ from ..domain import (
     LLM_TOKENS_ACTION,
     SNAPSHOTS,
     Account,
+    AccountStatus,
     Adjustment,
     AuditEvent,
     ClosedPeriod,
@@ -34,6 +35,7 @@ from ..domain import (
     QuotaExceeded,
     Share,
     Tenant,
+    TenantStatus,
     UsageDay,
     day_bounds,
 )
@@ -638,6 +640,7 @@ class MemoryRepo:
     def transition(self, file_id: str, from_statuses: Iterable[FileStatus], to_status: FileStatus,
                    outbox: Sequence[OutboxMessage] = (), version: Optional[int] = None, **fields) -> bool:
         _check_updatable("file_versions", FILE_UPDATABLE, fields)
+        fields.setdefault("updated_at", time.time())   # as Postgres: a status change is stamped
         with self.lock:
             v = self._latest(file_id) if version is None else self.versions.get((file_id, version))
             if v is None or v.status not in set(from_statuses):
@@ -781,7 +784,7 @@ class MemoryRepo:
             if not t or not fields:
                 return False
             for k, v in fields.items():
-                setattr(t, k, v)
+                setattr(t, k, TenantStatus(v) if k == "status" else v)   # read back as the enum, as Postgres
             return True
 
     # ---------------------------------------------------------------- users
@@ -798,7 +801,8 @@ class MemoryRepo:
         with self.lock:
             if account.user_id in self.accounts:
                 return
-            if account.email and any(a.tenant_id == account.tenant_id and a.email == account.email
+            if account.email and any(a.tenant_id == account.tenant_id
+                                     and (a.email or "").lower() == account.email.lower()
                                      for a in self.accounts.values()):
                 account = copy.deepcopy(account)
                 account.email = None  # mirrors the unique (tenant, email) index: keep the first
@@ -821,17 +825,18 @@ class MemoryRepo:
             if not a or not fields:
                 return False
             email = fields.get("email")
-            if email and any(o.user_id != user_id and o.tenant_id == a.tenant_id
-                             and (o.email or "").lower() == email.lower() for o in self.accounts.values()):
-                raise Conflict("users: a unique value is already taken")  # unique (tenant, lower(email))
+            if email is not None and any(o.user_id != user_id and o.tenant_id == a.tenant_id
+                                         and o.email is not None and o.email.lower() == email.lower()
+                                         for o in self.accounts.values()):
+                raise Conflict("users: a unique value is already taken")  # unique (tenant, lower(email)), not NULL
             for k, v in fields.items():
-                setattr(a, k, v)
+                setattr(a, k, AccountStatus(v) if k == "status" else v)   # read back as the enum, as Postgres
             return True
 
     def find_account_by_email(self, tenant_id: str, email: str) -> Optional[Account]:
         with self.lock:
             for a in self.accounts.values():
-                if a.tenant_id == tenant_id and a.email == email:
+                if a.tenant_id == tenant_id and a.email is not None and a.email.lower() == email.lower():
                     return copy.deepcopy(a)
         return None
 

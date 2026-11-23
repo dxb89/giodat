@@ -135,6 +135,38 @@ def test_updates_refuse_fields_outside_the_ports_lists_on_both_repos(c):
     assert not c.repo.update_tenant("acme") and not c.repo.update_account("alice")   # no fields: nothing to do
 
 
+def test_a_transition_without_updated_at_is_stamped_now_on_both_repos(c):
+    # stuck and age checks read updated_at; callers often pass only their own fields (finalizer: attempts)
+    import time
+    c.identity.resolve(ALICE)
+    clock = c.finalizer.clock
+    c.finalizer.clock = lambda: clock() - 86400
+    fid = upload(c, ALICE, "a.txt", b"verified a day ago")["file_id"]
+    before = time.time()
+    assert c.repo.transition(fid, [FileStatus.UPLOADED], FileStatus.UPLOADED, version=1, attempts=1)
+    assert c.repo.get(fid).updated_at >= before
+
+
+def test_statuses_and_emails_read_back_alike_on_both_repos(c):
+    # a status set by its value reads back as the enum; emails are unique per tenant ignoring case (the index is on
+    # lower(email), every non-NULL value, the empty one too)
+    from giodat.domain import Account, AccountStatus, Conflict, TenantStatus
+    c.identity.resolve(ALICE)
+    c.repo.update_account("alice", status="deactivated")
+    c.repo.update_tenant("acme", status="suspended")
+    assert c.repo.get_account("alice").status is AccountStatus.DEACTIVATED
+    assert c.repo.get_tenant("acme").status is TenantStatus.SUSPENDED
+    c.repo.create_account(Account("carol", "acme", email="Carol@acme.com", created_at=0, last_seen_at=0))
+    c.repo.create_account(Account("carl", "acme", email="carol@ACME.com", created_at=0, last_seen_at=0))
+    assert c.repo.get_account("carl").email is None                     # the first one keeps the address
+    assert c.repo.find_account_by_email("acme", "CAROL@acme.com").user_id == "carol"
+    with pytest.raises(Conflict):
+        c.repo.update_account("carl", email="carol@acme.COM")
+    c.repo.update_account("carl", email="")
+    with pytest.raises(Conflict):
+        c.repo.update_account("alice", email="")
+
+
 # ------------------------------------------------------------------ 9. metrics
 def test_metrics_exposition_format():
     reg_before = metrics.REGISTRY.render()
