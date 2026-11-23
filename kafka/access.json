@@ -16,6 +16,7 @@
   "files.retry.2m",
   "files.retry.10m"
  ],
+ "partitions": 12,
  "anonymous": [
   {
    "type": "topic",

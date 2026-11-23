@@ -25,3 +25,15 @@ def test_each_user_has_its_own_password_variable():
     names = [kafka_setup.password_env(u) for u in ACCESS["users"]]
     assert kafka_setup.password_env("giodat-api-internal") == "KAFKA_PW_API_INTERNAL"
     assert len(set(names)) == len(names)
+
+
+def test_topics_made_with_fewer_partitions_are_raised_to_the_files_count_and_never_lowered():
+    # more partitions: more files of a stage in flight at once, and one tenant's bulk upload spread over more queues
+    # (design review 2026-11-19, item 2); compose's setup and kind's chart both take the count from the file
+    access = {"topics": ["a", "b", "c"], "partitions": 12}
+    assert kafka_setup.partitions_to_raise(access, {"a": 3, "b": 12, "c": 20}) == {"a": 12}
+    assert kafka_setup.partitions_to_raise(access, {}) == {}   # not made yet: created with the count
+    chart = (ROOT / "deploy/terraform/charts/kafka/templates/topics.yaml").read_text()
+    setup = (ROOT / "deploy/kafka_setup.py").read_text()
+    assert "partitions: {{ $.Values.partitions }}" in chart and 'num_partitions=access["partitions"]' in setup
+    assert ACCESS["partitions"] >= 12

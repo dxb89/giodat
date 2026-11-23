@@ -8,6 +8,6 @@ metadata:
   labels: {strimzi.io/cluster: {{ $.Values.name }}}
 spec:
   topicName: {{ . }}
-  partitions: 3
+  partitions: {{ $.Values.partitions }}   # kafka/access.json; the operator only ever raises it
   replicas: 1
 {{- end }}

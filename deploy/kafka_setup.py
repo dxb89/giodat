@@ -29,6 +29,12 @@ def bindings(access: dict) -> list[tuple[str, str, str, str, str]]:
     return out
 
 
+def partitions_to_raise(access: dict, current: dict[str, int]) -> dict[str, int]:
+    """The topics with fewer partitions than the file says, and the count they get (Kafka only adds partitions)."""
+    want = access["partitions"]
+    return {t: want for t in access["topics"] if current.get(t, want) < want}
+
+
 def password_env(user: str) -> str:
     """giodat-api-internal -> KAFKA_PW_API_INTERNAL"""
     return "KAFKA_PW_" + user.removeprefix("giodat-").upper().replace("-", "_")
@@ -41,6 +47,7 @@ def main(path: str) -> None:  # pragma: no cover - I/O against a broker; binding
         AclOperation,
         AclPermissionType,
         AdminClient,
+        NewPartitions,
         NewTopic,
         ResourcePatternType,
         ResourceType,
@@ -63,8 +70,12 @@ def main(path: str) -> None:  # pragma: no cover - I/O against a broker; binding
                 if exc.args[0].code() not in ignore:
                     raise SystemExit(f"{what} {key}: {exc}") from None
 
-    settle(admin.create_topics([NewTopic(t, num_partitions=3, replication_factor=1) for t in access["topics"]]),
-           "topic", ignore=(KafkaError.TOPIC_ALREADY_EXISTS,))
+    settle(admin.create_topics([NewTopic(t, num_partitions=access["partitions"], replication_factor=1)
+                                for t in access["topics"]]), "topic", ignore=(KafkaError.TOPIC_ALREADY_EXISTS,))
+    # existing topics made with fewer: raised (keys move to other partitions; the consumers take any order)
+    current = {t: len(m.partitions) for t, m in admin.list_topics(timeout=30).topics.items()}
+    if raise_to := partitions_to_raise(access, current):
+        settle(admin.create_partitions([NewPartitions(t, n) for t, n in raise_to.items()]), "partitions")
     info = ScramCredentialInfo(ScramMechanism.SCRAM_SHA_512, 4096)
     upserts: list[UserScramCredentialAlteration] = [
         UserScramCredentialUpsertion(user, info, os.environ[password_env(user)].encode())

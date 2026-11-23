@@ -174,8 +174,9 @@ version); there is no "unlimited" value.
      repository method taking a tenant or a list of ids, asked as another tenant, finds nothing; a new one fails until
      it is checked; row-level security later if wanted). Production's target decided 2026-11-23: Kubernetes, kind's
      manifests its base, compose shrinking to what kind can't do (ADR 63).
-  3. Before connectors or bulk import: pipeline fairness: more partitions, then a per-tenant in-flight cap at the
-     relay or a bulk lane.
+  3. Before connectors or bulk import: pipeline fairness. More partitions done 2026-11-23 (12 a topic, from
+     `kafka/access.json`, compose and kind alike: a stage works on up to 12 files at once). Left, the user's choice
+     to wait for connectors: a per-tenant in-flight cap at the relay, or a bulk lane.
   4. When load is planned: measure Postgres's ceiling on the read path (batched audit writes only if needed); search
      quality alongside, once real documents exist.
   Smaller: encryption at rest and per-tenant keys, tenant export.
