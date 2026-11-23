@@ -96,7 +96,7 @@ echo '127.0.0.1 gitea' | sudo tee -a /etc/hosts
 docker info --format 'rootless={{.SecurityOptions}} cgroup={{.CgroupVersion}}'   # shows name=rootless, cgroup=2
 cat /sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/cgroup.controllers   # lists cpu memory pids
 sysctl fs.inotify.max_user_instances kernel.keys.maxkeys                          # 1024, 2000
-docker run --rm busybox nslookup github.com                                       # a name resolves inside a container
+docker run --rm busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec nslookup github.com                                       # a name resolves inside a container
 ```
 
 If the last command can't resolve names, the containers can't reach your network's DNS. Give Docker public

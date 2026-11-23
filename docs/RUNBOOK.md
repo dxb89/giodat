@@ -267,7 +267,7 @@ R=614241f622f53c4eeff9890bdc4f31cfecc418b3; S=ca456c06b3a9505ddfd9131408916dd792
 U=https://huggingface.co/intfloat/multilingual-e5-small/resolve/$R/onnx/model.onnx
 until curl -sfL -C - -o model.onnx "$U"; do sleep 5; done; echo "$S  model.onnx" | sha256sum -c -
 docker compose stop embeddings
-docker run --rm -v giodat-dev_embeddings-models:/data -v "$PWD":/src:ro busybox sh -c "
+docker run --rm -v giodat-dev_embeddings-models:/data -v "$PWD":/src:ro busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec sh -c "
   M=/data/models--intfloat--multilingual-e5-small; mkdir -p \$M/blobs \$M/snapshots/$R/onnx
   rm -f \$M/blobs/$S.*; cp /src/model.onnx \$M/blobs/$S
   ln -sf ../../../blobs/$S \$M/snapshots/$R/onnx/model.onnx"

@@ -288,7 +288,7 @@ def test_the_services_role_reads_and_writes_rows_but_cannot_change_the_schema(pg
         with pg_pool_repo.pool.connection() as conn:
             return conn.execute(sql).fetchall() if sql.startswith("SELECT") else conn.execute(sql)
 
-    assert run("SELECT current_user") == [(APP_USER,)]  # the shared suite runs as this role
+    assert run("SELECT current_user") == [(APP_USER,)]  # the tests run as this role
     run("SELECT count(*) FROM files")
     for forbidden in ("CREATE TABLE x (a int)", "DROP TABLE files", "TRUNCATE files",
                       "ALTER TABLE audit_events DISABLE TRIGGER audit_events_no_update",
