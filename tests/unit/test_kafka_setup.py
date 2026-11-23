@@ -42,7 +42,8 @@ def test_every_place_that_makes_topics_takes_their_list_and_count_from_the_file(
     import re
     chart = (ROOT / "deploy/terraform/charts/kafka/templates/topics.yaml").read_text()
     setup = (ROOT / "deploy/kafka_setup.py").read_text()
-    assert "$.Values.partitions" in chart and 'num_partitions=access["partitions"]' in setup
+    assert '{{ required "partitions: kafka/access.json\'s" $.Values.partitions }}' in chart
+    assert 'num_partitions=access["partitions"]' in setup and ACCESS["partitions"] >= 12   # README and STATUS say 12
     job = (ROOT / "deploy/k8s/base/init-jobs.yaml").read_text().split("name: init-buckets")[0]
     loop = re.search(r"for t in (.*?); do", job, re.S)
     assert loop and loop.group(1).replace("\\", " ").split() == ACCESS["topics"]

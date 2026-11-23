@@ -23,7 +23,7 @@ spec:
           args:
             - |
               # the topics and their partitions as kafka/access.json has them (test_kafka_setup.py checks); an existing
-              # topic keeps its count here (compose's setup and kind's topic operator raise it)
+              # topic keeps its count: this Job never raises one (raise it by hand where it runs)
               set -e
               for t in seaweedfs_filer s3-events files.uploaded files.scanned files.extracted files.deleted files.acl \
                        files.dlq files.retry.10s files.retry.1m files.retry.3m files.retry.30s files.retry.2m files.retry.10m; do
