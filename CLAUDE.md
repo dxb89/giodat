@@ -167,8 +167,8 @@ both on the disposable runner VM only (`deploy/ci-runner`: one job per boot, res
    Document text sent to the LLM is fenced (`prompting.py`) and citations are validated (`ask.py`).
 7b. **Credentials per service** (README "Credentials per service"): only `api`/`api-internal` get `JWT_SECRET`,
     `ANTHROPIC_API_KEY` (`x-api-env`); app services connect as the `giodat_app` role (no DDL; new tables get its
-    grants by default privileges), only `migrate` as the owner, a role that is not a superuser (today it is
-    `postgres` in compose and on kind: a STATUS task); storage keys are per service and bucket-scoped
+    grants by default privileges), only `migrate` as the schema owner `giodat_owner`, which is not a superuser, and
+    only `db-roles` as a superuser (ADR 67); storage keys are per service and bucket-scoped
     (`seaweedfs/s3.json`). A new service or bucket access means an entry there; `test_deploy_config.py` checks it.
 8. **Users who can't see a file get 404; users who can see it but lack permission get 403.** One policy
    implements it: `access.py` (`file_access` / `require_file`).

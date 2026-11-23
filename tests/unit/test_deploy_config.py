@@ -99,11 +99,12 @@ def test_only_the_api_holds_the_token_secret_and_the_llm_key():
 def test_services_use_the_restricted_database_role():
     for name, env in APP.items():
         user = env["DATABASE_URL"].split("//")[1].split(":")[0]
-        assert user == ("postgres" if name == "migrate" else "giodat"), name
+        # the superuser only for the roles (db-roles), the schema owner (no superuser) only for migrate
+        assert user == {"init-db-roles": "postgres", "migrate": "giodat_owner"}.get(name, "giodat"), name
 
 
 def test_storage_keys_are_scoped_per_service():
-    keys = {name: env["S3_ACCESS_KEY"] for name, env in APP.items()}
+    keys = {name: env.get("S3_ACCESS_KEY", "") for name, env in APP.items()}
     assert "devkey" not in keys.values()  # the setup identity (Admin) is for init-buckets only
     for name, key in keys.items():
         assert key == "" or key in IDENTITIES, f"{name}: unknown key {key}"
@@ -504,15 +505,18 @@ def test_postgres_goes_through_pgbouncer_and_the_login_role_holds_the_settings_s
     # role holds the default instead, set where each environment makes the login; one PgBouncer, prepared statements on
 
     from giodat.config import Settings
-    timeout = f"ALTER ROLE giodat SET statement_timeout = '{Settings().db_statement_timeout_ms}ms'"
+    # db-roles sets it on the login from DB_STATEMENT_TIMEOUT_MS (test_migrate: a new login gets 5 s): compose's
+    # and kind's db-roles leave that setting at its default, so the login holds the one the services' Settings name
+    assert Settings().db_statement_timeout_ms == 5000
     compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
-    assert timeout in " ".join(compose["services"]["init-db-roles"]["command"])
-    assert timeout in (ROOT / "deploy/k8s/base/db-login-job.yaml").read_text()
+    roles = compose["services"]["init-db-roles"]
+    assert roles["command"][-1] == "db-roles" and "DB_STATEMENT_TIMEOUT_MS" not in roles["environment"]
     for name, svc in compose["services"].items():
         url = (svc.get("environment") or {}).get("DATABASE_URL", "") if isinstance(svc.get("environment"), dict) else ""
         if url:
             via_pooler = "@pgbouncer:6432/" in url
-            assert via_pooler == (name != "migrate"), name                 # migrate: direct (its advisory lock)
+            # migrate: direct (its advisory lock); db-roles too (a superuser's session, once)
+            assert via_pooler == (name not in ("migrate", "init-db-roles")), name
             if via_pooler:
                 assert svc["environment"]["DB_STATEMENT_TIMEOUT_MS"] == "0", name
     image = compose["services"]["pgbouncer"]["image"]
@@ -945,7 +949,7 @@ def test_on_kind_the_setup_jobs_are_argo_hooks_migrate_before_the_rollout():
     # migrations before new code rolls out (invariant 16). Not PreSync: that runs before anything is applied, and on a
     # fresh cluster the Jobs waited for service accounts that only the sync makes (2026-11-18)
     jobs = {d["metadata"]["name"]: d["metadata"].get("annotations", {}) for d in on_kind("Job")}
-    assert set(jobs) == {"migrate", "db-login", "init-buckets", "init-es"}
+    assert set(jobs) == {"migrate", "init-buckets", "init-es"}
     for name, a in jobs.items():
         assert a.get("argocd.argoproj.io/hook") == "Sync", name
         assert a.get("argocd.argoproj.io/hook-delete-policy") == "BeforeHookCreation", name

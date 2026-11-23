@@ -165,10 +165,6 @@ version); there is no "unlimited" value.
   the local run is the gate (its unit job has no Docker: the deploy tests' kustomize render skips there until it
   gets the runner's Docker socket or a pinned kustomize binary, ADR 66); the pre-push hook (`make hooks`, `.githooks/pre-push`) checks lint, types and the unit
   tests before main is pushed, if installed.
-- **The schema owner is a superuser** (found 2026-11-23): `migrate` connects as `postgres` (compose; kind:
-  `deploy/terraform/postgres.tf`), so the owner's `SECURITY DEFINER` functions run as superuser and a hole in one
-  reaches COPY PROGRAM and the server's files. Fix: a dedicated owner role with CREATEROLE (migration 011 creates
-  `giodat_app`), not a superuser; ownership of the schema moved to it.
 - **A scheduled dependency scan** (found 2026-11-23): the scan runs only when a lock changes or with an audit, and
   no bot runs Renovate, so a new CVE in an unchanged dependency goes unseen. Weekly on the CI runner once it runs;
   until then by hand, weekly, results under "Security audits".

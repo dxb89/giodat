@@ -68,8 +68,10 @@ kubectl -n giodat get secret es-user-admin -o jsonpath='{.data.password}' | base
 The CloudNativePG operator runs `giodat-pg`: Postgres 16 (compose's major version), a primary and a streaming
 replica; it promotes the replica when the primary goes. The overlay deletes the base's StatefulSet and makes the
 `postgres` Service a name (`ExternalName`) for CNPG's `giodat-pg-rw`, a DNS alias for a Service whose stable IP the operator
-always routes to the primary, so every `DATABASE_URL` stays. `migrate` still runs as the owner (`postgres`, CNPG's superuser access, the password from
-OpenBao's `giodat/postgres`); the services log in as `giodat` (db-login Job, member of `giodat_app`). Backups: below.
+always routes to the primary, so every `DATABASE_URL` stays. The `migrate` Job's init container (`db-roles`) logs in as `postgres` (CNPG's superuser access, the password
+from OpenBao's `giodat/postgres` `owner_password`) and makes the roles; `migrate` then runs as the schema owner
+`giodat_owner` (no superuser, `schema_owner_password`); the services log in as `giodat` (member of `giodat_app`,
+`app_password`). Backups: below.
 Which instance is the primary changes with a failover (`giodat-pg-2` since 2026-11-18): read it from the cluster.
 
 ```bash
@@ -139,7 +141,7 @@ version in `Chart.yaml`: Terraform compares the version, not the files.
 
 Every credential's value lives in **OpenBao** (`deploy/openbao`: its own container outside kind and compose, TLS from
 the lab's CA, raft storage, an audit log of every request in `docker logs giodat-openbao-openbao-1`), in a versioned
-key-value store `giodat/`: `postgres` (owner, app), `api-auth`, `web-auth`, `storage` (one key per identity), `pgbackups` (CNPG's key at the backups store), `elasticsearch`. The **External Secrets Operator** logs in with its own Kubernetes service account (OpenBao
+key-value store `giodat/`: `postgres` (the superuser, the schema owner, the app login), `api-auth`, `web-auth`, `storage` (one key per identity), `pgbackups` (CNPG's key at the backups store), `elasticsearch`. The **External Secrets Operator** logs in with its own Kubernetes service account (OpenBao
 checks it with the cluster's API; its policy: read `giodat/*`) and makes each Secret from them (`charts/secrets`,
 refreshed every minute, composite values like the database URLs and SeaweedFS's identities built by its templates).
 **Reloader** restarts the workloads whose Secret changed. Terraform sets up that plumbing and holds no value: its state
@@ -190,7 +192,7 @@ backup and the restore drill (every count equal, a row written after the backup 
 The services connect through CNPG's Pooler `giodat-pg-pooler-rw` (PgBouncer 1.25.1, transaction mode, two pods;
 `postgres.tf`, ADR 47): app-db's `url`. The APIs read the audit log, usage and tenant stats from any ready
 instance (`giodat-pg-r`: app-db's `read_url`, `DATABASE_READ_URL`). The statement timeout is the login role's
-(`db-login`: PgBouncer refuses the per-connection one). `migrate` and `db-login` use `postgres`, the primary directly.
+(`db-roles` sets it: PgBouncer refuses the per-connection one). The migrate Job uses the primary directly.
 
 ## Upgrade drill (2026-11-18)
 
@@ -206,7 +208,7 @@ Gitea's `main` of 2026-11-07 couldn't (pass `PREVIOUS=`). Reads only; `migrate` 
 self-heal; Terraform no longer applies it. `make kind-up` builds and pushes the images, commits this tree (committed
 or not) on top of HEAD with the overlay's images pinned to their digests, force-pushes it as `lab`, applies
 Terraform, and waits until Argo has synced that commit and everything is healthy. Your branch, index and working tree
-aren't touched; `main` isn't pushed. The setup Jobs are hooks: `db-login` and `migrate` before the rollout,
+aren't touched; `main` isn't pushed. The setup Jobs are hooks: `migrate` (its init container `db-roles` first) before the rollout,
 `init-buckets` and `init-es` during it. Argo's project allows only `giodat` and `monitoring` and the kinds the overlay
 renders. A kubectl change to the app's resources is reverted within seconds: pause auto-sync for an experiment
 (RUNBOOK). The UI: `kubectl -n argocd port-forward svc/argocd-server 8090:80`, user `admin`, password from the
@@ -383,7 +385,7 @@ kind delete cluster --name lab               # everything, including the data
 - **A local chart changes only with its version:** Terraform compares the chart's version, not its files: bump it.
 - **Jobs that delete themselves show as drift:** the setup Jobs remove themselves 10 minutes after finishing
   (`ttlSecondsAfterFinished`), so Terraform kept wanting to create them again. Under Argo CD they're sync hooks
-  instead (`migrate` and `db-login` before the rollout): "every deploy migrates" by design.
+  instead (`migrate` before the rollout): "every deploy migrates" by design.
 
 ## Open
 

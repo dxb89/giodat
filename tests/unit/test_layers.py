@@ -11,7 +11,7 @@ from pathlib import Path
 PKG = Path(__file__).resolve().parents[2] / "giodat"
 DOMAIN = {"domain", "messages", "prompting"}
 SHARED = {"config", "obs", "metrics"}  # cross-cutting, dependency-free
-ENTRY = {"api", "__main__", "bootstrap", "migrate"}  # wiring, transport, tooling
+ENTRY = {"api", "__main__", "bootstrap", "migrate", "db_roles"}  # wiring, transport, tooling
 THIRD_PARTY_ALLOWED = {"auth": {"jwt"}}  # verifying tokens is auth's job
 STD = set(sys.stdlib_module_names) | {"__future__"}
 

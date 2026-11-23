@@ -7,6 +7,7 @@
   python -m giodat reindex --into chunks-v2 [--swap] [--shards N] [--route-by-tenant]
   python -m giodat reconciler [--interval 60]
   python -m giodat housekeeping [--interval 3600]
+  python -m giodat db-roles [--owner giodat_owner] [--app-login giodat]   (as a superuser, before migrate)
   python -m giodat token --user alice --tenant acme [--email a@acme.com --name Alice]
   python -m giodat admin tenant-suspend|tenant-activate <tenant_id>
   python -m giodat admin tenant-update <tenant_id> [--quota-gb N] [--plan P] [--rate-multiplier X]
@@ -85,6 +86,10 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     mg.add_argument("--baseline", type=int, metavar="N",
                     help="adopt a database created by initdb: record 001..N as applied, then migrate")
     mg.add_argument("--dir", default=None, help="migrations directory (default: ./migrations)")
+    dr = sub.add_parser("db-roles", help="as a superuser, before migrate: the schema owner (no superuser), giodat_app, "
+                                         "the services' login; hands what a superuser made in `public` to the owner")
+    dr.add_argument("--owner", default="giodat_owner", help="the schema owner migrate logs in as")
+    dr.add_argument("--app-login", default="giodat", help="the services' login (a member of giodat_app)")
     ex = sub.add_parser("extractor", help="serve the extraction sandbox (compose: a Unix socket, no network)")
     ex.add_argument("--socket", required=True,
                     help="a Unix socket path, or tcp://HOST:PORT on Kubernetes (its own pod, no egress: ADR 28)")
@@ -185,6 +190,24 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
             print("applied: " + ", ".join(applied) if applied else "database is up to date")
         except MigrationError as exc:
             raise SystemExit(f"migrate: {exc}") from None
+        return
+
+    if args.cmd == "db-roles":
+        import psycopg
+
+        from .db_roles import provision
+        settings = Settings.from_env()   # DATABASE_URL: a superuser's; DB_OWNER_PASSWORD, DB_APP_PASSWORD
+        if not (settings.db_owner_password and settings.db_app_password):
+            raise SystemExit("db-roles: set DB_OWNER_PASSWORD and DB_APP_PASSWORD")
+        try:
+            with psycopg.connect(settings.database_url, autocommit=True) as conn:
+                moved = provision(conn, owner=args.owner, owner_password=settings.db_owner_password,
+                                  app_login=args.app_login, app_password=settings.db_app_password,
+                                  statement_timeout_ms=settings.db_statement_timeout_ms)
+        except (PermissionError, psycopg.OperationalError) as exc:
+            raise SystemExit(f"db-roles: {exc}") from None
+        print(f"db-roles: {args.owner} owns the schema ({moved} objects moved to it); "
+              f"{args.app_login} is in giodat_app")
         return
 
     if args.cmd == "token":

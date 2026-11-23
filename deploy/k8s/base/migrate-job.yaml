@@ -2,6 +2,8 @@
 # forever). No depends_on in Kubernetes: while Postgres isn't up yet, migrate fails and the Job retries with back-off.
 # ttlSecondsAfterFinished removes the finished Job, so the next apply creates it again and migrations run
 # on every apply (they're idempotent: applied ones are skipped). A Job's pod template can't be changed in place.
+# First, as an init container, the roles (giodat/db_roles.py, as compose's init-db-roles): the schema owner
+# giodat_owner (no superuser), giodat_app and the services' login; it alone gets the superuser's password.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -15,6 +17,22 @@ spec:
       serviceAccountName: migrate
       automountServiceAccountToken: false   # no Kubernetes API calls
       securityContext: {seccompProfile: {type: RuntimeDefault}, runAsNonRoot: true, runAsUser: 1000}
+      initContainers:
+        - name: db-roles
+          image: giodat:dev
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          imagePullPolicy: Never
+          command: ["python", "-m", "giodat", "db-roles"]
+          env:
+            - name: DATABASE_URL     # a superuser: it creates roles and hands the schema to the owner
+              valueFrom:
+                secretKeyRef: {name: postgres-owner, key: url}
+            - name: DB_OWNER_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: db-owner, key: password}
+            - name: DB_APP_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: app-db, key: password}
       containers:
         - name: migrate
           image: giodat:dev
@@ -22,6 +40,6 @@ spec:
           imagePullPolicy: Never     # a local image (minikube image load), never pulled from a registry
           command: ["python", "-m", "giodat", "migrate"]
           env:
-            - name: DATABASE_URL     # the schema owner: migrations need DDL
+            - name: DATABASE_URL     # the schema owner (no superuser): migrations need DDL
               valueFrom:
-                secretKeyRef: {name: postgres-owner, key: url}
+                secretKeyRef: {name: db-owner, key: url}

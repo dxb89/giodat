@@ -125,7 +125,7 @@ The schema lives in `migrations/NNN_name.sql`, and `python -m giodat migrate` ap
 
 Each service gets only what it needs, so a compromised one (the extract worker opens hostile files) can't reach the rest:
 
-- **Postgres:** migrations run as the schema owner (compose: `postgres`); everything else connects as a login in the `giodat_app` role (migration 011): rows only, no DDL, no `TRUNCATE`, no edits to the migration history or the audit log. Compose's `init-db-roles` creates the dev login `giodat` and sets its statement timeout (`ALTER ROLE giodat SET statement_timeout = '5s'`: the services reach Postgres through PgBouncer, `pgbouncer/` in compose, which refuses a per-connection timeout; `migrate` connects directly). In production create it yourself, with a generated password (`CREATE ROLE ... LOGIN PASSWORD ... IN ROLE giodat_app`); where the migrate user can't `CREATE ROLE`, create `giodat_app` and `searchsvc_app` (NOLOGIN) before migrations 008 and 011 run: 008 needs the old `searchsvc_app`, and 012 takes its rights away again and drops it (where the migrate user may not, it leaves a notice: then a DBA runs `DROP OWNED BY searchsvc_app; DROP ROLE searchsvc_app` in each database).
+- **Postgres:** three logins, each for one job. `python -m giodat db-roles` runs first, as a superuser (the only thing that uses one; compose: `init-db-roles`, kind: the `migrate` Job's init container): it creates the schema owner `giodat_owner`, the `giodat_app` role and the services' login `giodat` in it with its statement timeout (`DB_STATEMENT_TIMEOUT_MS`: the services reach Postgres through PgBouncer, `pgbouncer/` in compose, which refuses a per-connection timeout), and hands everything in schema `public` to the owner. Idempotent; a password is set only when its login is created (`DB_OWNER_PASSWORD`, `DB_APP_PASSWORD`). Then `migrate` runs as `giodat_owner`, which owns the schema and is no superuser: a hole in one of its `SECURITY DEFINER` functions stays inside the schema (no `COPY ... PROGRAM`, no server files). It may create roles (migration 008 makes the old `searchsvc_app`, 012 drops it again): in Postgres 16 that can't make a superuser or alter roles others made. Everything else connects as `giodat`: rows only, no DDL, no `TRUNCATE`, no edits to the migration history or the audit log. In production, run `db-roles` with your DBA's superuser and the secret store's passwords, or create the same roles yourself (`giodat/db_roles.py` lists them).
 - **Storage:** one key per service, scoped to its buckets (`seaweedfs/s3.json`; on AWS, one IAM policy each). The extract worker can only read and write the clean bucket; relay, retrier and acl get no key. The `devkey` Admin identity is for `init-buckets` only.
 - **Extraction:** the files are parsed in the `extractor` container: no network (`network_mode: none`), no environment, read-only, no capabilities. `worker-extract` (which has the storage key) only passes bytes over a Unix socket on a shared volume.
 - **API only:** the token secret (`JWT_SECRET`), `ANTHROPIC_API_KEY` and the API's storage key (`x-api-env` in compose).
@@ -504,7 +504,8 @@ its own values in `docker-compose.yml`.
 
 | Setting | Default | What |
 |---|---|---|
-| `DATABASE_URL` | `postgresql://postgres:dev@localhost:5432/search` | Postgres (services connect as the `giodat_app` role; `migrate` as the owner) |
+| `DATABASE_URL` | `postgresql://postgres:dev@localhost:5432/search` | Postgres (services connect as the `giodat_app` role; `migrate` as the schema owner `giodat_owner`; `db-roles` as a superuser) |
+| `DB_OWNER_PASSWORD` / `DB_APP_PASSWORD` | (empty) | `db-roles` only: the passwords of the schema owner and the services' login, set when it creates them (never reset: rotating is the RUNBOOK's) |
 | `BILLING_FIRST_PERIOD` | (empty: billing off) | The first billing period closed and billed, `YYYY-MM` (the first full month after the release that started metering): earlier months never close |
 | `BILLING_PROVIDER` | (empty: none) | Where closed periods are pushed: empty (they wait, metered) or `file` (`BILLING_EXPORT_PATH`, a JSON line per meter: the lab's stand-in for a billing provider) |
 | `BILLING_EXPORT_PATH` | `billing/reports.jsonl` | The `file` provider's file |
@@ -717,7 +718,7 @@ in tenants. Agreed 2026-11-23; not yet measured on a production-like environment
 |---|---|---|
 | `API_THREADS` | 64 | AnyIO thread pool for sync endpoints, per process |
 | `DB_POOL_MAX` / `DB_POOL_TIMEOUT_S` | 10 / 5 s | waiting longer for a connection returns `503 Retry-After: 2` |
-| `DB_STATEMENT_TIMEOUT_MS` | 5000 | Postgres cancels slow queries; sent per connection. `0`: not sent, for PgBouncer (it refuses the `options` that carry it): the login role holds the timeout instead (`ALTER ROLE ... SET statement_timeout`, as compose and the `db-login` Job do) |
+| `DB_STATEMENT_TIMEOUT_MS` | 5000 | Postgres cancels slow queries; sent per connection. `0`: not sent, for PgBouncer (it refuses the `options` that carry it): the login role holds the timeout instead (`db-roles` sets it from this setting: `ALTER ROLE ... SET statement_timeout`) |
 | `S3_CONNECT_TIMEOUT_S` / `S3_READ_TIMEOUT_S` | 5 / 30 | boto3 timeouts |
 | `ES_SEARCH_TIMEOUT_S` | 5 | client timeout for searches; ES is also told to stop at ~4.5 s |
 | `ES_ROUTE_BY_TENANT` | false | route chunks and searches to the tenant's shards; needs an index built for it (see "Elasticsearch routing by tenant") |

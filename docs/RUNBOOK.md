@@ -399,7 +399,8 @@ printf '{"search": "%s"}' "$(openssl rand -hex 24)" | b kv patch -mount=giodat e
 | JWT key (`api-auth`, `jwt-secret`) | nothing | every token and dev session becomes invalid |
 | Storage key (`storage`, the identity) | nothing | the S3 gateway (it reads the keys only at start) and the service restart together (checked: 74 s); a request in flight may fail once and is retried |
 | Postgres app login (`postgres`, `app_password`) | **first** `ALTER ROLE giodat PASSWORD '<new>'` in the primary, then the patch | else the services restart with a password Postgres refuses |
-| Postgres owner (`postgres`, `owner_password`) | the patch only | CNPG applies it (the Secret carries `cnpg.io/reload`: without that label CNPG ignored the change, found 2026-11-11); migrate uses it next run |
+| Postgres schema owner (`postgres`, `schema_owner_password`) | **first** `ALTER ROLE giodat_owner PASSWORD '<new>'` in the primary, then the patch | else the next migrate Job logs in with a password Postgres refuses (db-roles never resets one) |
+| Postgres superuser (`postgres`, `owner_password`) | the patch only | CNPG applies it (the Secret carries `cnpg.io/reload`: without that label CNPG ignored the change, found 2026-11-11); migrate uses it next run |
 | Redis password (`redis`, `password`) | nothing | Valkey and every client restart (checked: 102 s); rate-limit counters start over |
 | Backup key (`pgbackups`, `cnpg`) | then `deploy/pgbackups/setup.sh` (it writes the key into the store's `s3.json` and restarts the store) | until both have it, archiving fails and WAL waits on the primary; CNPG's plugin reads the Secret per operation |
 

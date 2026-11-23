@@ -80,3 +80,4 @@ not on the days they were decided.
 | 64 | [The audit log keeps a year, whatever the app asks](0064-the-audit-log-keeps-a-year-whatever-the-app-asks.md) | 2026-11-23 | Accepted; built by migrations 023-025 (025: the month tables, which 024 missed) |
 | 65 | [Repositories are tested against Postgres only](0065-repositories-are-tested-against-postgres-only.md) | 2026-11-23 | Accepted; replaces invariant 9's twin rule (the memory repository mirroring Postgres) |
 | 66 | [The deploy tests check the rendered kind overlay](0066-the-deploy-tests-check-the-rendered-kind-overlay.md) | 2026-11-23 | Accepted |
+| 67 | [The schema owner is not a superuser](0067-the-schema-owner-is-not-a-superuser.md) | 2026-11-24 | Accepted |

@@ -109,13 +109,23 @@ def pg_dsn(tmp_path_factory):
     if gen is None:
         unavailable("set TEST_DATABASE_URL, install Postgres binaries, or install testcontainers + Docker")
     dsn = next(gen)
+    import psycopg
+
+    from giodat.db_roles import provision
     from giodat.migrate import Migrator, connect_factory, discover
-    Migrator(connect_factory(dsn), discover()).migrate()  # the real migrations, via the real tool
+    with psycopg.connect(dsn, autocommit=True) as admin:   # as a deploy does: the roles first, as a superuser
+        provision(admin, owner=OWNER_USER, owner_password=OWNER_PASSWORD)
+    u = urlparse(dsn)
+    owner = urlunparse(u._replace(netloc=f"{OWNER_USER}:{OWNER_PASSWORD}@{u.hostname}:{u.port or 5432}"))
+    Migrator(connect_factory(owner), discover()).migrate()  # the real migrations, via the real tool, as the owner
     yield dsn
     gen.close()
 
 
 APP_USER, APP_PASSWORD = "giodat_test_app", "test-app"
+# the schema owner the migrations run as: no superuser (giodat/db_roles.py); a test name, since roles are per cluster
+# and TEST_DATABASE_URL may be compose's, whose giodat_owner is the real one
+OWNER_USER, OWNER_PASSWORD = "giodat_test_owner", "test-owner"
 
 
 @pytest.fixture(scope="session")

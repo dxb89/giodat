@@ -12,7 +12,6 @@ resources:
   - postgres.yaml
   - infra.yaml
   - migrate-job.yaml
-  - db-login-job.yaml
   - init-jobs.yaml
   - api.yaml
   - extractor.yaml

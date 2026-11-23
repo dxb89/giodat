@@ -104,7 +104,7 @@ spec:
       ports: [{port: 8333}]
 ---
 # Postgres: the instances reach each other (replication), the pooler and CNPG's operator them; the APIs read from the
-# replicas directly (DATABASE_READ_URL); migrate and db-login connect as the owner
+# replicas directly (DATABASE_READ_URL); the migrate Job connects as the superuser (db-roles), then the owner
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: postgres-instances, namespace: giodat}
@@ -115,7 +115,7 @@ spec:
     - from:
         - podSelector: {matchLabels: {cnpg.io/cluster: giodat-pg}}
         - podSelector: {matchExpressions: [{key: app, operator: In, values: [api, api-internal]}]}
-        - podSelector: {matchExpressions: [{key: job-name, operator: In, values: [migrate, db-login]}]}
+        - podSelector: {matchExpressions: [{key: job-name, operator: In, values: [migrate]}]}
       ports: [{port: 5432}]
     - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: cnpg-system}}}]
       ports: [{port: 8000}, {port: 5432}]
@@ -177,12 +177,12 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: jobs-egress-default-deny, namespace: giodat}
 spec:
-  podSelector: {matchExpressions: [{key: job-name, operator: In, values: [migrate, db-login, init-buckets, init-es]}]}
+  podSelector: {matchExpressions: [{key: job-name, operator: In, values: [migrate, init-buckets, init-es]}]}
   policyTypes: [Egress]
   egress:
     - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}, podSelector: {matchLabels: {k8s-app: kube-dns}}}]
       ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
-    - to: [{podSelector: {matchLabels: {cnpg.io/cluster: giodat-pg, cnpg.io/podRole: instance}}}]   # migrate, db-login
+    - to: [{podSelector: {matchLabels: {cnpg.io/cluster: giodat-pg, cnpg.io/podRole: instance}}}]   # migrate (and its db-roles)
       ports: [{port: 5432}]
     - to: [{podSelector: {matchLabels: {app.kubernetes.io/name: seaweedfs, app.kubernetes.io/component: s3}}}]   # init-buckets
       ports: [{port: 8333}]

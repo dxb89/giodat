@@ -20,7 +20,7 @@ CONTAINER = "giodat-openbao-openbao-1"
 def layout(identities: list[str], es_users: list[str]) -> dict[str, list[str]]:
     """OpenBao path -> fields: the one map of where each credential lives (charts/secrets reads the same paths)."""
     return {
-        "postgres": ["owner_password", "app_password"],
+        "postgres": ["owner_password", "app_password", "schema_owner_password"],  # superuser, giodat, giodat_owner
         "api-auth": ["jwt-secret"],
         "web-auth": ["web", "admin_web", "operator_web"],
         "storage": identities,

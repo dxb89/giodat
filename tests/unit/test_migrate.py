@@ -552,3 +552,91 @@ def test_the_callers_session_settings_cant_make_the_month_drop_take_a_month_past
         finally:
             conn.execute("RESET extra_float_digits")
     assert pg_admin.execute("SELECT to_regclass(%s)", (name,)).fetchone() != (None,)
+
+
+# ------------------------------------------------------------------ the schema owner is not a superuser (db-roles)
+from pgfixture import OWNER_PASSWORD, OWNER_USER  # noqa: E402 - with the tests that use them
+
+
+def _owner_dsn(dsn: str, owner: str, password: str) -> str:
+    from urllib.parse import urlparse, urlunparse
+    u = urlparse(dsn)
+    return urlunparse(u._replace(netloc=f"{owner}:{password}@{u.hostname}:{u.port or 5432}"))
+
+
+def _provision(dsn: str, owner: str, **kw):
+    import psycopg
+
+    from giodat.db_roles import provision
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        return provision(conn, owner=owner, owner_password=OWNER_PASSWORD, **kw)
+
+
+def _owned_by_others(dsn: str, owner: str) -> list:
+    return q(dsn, """
+        SELECT c.relname FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace
+          AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'i', 'I') AND c.relowner <> %(o)s::regrole
+        UNION ALL SELECT p.proname FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace
+          AND p.proowner <> %(o)s::regrole
+        UNION ALL SELECT 'schema public' FROM pg_namespace WHERE nspname = 'public' AND nspowner <> %(o)s::regrole""",
+             {"o": owner})
+
+
+def test_every_migration_runs_from_scratch_as_an_owner_that_is_not_a_superuser(fresh_db):
+    # production practice: the schema's owner can't do what a superuser can (COPY PROGRAM, reading the server's files),
+    # so a hole in one of its SECURITY DEFINER functions stays inside the schema (STATUS, 2026-11-23)
+    owner = OWNER_USER
+    _provision(fresh_db, owner)
+    as_owner = _owner_dsn(fresh_db, owner, OWNER_PASSWORD)
+    assert q(as_owner, "SELECT rolsuper, rolcreatedb, rolbypassrls FROM pg_roles WHERE rolname = current_user") \
+        == [(False, False, False)]
+    assert migrator(as_owner).migrate() == [f"{x.version:03d}_{x.name}" for x in REAL]
+    assert _owned_by_others(fresh_db, owner) == []
+    # the app role got its rights on every table, the old searchsvc_app none (008 made it, 012 took it away)
+    missing = q(fresh_db, """SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace
+                             AND relkind IN ('r', 'p') AND relname <> 'schema_migrations'
+                             AND NOT has_table_privilege('giodat_app', oid, 'SELECT')""")
+    assert missing == []
+    left = q(fresh_db, """SELECT count(*) FROM pg_class c, aclexplode(c.relacl) a
+                          WHERE c.relnamespace = 'public'::regnamespace
+                            AND a.grantee::regrole::text = 'searchsvc_app'""")
+    assert left == [(0,)]
+
+
+def test_db_roles_hands_a_database_the_superuser_migrated_to_the_owner_and_the_owner_migrates_on(fresh_db):
+    # kind and compose until 2026-11-24: migrate ran as `postgres`, which owns every object
+    owner = OWNER_USER
+    older = [m for m in REAL if m.version < 28]
+    migrator(fresh_db, older).migrate()
+    assert _owned_by_others(fresh_db, owner)
+    _provision(fresh_db, owner)
+    assert _owned_by_others(fresh_db, owner) == []
+    as_owner = _owner_dsn(fresh_db, owner, OWNER_PASSWORD)
+    assert [a for a in migrator(as_owner).migrate()] == [f"{x.version:03d}_{x.name}" for x in REAL if x.version >= 28]
+    # a table a later migration makes, as the owner, still gets the app role's rights (028: the owner's defaults)
+    import psycopg
+    with psycopg.connect(as_owner, autocommit=True) as conn:
+        conn.execute("CREATE TABLE later_feature (id int)")
+    assert q(fresh_db, "SELECT has_table_privilege('giodat_app', 'later_feature', 'INSERT')") == [(True,)]
+    # and the owner's functions still let the app write its audit log a month ahead (they run as the owner now)
+    q(fresh_db, "SELECT audit_month_partition(now() + interval '1 month')")
+
+
+def test_db_roles_is_idempotent_creates_the_app_login_once_and_never_resets_a_password(fresh_db):
+    owner, login = OWNER_USER, "giodat_test_login"
+    _provision(fresh_db, owner, app_login=login, app_password="first")
+    _provision(fresh_db, owner, app_login=login, app_password="second")   # a rotation is the RUNBOOK's, not ours
+    as_login = _owner_dsn(fresh_db, login, "first")
+    assert q(as_login, "SELECT pg_has_role(current_user, 'giodat_app', 'MEMBER')") == [(True,)]
+    assert q(as_login, "SELECT current_setting('statement_timeout')") == [("5s",)]
+
+
+def test_db_roles_refuses_to_run_without_a_superuser(fresh_db):
+    owner = OWNER_USER
+    _provision(fresh_db, owner)
+    import psycopg
+
+    from giodat.db_roles import provision
+    with psycopg.connect(_owner_dsn(fresh_db, owner, OWNER_PASSWORD), autocommit=True) as conn:
+        with pytest.raises(PermissionError, match="superuser"):
+            provision(conn, owner=owner, owner_password="x")

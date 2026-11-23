@@ -1,8 +1,9 @@
 # Postgres through the CloudNativePG operator (ADR 34): a primary and a streaming replica, failover by the
 # operator. The kind overlay deletes the base's StatefulSet and makes its `postgres` Service a name for CNPG's
 # `giodat-pg-rw` (DNS alias for a Service IP the operator keeps on the primary), so
-# every DATABASE_URL stays as it is. The migrate Job keeps connecting as the owner (`postgres`), the services as
-# `giodat` (created by the db-login Job, member of giodat_app: invariant 7b).
+# every DATABASE_URL stays as it is. The migrate Job's init container (db-roles) connects as the superuser
+# (`postgres`) to make the roles, then migrate as the schema owner `giodat_owner` (no superuser); the services as
+# `giodat` (member of giodat_app: invariant 7b).
 
 resource "helm_release" "cnpg_operator" {
   name             = "cnpg"
@@ -64,7 +65,7 @@ resource "helm_release" "postgres" {
       instances             = 2                                      # primary + replica: failover to practise
       imageName             = "ghcr.io/cloudnative-pg/postgresql:16.15@sha256:34cd4159d07b3410a1b29da35072e2e927a0905e717a61afa3814624a2e8859a" # compose's version
       storage               = { size = "2Gi" }
-      enableSuperuserAccess = true # migrate runs as the owner, as in compose (it creates giodat_app: migration 011)
+      enableSuperuserAccess = true # db-roles (the migrate Job's init container) makes the roles, as in compose
       superuserSecret       = "postgres-superuser"
       # CNPG requires an owner role and makes it a login (Secret giodat-pg-app); nothing uses it, so it may not log in
       initdb = { database = "search", owner = "search", postInitSQL = ["ALTER ROLE search NOLOGIN"] }
@@ -100,7 +101,7 @@ resource "helm_release" "postgres" {
       retentionPolicy = "7d"
     }
     # PgBouncer in front of the primary (ADR 47): the app's DATABASE_URL (charts/secrets app-db) goes through
-    # it; the owner's tools (migrate, db-login) keep using `postgres` (the primary itself: migrate holds a session
+    # it; the migrate Job (db-roles as `postgres`, then migrate as giodat_owner) uses the primary itself (migrate holds a session
     # advisory lock, which transaction mode can't keep). Pinned to compose's PgBouncer.
     poolers = [{
       name      = "rw"

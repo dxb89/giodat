@@ -51,7 +51,7 @@ The API answers `/readyz` in the cluster on a migrated Postgres (`deploy/k8s/bas
 ```bash
 docker build -t giodat:dev . && minikube -p giodat image load giodat:dev
 kubectl kustomize --load-restrictor LoadRestrictionsNone deploy/k8s/base | kubectl apply -f -
-kubectl -n giodat get pods                      # postgres-0 and api Running, migrate and db-login Completed
+kubectl -n giodat get pods                      # postgres-0 and api Running, migrate Completed
 kubectl -n giodat port-forward svc/api 8000:8000 &
 curl localhost:8000/readyz                      # 200, "degraded" until step 3 (only Postgres is required)
 ```
@@ -61,8 +61,9 @@ Verified: `/readyz` 200 with Postgres ok; a dev-token request (`python -m giodat
 migrations 1-11 applied.
 
 What it taught:
-- **No `depends_on`:** everything starts at once; the Jobs retry with back-off until Postgres (migrate) and the role
-  migration 011 creates (db-login) exist. Their RESTARTS column shows it (5-6 each on the first apply).
+- **No `depends_on`:** everything starts at once; the Jobs retry with back-off until Postgres is up. Their RESTARTS
+  column shows it (5-6 each on the first apply). (Then: a db-login Job waited for migration 011's role; since
+  2026-11-24 the migrate Job makes the roles first, in its db-roles init container.)
 - **`runAsNonRoot` needs a numeric user:** the image says `USER app`, which Kubernetes can't verify, so the pod
   refused to start (`CreateContainerConfigError`) until `runAsUser: 1000` (app's uid) was set.
 - **Liveness vs readiness:** `/healthz` (process alive; failing restarts the container) never touches dependencies,

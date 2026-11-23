@@ -68,7 +68,7 @@ x-app: &app
     # Production: list only your load balancers and the web app servers.
     TRUSTED_PROXIES: "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
   depends_on: &app-deps
-    init-db-roles:
+    migrate:
       condition: service_completed_successfully
     pgbouncer:
       condition: service_healthy
@@ -395,7 +395,22 @@ services:
         es -X PUT http://elasticsearch:9200/chunks-v1 -d @/chunks-index.json || true
         es -X POST http://elasticsearch:9200/_aliases -d '{"actions":[{"add":{"index":"chunks-v1","alias":"chunks"}}]}'
 
-  # Applies pending migrations, then exits; everything else waits for it.
+  # The roles, as a DBA sets them up (giodat/db_roles.py), first: the schema owner `giodat_owner` (no superuser),
+  # giodat_app, and the services' login `giodat`; what a superuser made in the schema moves to the owner.
+  # The only service with the superuser's password. DEV passwords; production: the secret store's, never reset here.
+  init-db-roles:
+    build: .
+    restart: "no"
+    command: ["python", "-m", "giodat", "db-roles"]
+    environment:
+      DATABASE_URL: postgresql://postgres:dev@postgres:5432/search   # a superuser: it creates roles
+      DB_OWNER_PASSWORD: dev-owner
+      DB_APP_PASSWORD: dev-app
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Applies pending migrations as the schema owner, then exits; everything else waits for it.
   # Volumes created by the old initdb setup: `docker compose run --rm migrate
   # python -m giodat migrate --baseline 7` once (or `docker compose down -v`).
   migrate:
@@ -404,30 +419,9 @@ services:
     command: ["python", "-m", "giodat", "migrate"]
     environment:
       <<: *app-env
-      DATABASE_URL: postgresql://postgres:dev@postgres:5432/search   # the schema owner
+      DATABASE_URL: postgresql://giodat_owner:dev-owner@postgres:5432/search   # the schema owner (no superuser)
     depends_on:
-      postgres:
-        condition: service_healthy
-
-  # DEV ONLY: the services' login, a member of migration 011's giodat_app role.
-  # Production: created by your DBA / secret store, with a generated password.
-  init-db-roles:
-    image: postgres:16.15@sha256:f9a7b9ebf6f56201f949db745e47bc423c0f0f8294bafe991cc10bf74b029657
-    restart: "no"
-    environment:
-      PGHOST: postgres
-      PGUSER: postgres
-      PGPASSWORD: dev
-      PGDATABASE: search
-    entrypoint: ["psql", "-v", "ON_ERROR_STOP=1", "-c"]
-    command:
-      - DO $$$$ BEGIN
-          BEGIN CREATE ROLE giodat LOGIN PASSWORD 'dev-app' IN ROLE giodat_app;
-          EXCEPTION WHEN duplicate_object THEN NULL; END;
-          ALTER ROLE giodat SET statement_timeout = '5000ms';
-        END $$$$
-    depends_on:
-      migrate:
+      init-db-roles:
         condition: service_completed_successfully
 
   api:

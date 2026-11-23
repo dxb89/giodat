@@ -48,6 +48,11 @@ patches:
       $patch: delete
       apiVersion: v1
       kind: Secret
+      metadata: {name: db-owner, namespace: giodat}
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Secret
       metadata: {name: api-auth, namespace: giodat}
   - patch: |-
       $patch: delete
@@ -169,6 +174,7 @@ patches:
   - target: {kind: Job, name: "^migrate$"}
     patch: |-
       - {op: replace, path: /spec/template/spec/containers/0/imagePullPolicy, value: Always}
+      - {op: replace, path: /spec/template/spec/initContainers/0/imagePullPolicy, value: Always}
   - target: {kind: CronJob, name: "^(dlq-replay|orphan-sweep)$"}
     patch: |-
       - {op: replace, path: /spec/jobTemplate/spec/template/spec/containers/0/imagePullPolicy, value: Always}
@@ -177,7 +183,7 @@ patches:
   # Argo waits for them), then every workload (wave 2). So migrations and the login run before the new pods (invariant
   # 16: a failed migration stops the rollout); storage and the index are set up before anything uses them. Not
   # PreSync: that runs before anything is applied, and on a fresh cluster the Jobs waited for their accounts.
-  - target: {kind: Job, name: "^(migrate|db-login|init-buckets|init-es)$"}
+  - target: {kind: Job, name: "^(migrate|init-buckets|init-es)$"}
     patch: |-
       - {op: add, path: /metadata/annotations, value: {argocd.argoproj.io/hook: Sync, argocd.argoproj.io/sync-wave: "1", argocd.argoproj.io/hook-delete-policy: BeforeHookCreation}}
   - target: {kind: Deployment}
@@ -694,7 +700,7 @@ patches:
       apiVersion: v1
       kind: ConfigMap
       metadata: {name: seaweedfs-notification, namespace: giodat}
-  # Postgres through CNPG's PgBouncer (app-db's url): the timeout is the login role's (db-login), not sent per
+  # Postgres through CNPG's PgBouncer (app-db's url): the timeout is the login role's (db-roles), not sent per
   # connection; the APIs read the audit log, usage and tenant stats from any ready instance (app-db's read_url)
   - patch: |-
       apiVersion: v1

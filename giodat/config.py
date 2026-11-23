@@ -199,6 +199,9 @@ class Settings:
     # a replica (or any instance) for the reads that tolerate its lag: the audit reader, usage, tenant stats; empty:
     # the primary (DATABASE_URL). Holds a password: never printed.
     database_read_url: str = field(default="", repr=False)
+    # `db-roles` only (giodat/db_roles.py): the passwords of the logins it creates (set once, never reset)
+    db_owner_password: str = field(default="", repr=False)  # a secret, or holds one: never printed
+    db_app_password: str = field(default="", repr=False)  # a secret, or holds one: never printed
     es_url: str = "http://localhost:9200"
     es_index_alias: str = "chunks"
     # this service's own Elasticsearch user (invariant 7b); both empty when security is off (compose)
@@ -486,6 +489,8 @@ class Settings:
             kafka_ca_cert=_env("KAFKA_CA_CERT", d.kafka_ca_cert),
             database_url=_env("DATABASE_URL", d.database_url),
             database_read_url=_env("DATABASE_READ_URL", d.database_read_url),
+            db_owner_password=_env("DB_OWNER_PASSWORD", d.db_owner_password),
+            db_app_password=_env("DB_APP_PASSWORD", d.db_app_password),
             es_url=_env("ES_URL", d.es_url),
             es_index_alias=_env("ES_INDEX_ALIAS", d.es_index_alias),
             es_username=_env("ES_USERNAME", d.es_username),
