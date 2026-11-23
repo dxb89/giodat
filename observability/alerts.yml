@@ -148,9 +148,14 @@ groups:
           summary: "The per-IP guard rejected over 50 requests ({{ $labels.scope }}) in 10m: a flood or a token-guessing client"
 
       # the edge's own refusals (kind: Traefik, its per-address rate limit and in-flight cap, ADR 61): requests that
-      # never reach the API, so IpGuardCutOff can't see them. Compose has no edge: nothing to fire there
+      # never reach the API, so IpGuardCutOff can't see them. The entrypoint counts every 429/503 it sends, the API's
+      # own too: those its services answered are taken off (none answered: nothing to take). Compose has no edge
       - alert: EdgeRefusingRequests
-        expr: sum by (code) (increase(traefik_entrypoint_requests_total{entrypoint="websecure", code=~"429|503"}[10m])) > 50
+        expr: |
+          sum by (code) (increase(traefik_entrypoint_requests_total{entrypoint="websecure", code=~"429|503"}[10m]))
+          - (sum by (code) (increase(traefik_service_requests_total{code=~"429|503"}[10m]))
+             or sum by (code) (increase(traefik_entrypoint_requests_total{entrypoint="websecure", code=~"429|503"}[10m])) * 0)
+          > 50
         labels: {severity: ticket}
         annotations:
           summary: "The edge refused over 50 requests ({{ $labels.code }}) in 10m before they reached the API: a flood from one address (429) or too many at once (503)"

@@ -209,6 +209,18 @@ tests:
             exp_annotations:
               summary: "A closed billing period of a linked tenant has waited over a day to reach the billing provider: provider down or refusing (giodat_billing_push_failed_total, housekeeping's logs), or BILLING_PROVIDER unset"
 
+  # the API's own 429s pass through the edge: counted by the entrypoint and by the service, so not the edge's
+  - interval: 1m
+    input_series:
+      - series: 'traefik_entrypoint_requests_total{entrypoint="websecure", code="429", method="GET", protocol="http"}'
+        values: '0+10x30'
+      - series: 'traefik_service_requests_total{service="giodat-api-8000@kubernetes", code="429", method="GET", protocol="http"}'
+        values: '0+9x30'
+    alert_rule_test:
+      - eval_time: 25m          # 100 a 10m at the entrypoint, 90 of them the API's: the edge's 10
+        alertname: EdgeRefusingRequests
+        exp_alerts: []
+
   # the edge refusing: 429s at 10 a minute (over 50 in 10m), 503s at 1 a minute (not)
   - interval: 1m
     input_series:
