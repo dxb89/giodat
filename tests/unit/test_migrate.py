@@ -330,28 +330,32 @@ def test_013_moves_the_audit_log_into_monthly_partitions_keeping_every_row_and_i
 
 
 def test_audit_months_are_dropped_whole_and_come_back_with_rows_written_meanwhile(pg_repo, pg_admin):
-    # the app role may only call the two functions: never create a month freely, never update a row
+    # the app role may only call the functions: never create a month freely, never update a row. A month two years
+    # back: the retention floor (migration 023) refuses younger cutoffs
     import time
+    from datetime import datetime, timezone
 
     import psycopg
 
     from giodat.domain import AuditEvent
-    repo, now = pg_repo, time.time()
-    this_month = time.strftime("audit_events_y%Ym%m", time.gmtime(now))
+    repo = pg_repo
+    month = datetime(datetime.now(timezone.utc).year - 2, 3, 1, tzinfo=timezone.utc)
+    start, name = month.timestamp(), month.strftime("audit_events_y%Ym%m")
 
     def months():
         return {r[0] for r in pg_admin.execute("SELECT relname FROM pg_class WHERE relname ~ '^audit_events_y'")}
 
-    repo.ensure_audit_partitions()
+    pg_admin.execute("SELECT audit_month_partition(%s)", (month,))   # the owner's (013 made the kept months)
     for i in range(3):
-        repo.add_audit(AuditEvent(tenant_id="acme", actor_id="alice", action="search", created_at=now - i))
-    cutoff = now + 70 * 86400                       # past the end of this month and the next
-    assert repo.purge_audit(cutoff) == 3 and this_month not in months()   # dropped, not emptied
+        repo.add_audit(AuditEvent(tenant_id="acme", actor_id="alice", action="search", created_at=start + 60 + i))
+    cutoff = start + 40 * 86400                     # past the month's end
+    assert repo.purge_audit(cutoff) == 3 and name not in months()   # dropped, not emptied
 
-    repo.add_audit(AuditEvent(tenant_id="acme", actor_id="alice", action="search", created_at=now))  # -> DEFAULT
-    assert repo.ensure_audit_partitions() >= 1 and this_month in months()
-    assert pg_admin.execute(f"SELECT count(*) FROM {this_month}").fetchone() == (1,)   # moved out of DEFAULT
+    repo.add_audit(AuditEvent(tenant_id="acme", actor_id="alice", action="search", created_at=start + 60))  # DEFAULT
+    pg_admin.execute("SELECT audit_month_partition(%s)", (month,))
+    assert name in months() and pg_admin.execute(f"SELECT count(*) FROM {name}").fetchone() == (1,)   # moved out
     assert pg_admin.execute("SELECT count(*) FROM audit_events_default").fetchone() == (0,)
+    assert time.time() > cutoff
 
     with repo.pool.connection() as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
         conn.execute("SELECT audit_month_partition(now())")
@@ -365,7 +369,10 @@ def test_audit_months_are_utc_calendar_months_whatever_the_sessions_time_zone(pg
     import calendar
     import re
     import time
-    pg_admin.execute("SELECT audit_partitions_drop_before(%s)", (time.time() + 400 * 86400,))   # no months left
+    for (part,) in pg_admin.execute(   # no months left (as the owner: the retention floor refuses a young cutoff)
+            "SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid "
+            "WHERE i.inhparent = 'audit_events'::regclass AND c.relname <> 'audit_events_default'").fetchall():
+        pg_admin.execute(f'DROP TABLE "{part}"')
     pg_admin.execute("SET timezone = 'America/New_York'")
     try:
         pg_admin.execute("SELECT audit_partitions_ensure(2)")

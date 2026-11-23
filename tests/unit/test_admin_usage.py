@@ -488,19 +488,38 @@ def test_search_terms_are_literal_not_like_wildcards(c):
     assert [r.filename for r in c.repo.list_files("acme", "w", q="0%")] == ["100%.txt"]
 
 
-def test_audit_retention_removes_whole_months_and_keeps_rows_written_while_a_month_was_missing(c):
+def test_audit_retention_removes_whole_months_and_keeps_rows_written_while_a_month_was_missing(c, request):
     # Postgres drops whole months (migration 013); rows written after their month was dropped wait in DEFAULT until
-    # the month is back: through the port both stores give the same answers
+    # the month is back: through the port both stores give the same answers. Two years back: past the floor (023)
+    from datetime import datetime, timezone
+
+    from giodat.domain import AuditEvent
+    month = datetime(datetime.now(timezone.utc).year - 2, 3, 1, tzinfo=timezone.utc)
+    start = month.timestamp()
+    if hasattr(c.repo, "pool"):   # its partition, as the owner made the months the retention kept (013)
+        request.getfixturevalue("pg_admin").execute("SELECT audit_month_partition(%s)", (month,))
+    for i in range(3):
+        c.repo.add_audit(AuditEvent(tenant_id="acme", actor_id="alice", action="search", created_at=start + 60 + i))
+    end = start + 40 * 86400   # past the month's end: it goes whole
+    c.repo.add_audit(AuditEvent(tenant_id="acme", actor_id="alice", action="search", created_at=end + 1))
+    assert c.repo.purge_audit(end) == 3
+    c.repo.add_audit(AuditEvent(tenant_id="acme", actor_id="bob", action="search", created_at=start + 60))
+    c.repo.ensure_audit_partitions()
+    assert sorted((e.actor_id, e.created_at) for e in c.repo.list_audit("acme")) == \
+        [("alice", end + 1), ("bob", start + 60)]
+
+
+def test_no_caller_can_purge_audit_rows_younger_than_the_floor(c):
+    # a compromised API or worker can't erase recent history (migration 023 refuses it, the memory repo too)
+    from giodat.config import AUDIT_RETENTION_MIN_S
     from giodat.domain import AuditEvent
     now = time.time()
-    for i in range(3):
-        c.repo.add_audit(AuditEvent(tenant_id="acme", actor_id="alice", action="search", created_at=now - i))
-    later = now + 70 * 86400
-    c.repo.add_audit(AuditEvent(tenant_id="acme", actor_id="alice", action="search", created_at=later + 1))
-    assert c.repo.purge_audit(later) == 3
-    c.repo.add_audit(AuditEvent(tenant_id="acme", actor_id="bob", action="search", created_at=now))
-    c.repo.ensure_audit_partitions()
-    assert sorted((e.actor_id, e.created_at) for e in c.repo.list_audit("acme")) == [("alice", later + 1), ("bob", now)]
+    c.repo.add_audit(AuditEvent(tenant_id="acme", actor_id="alice", action="file.download", created_at=now - 3600))
+    for cutoff in (now, now - AUDIT_RETENTION_MIN_S + 86400):
+        with pytest.raises(ValueError, match="younger than 365 days"):
+            c.repo.purge_audit(cutoff)
+    assert [e.action for e in c.repo.list_audit("acme")] == ["file.download"]
+    assert c.repo.purge_audit(now - AUDIT_RETENTION_MIN_S - 60) == 0   # past the floor: allowed
 
 
 def test_ai_tokens_are_metered_per_model_with_input_and_output_apart(c):

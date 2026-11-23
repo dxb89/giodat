@@ -155,11 +155,10 @@ version); there is no "unlimited" value.
   (ADR 21: one transition, one transaction).
 - **Audit retention** (reviewed 2026-11-22; read, not verified). The pruning itself is the usual approach (~13
   months, monthly partitions dropped whole, ADR 46; append-only; batched purge).
-  1. **Soon (security classes 16, 17):** the app role has plain `DELETE` on `audit_events`
-     (`migrations/013_audit_partitions.sql:135`), so a compromised API or worker could delete any audit row, today's
-     included. Fix: revoke `DELETE` from `giodat_app`; purge only through a `SECURITY DEFINER` function that refuses
-     rows younger than the retention (as the partition drop already does). First reproduce: delete a fresh audit row as
-     `giodat_app`.
+  1. **In progress (security classes 16, 17), ADR 64:** a 365-day floor Postgres enforces (migration 023: the purge
+     and the month drop only through owner functions refusing a younger cutoff; `AUDIT_RETENTION_S` below it refused
+     at start). Left: revoking the app role's plain `DELETE` on `audit_events` (migration 024, the next deploy:
+     invariant 16), which still lets a compromised API or worker delete any row directly.
   2. Before outside customers, or when a contract asks: archive a month to write-once storage (S3 Object Lock) before
      dropping it; legal hold per tenant; retention per tenant; export or streaming to the customer's tools.
   Unchecked: how a user purge treats their audit rows under GDPR erasure (`actor_id` kept or pseudonymised, as

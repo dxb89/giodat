@@ -102,7 +102,8 @@ def test_download_fails_closed_if_audit_cannot_be_written(c):
 def test_audit_retention(c):
     corpus(c)
     n = len(c.repo.audit)
-    c.housekeeper.clock = lambda: 4_000_000_000.0
+    for e in c.repo.audit:   # older than the retention (the floor refuses younger cutoffs: migration 023)
+        e.created_at -= 2 * 400 * 86400
     assert c.housekeeper.run_once()["audit_purged"] == n
 
 

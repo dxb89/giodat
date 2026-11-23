@@ -17,7 +17,7 @@ from typing import Callable, Iterable, Iterator, Optional, Sequence
 from urllib.parse import parse_qs, urlparse
 
 from .. import metrics
-from ..config import RateLimit
+from ..config import AUDIT_RETENTION_MIN_S, RateLimit
 from ..domain import (
     ACTION_COUNTERS,
     COUNTERS,
@@ -493,6 +493,8 @@ class MemoryRepo:
             return [copy.deepcopy(e) for e in out[:limit]]
 
     def purge_audit(self, created_before: float) -> int:
+        if created_before > time.time() - AUDIT_RETENTION_MIN_S:   # as Postgres's functions refuse it (migration 023)
+            raise ValueError(f"audit rows younger than {AUDIT_RETENTION_MIN_S // 86400} days are kept")
         with self.lock:
             before = len(self.audit)
             self.audit = [e for e in self.audit if e.created_at >= created_before]

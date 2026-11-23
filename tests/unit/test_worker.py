@@ -263,6 +263,7 @@ def test_pipeline_survives_an_elasticsearch_outage(c):
     ({"log_format": "jsonl"}, "LOG_FORMAT"),     # silently plain-text logs before
     ({"es_refresh": "wait-for"}, "ES_REFRESH"),  # an error at the first write before
     ({"log_level": "info"}, "LOG_LEVEL"),        # only the long-running commands refused it before
+    ({"audit_retention_s": 30 * 86400}, "AUDIT_RETENTION_S"),   # under the floor Postgres enforces
 ])
 def test_an_unusable_setting_stops_the_process_at_start(bad, match):
     # at start, not later: an LLM setting at the first question (a 500), OCR silently off, a log level at setup
@@ -362,3 +363,14 @@ def test_the_process_settings_come_from_the_environment_like_every_other(monkeyp
     s = Settings.from_env()
     assert (s.ocr, s.log_format, s.log_level, s.es_refresh, s.metrics_port, s.migrations_dir) == \
         ("tesseract", "text", "DEBUG", "wait_for", 9200, "/srv/migrations")
+
+
+def test_the_audit_retention_floor_is_postgres_s_number():
+    # one owner per shared value: Settings' check and the database's refusal must agree (migration 023)
+    import re
+    from pathlib import Path
+
+    from giodat.config import AUDIT_RETENTION_MIN_S
+    sql = (Path(__file__).resolve().parents[2] / "migrations/023_audit_retention_floor.sql").read_text()
+    days = re.search(r"SELECT (\d+) \* 86400\.0", sql)
+    assert days and int(days.group(1)) * 86400 == AUDIT_RETENTION_MIN_S

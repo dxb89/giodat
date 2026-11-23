@@ -968,10 +968,23 @@ class PostgresRepo:
     AUDIT_MONTHS_AHEAD = 2
 
     def purge_audit(self, created_before: float) -> int:
-        # whole months past the cutoff are dropped (no row-by-row DELETE, no bloat); the rest goes in batches as before
-        with self.pool.connection() as conn:
-            row = conn.execute("SELECT audit_partitions_drop_before(%s)", (created_before,)).fetchone()
-        return int(row[0] if row else 0) + self._purge("audit_events", "created_at < %s", created_before)
+        # only through the owner's functions, which refuse a cutoff younger than the retention floor (migration 023):
+        # whole months past the cutoff are dropped (no row-by-row DELETE, no bloat), the rest goes in batches
+        from psycopg import errors
+        try:
+            with self.pool.connection() as conn:
+                row = conn.execute("SELECT audit_partitions_drop_before(%s)", (created_before,)).fetchone()
+            total = int(row[0] if row else 0)
+            while True:
+                with self.pool.connection() as conn:
+                    one = conn.execute("SELECT audit_purge_before(%s, %s)",
+                                       (created_before, self.PURGE_BATCH)).fetchone()
+                n = int(one[0] if one else 0)
+                total += n
+                if n < self.PURGE_BATCH:
+                    return total
+        except errors.InsufficientPrivilege as exc:
+            raise ValueError(str(exc).splitlines()[0]) from exc
 
     def ensure_audit_partitions(self) -> int:
         with self.pool.connection() as conn:

@@ -24,6 +24,11 @@ def _env_list(name: str, default: tuple[str, ...]) -> tuple[str, ...]:
     return default if raw is None else tuple(p.strip() for p in raw.split(",") if p.strip())
 
 
+# The audit log's minimum retention: Postgres refuses to purge younger rows (migrations/023,
+# audit_retention_floor_s: the same number, checked by a test); AUDIT_RETENTION_S below it is refused at start.
+AUDIT_RETENTION_MIN_S = 365 * 86400
+
+
 @dataclass(frozen=True)
 class Topics:
     s3_events: str = "s3-events"  # storage events + explicit finalize requests
@@ -335,6 +340,9 @@ class Settings:
     topics: Topics = field(default_factory=Topics)
 
     def __post_init__(self) -> None:
+        if self.audit_retention_s < AUDIT_RETENTION_MIN_S:
+            raise ValueError(f"AUDIT_RETENTION_S {self.audit_retention_s}: at least {AUDIT_RETENTION_MIN_S} (365 days; "
+                             "Postgres refuses to purge younger audit rows)")
         # a misspelt choice would mean no OCR or plain-text logs silently, or fail later (the first write, the logging
         # setup): refuse it at start
         for name, value, allowed in (("OCR", self.ocr, ("none", "tesseract")),
