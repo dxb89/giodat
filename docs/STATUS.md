@@ -139,7 +139,6 @@ version); there is no "unlimited" value.
   1. A restore whose copy fails (storage blip, source pruned after the `head`) leaves its new version pending with the
      bytes reserved until `PENDING_TTL_S` (24 h); a second click reserves them again. Fix: end it (`FAILED`) on a copy
      failure and re-raise; test with a failing `store.copy`.
-  2. `uploads.py` redefines `DEAD`; import `domain.DEAD`.
 - **Housekeeping, reviewed 2026-11-21** (read, nothing run): its jobs run one after another (`Housekeeper.run_once`),
   on purpose: the usage rollup must finish before the billing close. Left:
   1. `expire_idempotency_keys` is one unbatched UPDATE (`postgres.py`): after a backlog (housekeeping down for days)

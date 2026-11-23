@@ -120,6 +120,15 @@ def test_dedupe_ignores_dead_files(c, alice):
     assert again["file_id"] != first["file_id"] and again["status"] == "pending"
 
 
+def test_re_adding_a_file_whose_upload_failed_starts_a_new_upload(c, alice):
+    # the failed version holds no bytes anyone can use: answering "duplicate" would leave the user with nothing
+    from giodat.domain import FileStatus
+    first = upload(c, alice, "a.txt", DATA)
+    c.repo.transition(first["file_id"], [FileStatus.UPLOADED], FileStatus.FAILED, version=1)
+    again = c.uploads.init_upload(alice, init_body("a.txt", DATA), None)
+    assert not again.get("deduplicated") and again["file_id"] != first["file_id"] and "upload" in again
+
+
 def test_quota_counts_pending_reservations(c, alice, bob):
     c.uploads.init_upload(alice, init_body("a.txt", b"a" * 4_000_000), None)
     with pytest.raises(QuotaExceeded):

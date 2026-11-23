@@ -47,7 +47,6 @@ if TYPE_CHECKING:  # for annotations only
 
 log = logging.getLogger(__name__)
 
-DEAD = {FileStatus.REJECTED, FileStatus.FAILED, FileStatus.EXPIRED, FileStatus.DELETED}
 DOWNLOADABLE = {FileStatus.SCANNED, FileStatus.EXTRACTED, FileStatus.INDEXED}
 IN_FLIGHT = {FileStatus.PENDING, FileStatus.UPLOADED, FileStatus.SCANNED, FileStatus.EXTRACTED}
 
@@ -117,8 +116,8 @@ class UploadService:
             self._audit(user, "file.upload_resumed", pending.file_id, version=1)
             return self._resume_body(pending)
 
-        dup = self.repo.find_dedupe(user.user_id, req.sha256, req.filename)  # finished uploads only
-        if dup and dup.status not in DEAD:
+        dup = self.repo.find_dedupe(user.user_id, req.sha256, req.filename)  # finished, live uploads only
+        if dup:
             body = self._public(dup)
             body["deduplicated"] = True
             return body
