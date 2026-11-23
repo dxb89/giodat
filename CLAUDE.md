@@ -18,6 +18,7 @@ recovery path changes). This file holds rules only; history and status live in `
 # setup
 uv sync                                      # exactly what uv.lock pins; make lock regenerates the locks
 npm install                                  # JS workspaces: packages/shared, apps/web, apps/admin-web
+make hooks                                   # once: lint, types and the unit tests before a push of main
 
 # before calling a change done (see "Tests prove the change" below)
 TEST_DATABASE_URL=postgresql://postgres:dev@localhost:5432/postgres uv run pytest tests/unit tests/integration

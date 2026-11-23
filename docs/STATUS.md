@@ -134,11 +134,9 @@ version); there is no "unlimited" value.
   method taking the audit event into its own transaction (as `transition` takes `outbox`), not a unit of work
   (ADR 21: one transition, one transaction).
 - **Audit retention** (reviewed 2026-11-22; read, not verified). The pruning itself is the usual approach (~13
-  months, monthly partitions dropped whole, ADR 46; append-only; batched purge).
-  Done 2026-11-23 (ADR 64, migrations 023-025): Postgres keeps every row for 365 days whatever the app asks (no
-  DELETE for the app role on the log, its DEFAULT or any month's table).
-  Before outside customers, or when a contract asks: archive a month to write-once storage (S3 Object Lock) before
-  dropping it; legal hold per tenant; retention per tenant; export or streaming to the customer's tools.
+  months, monthly partitions dropped whole, ADR 46; append-only; batched purge; a 365-day floor Postgres enforces,
+  ADR 64). Before outside customers, or when a contract asks: archive a month to write-once storage (S3 Object
+  Lock) before dropping it; legal hold per tenant; retention per tenant; export or streaming to the customer's tools.
   Unchecked: how a user purge treats their audit rows under GDPR erasure (`actor_id` kept or pseudonymised, as
   billing seats are).
 - **Usage metering for billing** (ADR 53, 62): the first real close runs on 4 December (check kind's frozen November
@@ -150,9 +148,7 @@ version); there is no "unlimited" value.
      workers can scale to; with one worker per stage a stage still handles one file at a time and a bulk upload
      spreads over every partition. Next: scale the stages' workers, and a per-tenant in-flight cap at the relay or a
      bulk lane.
-  2. When load is planned: measure Postgres's ceiling on the read path (batched audit writes only if needed); search
-     quality alongside, once real documents exist.
-  3. Smaller: encryption at rest and per-tenant keys; tenant export; row-level security behind the isolation test.
+  2. Smaller: encryption at rest and per-tenant keys; tenant export; row-level security behind the isolation test.
 - **Search quality:** `make search-eval` (12 docs EN/DE, 22 queries). Baseline 2026-11-03 (kind the same), hit@1
   keyword 55% / vector 86% / hybrid 82%; cross-lingual 0 / 50 / 50%. Hybrid trails vector alone (RRF gives a wrong
   keyword match equal weight), and "Wie viele Urlaubstage habe ich?" misses the English leave policy in every mode.
@@ -182,7 +178,8 @@ version); there is no "unlimited" value.
   1. Embedding on CPU, ~7 chunks/s (~0.35 files/s at ~20 chunks a file), is below even the 1 file/s average:
      production needs the embeddings service's GPU image (same model, no reindex) or the backlog grows.
   2. Searches under load take 8-10 s on kind against a p95 of 1 s: the lab on one machine, but no capacity test
-     on a production-like environment exists yet ("Load tests").
+     on a production-like environment exists yet ("Load tests"). That test also measures Postgres's ceiling on the
+     read path (design review 2026-11-19; batched audit writes only if needed).
 - **Terraform on kind:** OpenBao's lab shortcuts (one unseal key on disk, the root token in use; production:
   auto-unseal and the IdP).
 - **Production deployment config** (Kubernetes, ADR 63: an overlay on `deploy/k8s`, the provider undecided):
@@ -229,6 +226,6 @@ Latest first; the findings of earlier audits are fixed (their commits named in g
 - **2026-11-04, full audit** (`40376e3`): two medium (request bodies buffered before the token check; `iss`/`aud`
   checked only when configured) and three low, all fixed.
 - **2026-11-03:** the first audits (classes 1-12): low findings, all fixed (`57d94cd` and that day's commits).
-- **Dependency scans**, latest per lock: `package-lock.json` 2026-11-19 (Next 16.4.6): `npm audit --omit=dev` 0
-  vulnerabilities; `uv.lock` 2026-11-11 (OpenTelemetry): pip-audit runtime none; `adapter/requirements.txt`: none.
+- **Dependency scans**, latest 2026-11-23 (all three locks): `npm audit --omit=dev` 0 vulnerabilities; pip-audit of
+  `uv.lock`'s runtime dependencies and of `adapter/requirements.txt`: none.
   Re-run: the commands in CLAUDE.md "Security audits".
