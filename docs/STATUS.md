@@ -168,7 +168,21 @@ version); there is no "unlimited" value.
 - **The isolated CI runner** (`deploy/ci-runner`, ADR 39): written, not built or tested (the user's decision): build
   the VM, make Gitea reachable from its network, run `runner-loop.sh`, then retire the dev VM's two runners. If
   `ci.yml`'s GitHub action clones keep breaking (one run in six): mirror the actions in Gitea
-  (`DEFAULT_ACTIONS_URL = self`). Compose-only meanwhile: CI's `e2e.yml`.
+  (`DEFAULT_ACTIONS_URL = self`). Compose-only meanwhile: CI's `e2e.yml`. Until it runs, no job checks anything:
+  the local run is the gate, and nothing enforces it. Cheap meanwhile: a pre-push hook (`make lint typecheck` and
+  the unit suite).
+- **The schema owner is a superuser** (found 2026-11-23): `migrate` connects as `postgres` (compose; kind:
+  `deploy/terraform/postgres.tf`), so the owner's `SECURITY DEFINER` functions run as superuser and a hole in one
+  reaches COPY PROGRAM and the server's files. Fix: a dedicated owner role with CREATEROLE (migration 011 creates
+  `giodat_app`), not a superuser; ownership of the schema moved to it.
+- **No metric when the relay or the reconciler fail every run** (found 2026-11-23): `PeriodicRunner` only logs a
+  failed run; `WorkerDown` sees a dead process, not a failing one. Export each job's last completed run (as
+  housekeeping does) and alert on it (CLAUDE.md, Conventions: Metrics).
+- **A scheduled dependency scan** (found 2026-11-23): the scan runs only when a lock changes or with an audit, and
+  no bot runs Renovate, so a new CVE in an unchanged dependency goes unseen. Weekly on the CI runner once it runs;
+  until then by hand, weekly, results under "Security audits".
+- **README states no target load** (found 2026-11-23): CLAUDE.md's "Production practice" sizes designs to it.
+  Needs the user's numbers (tenants, users, files and versions per tenant, uploads and searches per second).
 - **Terraform on kind:** OpenBao's lab shortcuts (one unseal key on disk, the root token in use; production:
   auto-unseal and the IdP).
 - **Production deployment config** (Kubernetes, ADR 63: an overlay on `deploy/k8s`, the provider undecided):

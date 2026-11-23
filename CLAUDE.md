@@ -166,7 +166,8 @@ both on the disposable runner VM only (`deploy/ci-runner`: one job per boot, res
    Document text sent to the LLM is fenced (`prompting.py`) and citations are validated (`ask.py`).
 7b. **Credentials per service** (README "Credentials per service"): only `api`/`api-internal` get `JWT_SECRET`,
     `ANTHROPIC_API_KEY` (`x-api-env`); app services connect as the `giodat_app` role (no DDL; new tables get its
-    grants by default privileges), only `migrate` as the owner; storage keys are per service and bucket-scoped
+    grants by default privileges), only `migrate` as the owner, a role that is not a superuser (today it is
+    `postgres` in compose and on kind: a STATUS task); storage keys are per service and bucket-scoped
     (`seaweedfs/s3.json`). A new service or bucket access means an entry there; `test_deploy_config.py` checks it.
 8. **Users who can't see a file get 404; users who can see it but lack permission get 403.** One policy
    implements it: `access.py` (`file_access` / `require_file`).
@@ -294,9 +295,9 @@ the answer to "Rulings" below.
   (`test_deploy_config.py`); a rule Python and TypeScript both hold is kept in both and checked (`test_ts_sync.py`).
   Add a new pair to those tests.
 - **Production practice, not demo code:** write and design as experienced teams do in production, sized to this
-  project's stated load (README) rather than the largest company's. For a design choice or a familiar pattern (SQL,
-  migrations, retries, auth, deploys), say in one line what that common practice is; where this repo does otherwise,
-  say why (a Ruling, the load, a `shortcut:` comment naming its limit and when to upgrade). Reviews check the same
+  project's target load (README "Target load"; until it states one, ask the user) rather than the largest
+  company's. For a design choice or a familiar pattern (SQL, migrations, retries, auth, deploys), say in one line what
+  that common practice is; where this repo does otherwise, say why (a Ruling, the load, a `shortcut:` comment naming its limit and when to upgrade). Reviews check the same
   thing. Where common practice and a Ruling here disagree, the Ruling stands, or ask the user.
 - **Installed skills** (ponytail, tdd, karpathy-guidelines, codebase-design, ...; `.claude/settings.json` offers
   their plugins to a fresh clone) apply where this file is silent; where they differ, this file wins. The deliberate
@@ -351,8 +352,12 @@ for a clean class so coverage is visible (past audits and their findings: `docs/
    (`make typecheck`): a query with user input in its text fails the build. The escape hatches are `_q()` in
    `postgres.py` (dynamic SQL from code constants and allowlisted column names: `_UPDATABLE`, `_TENANT_UPDATABLE`,
    `_ACCOUNT_UPDATABLE`) and `_file_sql()` in `migrate.py` (the repo's migration files): review every call of
-   both. ILIKE patterns escape `\`, `%`, `_`. Relatives: Elasticsearch gets JSON built with `json.dumps`
-   (`multi_match`, never `query_string`), Redis gets keys and numbers as script arguments, not script text.
+   both. A function with the owner's rights (`SECURITY DEFINER`) runs in a session the caller controls: it pins
+   `search_path = public, pg_temp` and every session setting it reads (`timezone`, `lock_timeout`,
+   `extra_float_digits`) in its definition, schema-qualifies what it touches, creates no temp tables, and has a test
+   calling it as the app role from a hostile session (`test_migrate.py`; migrations 026, 027). ILIKE patterns escape `\`, `%`, `_`.
+   Relatives: Elasticsearch gets JSON built with `json.dumps` (`multi_match`, never `query_string`), Redis gets keys
+   and numbers as script arguments, not script text.
 8. **Resource exhaustion and quota bypass:** size, page and chunk limits (the page limit `max_pages`, 2,000; highlight
    `max_analyzed_offset`), zip limits, sandbox rlimits, rate limits, time budgets (invariant 2); nothing dead or
    rejected escapes the quota while still holding storage.
@@ -417,6 +422,9 @@ number of security findings.
 - Metrics: add to `giodat/metrics.py` (dependency-free Prometheus registry); label by route
   *template*, never by ids. Every fallback or skipped step counts and logs at warning level (e.g.
   `giodat_search_vector_skipped_total`, `giodat_index_chunks_unembedded_total`, the reconciler's `backlog`).
+  Every periodic job (`PeriodicRunner`'s relay, reconciler and housekeeping; the backups) exports when it last
+  completed a run, and an alert fires when that is older than its period allows (`HousekeepingNotCompleting`,
+  `PostgresBackupStale`): a job that is up but fails every run must not be silent.
 - Logs: JSON via `obs.py`; pass structured fields with `extra=log_fields(...)`; trace ids propagate
   through outbox payloads automatically (`obs.stamp`).
 - Config: add to `Settings` + `Settings.from_env()` in `config.py`; document in README (its "Configuration
@@ -460,12 +468,14 @@ number of security findings.
 - Commit messages say what changed, why, and a "Verified:" line with what actually ran (suites, stack tests, a
   reproduction). When images changed, commit only after the stack tests passed on the rebuilt stack: kind
   (`make kind-up`, `make kind-e2e`), and compose too when the change touches it or its own features.
-- **Reviews for code commits** (docs-only commits skip them, but wait for the user: show the diff and commit only
-  after their yes): run `ponytail-review` on the uncommitted change and fix or answer its findings before committing;
-  after committing, run `mattpocock-skills:code-review` against the commit before the change (CLAUDE.md is the
-  standard; the spec is the request or its STATUS.md task) and fix its findings in a follow-up commit. Follow-up
-  commits get both reviews too, until a `code-review` finds nothing left to fix (judgement calls the user chooses to
-  keep count as nothing left). The "Verified:" line lists the reviews that ran.
+- **Reviews for code commits, before main** (docs-only commits skip them, but wait for the user: show the diff and
+  commit only after their yes): code changes are committed on a branch (`git switch -c <topic>`), never on main. Run
+  `ponytail-review` on the uncommitted change and fix or answer its findings before committing; after committing, run
+  `mattpocock-skills:code-review` against main (CLAUDE.md is the standard; the spec is the request or its STATUS.md
+  task) and fix its findings in follow-up commits on the branch, each reviewed the same way, until a `code-review`
+  finds nothing left to fix (judgement calls the user chooses to keep count as nothing left). Only then merge it
+  (`git switch main && git merge --ff-only <topic>`): main holds reviewed code only. The "Verified:" line lists the
+  reviews that ran.
 
 ## Tests
 
