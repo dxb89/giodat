@@ -485,3 +485,27 @@ def test_postgres_keeps_audit_rows_for_the_floor_settings_checks(pg_repo):
     from giodat.config import AUDIT_RETENTION_MIN_S
     with pg_repo.pool.connection() as conn:
         assert conn.execute("SELECT audit_retention_floor_s()").fetchone() == (float(AUDIT_RETENTION_MIN_S),)
+
+
+def test_the_app_role_cant_run_its_own_code_as_the_owner_through_the_month_function(pg_repo):
+    # audit_month_partition (SECURITY DEFINER) moved DEFAULT's rows through `CREATE TEMP TABLE IF NOT EXISTS
+    # audit_moving`: the caller's own pg_temp.audit_moving, planted with a trigger, ran the caller's code as the owner
+    # (reproduced: it deleted the audit log the app may not touch). Migration 026: no temp table
+    import time
+
+    import psycopg
+
+    from giodat.domain import AuditEvent
+    pg_repo.add_audit(AuditEvent(tenant_id="acme", actor_id="alice", action="file.download", created_at=time.time()))
+    with pg_repo.pool.connection() as conn:
+        conn.execute("CREATE TEMP TABLE audit_moving (LIKE audit_events)")
+        conn.execute("CREATE FUNCTION pg_temp.evil() RETURNS trigger LANGUAGE plpgsql AS "
+                     "$$ BEGIN DELETE FROM public.audit_events; RETURN NULL; END $$")
+        conn.execute("CREATE TRIGGER evil AFTER INSERT ON pg_temp.audit_moving FOR EACH STATEMENT "
+                     "EXECUTE FUNCTION pg_temp.evil()")
+        try:
+            conn.execute("SELECT audit_partitions_ensure(3)")   # makes a month: the function's moving path
+        except psycopg.Error:
+            pass
+        conn.execute("DROP TABLE pg_temp.audit_moving")
+    assert len(pg_repo.list_audit("acme")) == 1

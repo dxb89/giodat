@@ -363,14 +363,3 @@ def test_the_process_settings_come_from_the_environment_like_every_other(monkeyp
     s = Settings.from_env()
     assert (s.ocr, s.log_format, s.log_level, s.es_refresh, s.metrics_port, s.migrations_dir) == \
         ("tesseract", "text", "DEBUG", "wait_for", 9200, "/srv/migrations")
-
-
-def test_the_audit_retention_floor_is_postgres_s_number():
-    # one owner per shared value: Settings' check and the database's refusal must agree (migration 023)
-    import re
-    from pathlib import Path
-
-    from giodat.config import AUDIT_RETENTION_MIN_S
-    sql = (Path(__file__).resolve().parents[2] / "migrations/023_audit_retention_floor.sql").read_text()
-    days = re.search(r"SELECT (\d+) \* 86400\.0", sql)
-    assert days and int(days.group(1)) * 86400 == AUDIT_RETENTION_MIN_S
