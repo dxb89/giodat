@@ -37,14 +37,16 @@ KUSTOMIZE_IMAGE = (
 
 @functools.cache
 def _render_kind() -> tuple[tuple[dict, ...], str, bool]:
-    """(objects, problem, broken): `broken` is kustomize refusing the overlay (always a failure); no Docker, or
-    Docker unable to run the image (its exit codes 125 and up), is the environment's (a skip, unless required)."""
+    """(objects, problem, broken): `broken` is kustomize refusing the overlay (always a failure); no Docker, a
+    daemon that doesn't answer (its client exits 1 then, like kustomize: so asked first), or Docker unable to run the
+    image (its exit codes 125 and up) is the environment's (a skip, unless required)."""
     cmd = ["docker", "run", "--rm", "-v", f"{ROOT}:/repo:ro", "-w", "/repo", KUSTOMIZE_IMAGE, "build",
            "--load-restrictor", "LoadRestrictionsNone", "deploy/k8s/overlays/kind"]
     try:
+        subprocess.run(["docker", "version"], capture_output=True, timeout=30, check=True)
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        return (), f"no Docker: {e}", False
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+        return (), f"no Docker: {getattr(e, 'stderr', None) or e}", False
     if proc.returncode:
         return (), proc.stderr.strip(), proc.returncode < 125
     return tuple(d for d in yaml.safe_load_all(proc.stdout) if d), "", False
