@@ -23,6 +23,7 @@ kind_api_ready || exit 1
 E2E_JWT_SECRET=$(kind_jwt_secret) || exit 1
 LLM_TIMEOUT_S=$(kind_llm_timeout)
 export E2E_JWT_SECRET LLM_TIMEOUT_S
+kind_warm_model
 status=0
 for t in ${*:-e2e web-e2e admin-e2e}; do make "$t" || status=1; done
 exit $status

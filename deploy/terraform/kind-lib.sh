@@ -39,6 +39,22 @@ kind_edge_ca() {   # <file>: the lab CA that signed the edge's certificate (HTTP
     && [ -s "$1" ] || { echo "no edge CA from cert-manager" >&2; return 1; }
 }
 
+kind_warm_model() {   # the local model loaded and kept for 30 min, so the stack tests' asks don't wait for its load
+  # (a cold model's first answer took 75-90 s, past web-e2e's 45 s: STATUS). From inside the API, with its own
+  # settings: the key never leaves the pod. Not fatal: a model service down shows in the tests themselves
+  k exec deploy/api -- python -c '
+import json, os, ssl, urllib.request
+if os.environ.get("LLM_BACKEND") != "ollama":
+    raise SystemExit(0)
+ctx = ssl.create_default_context(cafile=os.environ.get("OLLAMA_CA_CERT") or None)
+# /api/chat, the one path the model service lets through (deploy/llm); no messages: it loads, answers nothing
+req = urllib.request.Request(os.environ["OLLAMA_URL"].rstrip("/") + "/api/chat",
+                             json.dumps({"model": os.environ["OLLAMA_MODEL"], "messages": [], "keep_alive": "30m"}).encode(),
+                             {"content-type": "application/json", "authorization": "Bearer " + os.environ.get("OLLAMA_API_KEY", "")})
+urllib.request.urlopen(req, timeout=300, context=ctx).read()' >/dev/null 2>&1 \
+    || echo "warming the model failed (the asks may be slow)" >&2
+}
+
 kind_llm_timeout() {   # the APIs' own LLM budget (load-probe needs it; compose's comes from `docker compose exec`)
   k exec deploy/api -- printenv LLM_TIMEOUT_S 2>/dev/null || echo 30
 }

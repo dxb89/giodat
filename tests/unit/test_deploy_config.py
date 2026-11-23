@@ -1119,3 +1119,13 @@ def test_each_consumer_worker_is_wired_launched_and_allowed_from_one_table(setti
         container = base[f"worker-{name}"]["spec"]["template"]["spec"]["containers"][0]
         assert container["command"] == command[name], name
         assert kind_logins[f"worker-{name}"] == f"giodat-{name}", name
+
+
+def test_kind_e2e_warms_the_model_before_its_suites_through_the_path_the_gateway_lets_through():
+    # a cold model's first answer took 75-90 s, past web-e2e's 45 s, and starved the lab (2026-11-23)
+    e2e = (ROOT / "deploy/terraform/kind-e2e.sh").read_text()
+    assert e2e.index("kind_warm_model") < e2e.index('make "$t"')
+    lib = (ROOT / "deploy/terraform/kind-lib.sh").read_text()
+    gateway = " ".join(p.read_text() for p in (ROOT / "deploy/llm").glob("*.conf"))
+    allowed = set(re.findall(r"location = (/\S+)", gateway))
+    assert allowed and re.search(r'"/api/\w+"', lib).group(0).strip('"') in allowed
