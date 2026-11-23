@@ -46,7 +46,11 @@ resource "helm_release" "traefik" {
     # the Ingress's status says where it's reached (a cloud load balancer writes its address there): Argo CD counts an
     # Ingress without one as never ready. A NodePort Service has none to publish: this machine's, which kind maps
     providers = { kubernetesIngress = { publishedService = { enabled = false }, ingressEndpoint = { ip = "127.0.0.1" } } }
+    # its requests counted, those the edge refuses itself among them (429 per address, 503 in flight: ADR 61), scraped
+    # by kind's Prometheus: EdgeRefusingRequests (observability/alerts.yml; audit 2026-11-19, finding 1)
+    metrics = { prometheus = { service = { enabled = true }, serviceMonitor = { enabled = true } } }
   })]
+  depends_on = [helm_release.monitoring]   # the ServiceMonitor type is kube-prometheus-stack's
 }
 
 # the namespace's `default` account (every namespace has one): mounts no API token, for any pod that names no account
