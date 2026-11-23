@@ -45,9 +45,10 @@
     },
     {
       "customType": "regex",
-      "description": "The Makefile's tool images (make lock, make alerts-test): pinned by version and digest",
+      "description": "Images pinned by version and digest in the Makefile (make lock, make alerts-test) and the tests (pgfixture's Postgres, the deploy tests' kustomize)",
       "fileMatch": [
-        "^Makefile$"
+        "^Makefile$",
+        "^tests/.+\\.py$"
       ],
       "matchStrings": [
         "(?<depName>[a-z0-9][a-z0-9./-]*/[a-z0-9._-]+|node|postgres):(?<currentValue>[A-Za-z0-9._-]+)@(?<currentDigest>sha256:[0-9a-f]{64})"

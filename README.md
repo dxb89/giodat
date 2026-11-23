@@ -491,6 +491,8 @@ cd apps/web && sudo env "PATH=$PATH" npx playwright install-deps chromium
 
 With none of them available, the tests that need it are skipped. CI sets `GIODAT_REQUIRE_POSTGRES=1` so they can't be.
 
+The deploy tests (`tests/unit/test_deploy_config.py`) check the kind overlay as Argo CD renders it: kustomize, Argo CD's version, runs in Docker (ADR 66). Without Docker they skip; `GIODAT_REQUIRE_KUSTOMIZE=1` (the pre-push hook) fails them instead.
+
 **Browser tests** (`apps/web/e2e`, see its README) drive the web app through the whole stack. They cover upload → ready → search → download → ask → delete, rejections, malware, duplicates, retry and cancel, versions and conflicts, and sharing between two users. CI (`.github/workflows/e2e.yml`) runs both e2e suites on every PR, on a disposable runner VM (`deploy/ci-runner`), and keeps Playwright traces and videos of failures.
 
 ## Configuration reference

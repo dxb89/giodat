@@ -5,15 +5,16 @@
 - values two places share agree (embedding model, sandbox limits, upload limit, dev tokens, retry topics, the lag
   alert's groups);
 - names something outside the code holds stay as they are, in the config and in the workers' wiring
-  (ADR 27)."""
+  (ADR 27).
+The kind lab's checks read what Argo CD applies: the overlay rendered by kustomize (ADR 66; Docker, else skipped)."""
+import functools
 import json
 import os
 import re
 import subprocess
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -24,39 +25,53 @@ APP = {name: svc["environment"] for name, svc in COMPOSE.items() if "DATABASE_UR
 API = {"api", "api-internal"}
 
 
-# ------------------------------------------------------------------ the kind overlay, read in one place
-@dataclass(frozen=True)
-class Patch:
-    """One patch of the kind overlay. `doc`: the parsed patch, a resource (a strategic-merge patch, which names its
-    object itself) or a list of JSON-patch operations (which needs a `target`)."""
-    target: dict
-    text: str
-    doc: Any
-
-    def applies_to(self, kind: str, name: str) -> bool:
-        """As kustomize selects: the target's kind, and its name as a regex matched against the whole name; without
-        a target, the object the patch names."""
-        if self.target:
-            pattern = self.target.get("name", ".*")
-            return self.target.get("kind", kind) == kind and re.fullmatch(pattern, name) is not None
-        return self.doc["kind"] == kind and self.doc["metadata"]["name"] == name
-
-    @property
-    def deletes(self) -> bool:
-        """Removes its whole object (a `$patch: delete` at the top, not inside a list it edits)."""
-        return isinstance(self.doc, dict) and self.doc.get("$patch") == "delete"
-
-
+# ------------------------------------------------------------------ the kind overlay, as Argo CD renders it
 OVERLAY_FILE = ROOT / "deploy/k8s/overlays/kind/kustomization.yaml"
 OVERLAY = yaml.safe_load(OVERLAY_FILE.read_text())
-PATCHES = [Patch(p.get("target") or {}, p["patch"], yaml.safe_load(p["patch"])) for p in OVERLAY["patches"]]
-DELETED_ON_KIND = {(p.doc["kind"], p.doc["metadata"]["name"]) for p in PATCHES if p.deletes}   # (kind, name)
+# Argo CD v3.6.1's own kustomize (deploy/terraform/argocd.tf): keep the two at one version, so the tests check what it
+# applies. Through Docker, as tests/pgfixture.py's Postgres
+KUSTOMIZE_IMAGE = (
+    "registry.k8s.io/kustomize/kustomize:v5.8.3@sha256:429eda4a1c76a7de458d0c4ca3ded9b5d764899ff6bdaeccc1d98b1b6ee873e4"
+)
 
 
-def patch_for(kind: str, name: str) -> Patch:
-    """The one JSON patch whose target is literally {kind, name} (not a pattern that also selects it)."""
-    (p,) = [p for p in PATCHES if p.target == {"kind": kind, "name": name}]
-    return p
+@functools.cache
+def _render_kind() -> tuple[dict, ...]:
+    cmd = ["docker", "run", "--rm", "-v", f"{ROOT}:/repo:ro", "-w", "/repo", KUSTOMIZE_IMAGE, "build",
+           "--load-restrictor", "LoadRestrictionsNone", "deploy/k8s/overlays/kind"]
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=180, check=True).stdout
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+        detail = getattr(e, "stderr", None) or e
+        if os.environ.get("GIODAT_REQUIRE_KUSTOMIZE") == "1":
+            pytest.fail(f"can't render the kind overlay: {detail}")
+        pytest.skip(f"can't render the kind overlay (Docker): {detail}")
+    return tuple(d for d in yaml.safe_load_all(out) if d)
+
+
+def on_kind(*kinds: str) -> list[dict]:
+    """What Argo CD applies on kind (`kustomize build` of the overlay), every object or those of the kinds named."""
+    return [d for d in _render_kind() if not kinds or d["kind"] in kinds]
+
+
+def kind_object(kind: str, name: str) -> dict:
+    (d,) = [d for d in on_kind(kind) if d["metadata"]["name"] == name]
+    return d
+
+
+WORKLOADS = ("Deployment", "StatefulSet", "Job", "CronJob")
+
+
+def pod_of(d: dict) -> dict:
+    """A workload's pod spec (a CronJob's through its job template)."""
+    spec = d["spec"]["jobTemplate"]["spec"] if d["kind"] == "CronJob" else d["spec"]
+    return spec["template"]["spec"]
+
+
+def deleted_on_kind() -> set[tuple[str, str]]:
+    """The base's objects kind doesn't run (the overlay deletes them: operators and charts run those)."""
+    kept = {(d["kind"], d["metadata"]["name"]) for d in on_kind()}
+    return {(d["kind"], d["metadata"]["name"]) for d in base_docs() if "metadata" in d} - kept
 
 
 def base_docs(*files: str) -> list[dict]:
@@ -223,7 +238,7 @@ def test_on_kind_eso_makes_every_credential_and_the_overlay_deletes_the_bases():
             if d and d["kind"] == "Secret"}
     generated = {g["name"] for g in yaml.safe_load((ROOT / "deploy/k8s/base/kustomization.yaml").read_text())
                  ["secretGenerator"]}
-    assert {n for k, n in DELETED_ON_KIND if k == "Secret"} == base | generated
+    assert not on_kind("Secret")                                 # none of the base's (or generated) reaches kind
     chart = (ROOT / "deploy/terraform/charts/secrets/templates/secrets.yaml").read_text()
     made = set(re.findall(r'"name" "([\w-]+)" "root"', chart)) | {"web-auth", "admin-web-auth", "operator-web-auth"}
     storage = {"s3-" + i["name"] for i in json.loads((ROOT / "seaweedfs/s3.json").read_text())["identities"]}
@@ -247,11 +262,11 @@ def test_on_kind_the_ingress_nodeport_is_the_one_kind_maps_to_the_host():
 
 
 def test_on_kind_the_edge_serves_https_with_a_certificate_cert_manager_issues_for_every_host():
-    ops = {op["path"]: op["value"] for op in patch_for("Ingress", "public").doc}
-    hosts = {r["host"] for r in yaml.safe_load((ROOT / "deploy/k8s/base/ingress.yaml").read_text())["spec"]["rules"]}
-    (tls,) = ops["/spec/tls"]
+    ingress = kind_object("Ingress", "public")
+    hosts = {r["host"] for r in ingress["spec"]["rules"]}
+    (tls,) = ingress["spec"]["tls"]
     assert set(tls["hosts"]) == hosts and tls["secretName"]
-    assert ops["/metadata/annotations/cert-manager.io~1cluster-issuer"] == "giodat-edge"
+    assert ingress["metadata"]["annotations"]["cert-manager.io/cluster-issuer"] == "giodat-edge"
     edge = (ROOT / "deploy/terraform/edge.tf").read_text()
     assert 'name = "giodat-edge"' in edge and "isCA" in edge
 
@@ -264,10 +279,12 @@ ES_CLIENTS = {"api", "api-internal", "worker-index", "worker-acl", "worker-delet
 def test_on_kind_every_elasticsearch_client_gets_a_user_with_a_role_and_ecks_ca():
     assert 'file("${path.module}/../../es/roles.json")' in (ROOT / "deploy/terraform/elasticsearch.tf").read_text()
     given = {}
-    for doc in (p.doc for p in PATCHES if "es-user-" in p.text):
-        spec = doc["spec"]["template"]["spec"]
+    for doc in on_kind(*WORKLOADS):
+        spec = pod_of(doc)
         container = spec["containers"][0]
-        env = {e["name"]: e for e in container["env"]}
+        env = {e["name"]: e for e in container.get("env", [])}
+        if "ES_USERNAME" not in env:
+            continue
         secret = env["ES_USERNAME"]["valueFrom"]["secretKeyRef"]["name"]
         given[doc["metadata"]["name"]] = secret.removeprefix("es-user-")
         # with TLS on: the CA file it points at is mounted from ECK's public CA Secret
@@ -275,8 +292,7 @@ def test_on_kind_every_elasticsearch_client_gets_a_user_with_a_role_and_ecks_ca(
         assert env["ES_CA_CERT"]["value"].startswith(mount + "/"), doc["metadata"]["name"]
         assert {v["name"]: v for v in spec["volumes"]}["es-ca"]["secret"]["secretName"] == "giodat-es-http-certs-public"
     assert set(given) == ES_CLIENTS | {"init-es"} and set(given.values()) <= ES_USERS
-    url = [p.text for p in PATCHES if p.applies_to("ConfigMap", "app-config")]
-    assert any(re.search(r"/data/ES_URL, value: \"https://", t) for t in url)
+    assert kind_object("ConfigMap", "app-config")["data"]["ES_URL"].startswith("https://")
 
 
 def test_in_compose_every_elasticsearch_client_has_a_user_init_es_creates():
@@ -293,19 +309,20 @@ def test_in_compose_every_elasticsearch_client_has_a_user_init_es_creates():
 def test_on_kind_the_repointed_services_select_the_clusters_terraform_names():
     # a chart names its cluster its own way unless told (eck-elasticsearch made it "<release>-eck-elasticsearch" and
     # the Service selected nothing): the overlay's Services and Terraform's fullnameOverride must agree
-    specs = {p.target["name"]: p.doc[0]["value"] for p in PATCHES if p.target.get("kind") == "Service"}
+    services = {d["metadata"]["name"]: d["spec"] for d in on_kind("Service")}
     tf = {f: (ROOT / "deploy/terraform" / f).read_text() for f in ("elasticsearch.tf", "postgres.tf")}
     found = {f: re.search(r'fullnameOverride\s*=\s*"([^"]+)"', t) for f, t in tf.items()}
     name = {f: m.group(1) for f, m in found.items() if m}
     assert set(name) == set(tf)
-    assert specs["elasticsearch"] == {"elasticsearch.k8s.elastic.co/cluster-name": name["elasticsearch.tf"]}
-    assert specs["postgres"]["externalName"].startswith(name["postgres.tf"] + "-rw.")   # CNPG's primary Service
+    es_cluster = {"elasticsearch.k8s.elastic.co/cluster-name": name["elasticsearch.tf"]}
+    assert services["elasticsearch"]["selector"] == es_cluster
+    assert services["postgres"]["externalName"].startswith(name["postgres.tf"] + "-rw.")   # CNPG's primary Service
     # `kafka`: Terraform's, not the app's: SeaweedFS (Terraform) needs the name before Argo CD deploys the app (on a
     # fresh cluster its filer crash-looped on "lookup kafka: no such host" and the install timed out, 2026-11-18)
     kafka = yaml.safe_load((ROOT / "deploy/terraform/charts/kafka/values.yaml").read_text())["name"]
     kafka_tf = (ROOT / "deploy/terraform/kafka.tf").read_text()
     assert re.search(r'external_name\s*=\s*"' + kafka + r'-kafka-bootstrap\.', kafka_tf)   # Strimzi's bootstrap
-    assert "kafka" not in specs and ("Service", "kafka") in DELETED_ON_KIND
+    assert "kafka" not in services
     assert "kubernetes_service_v1.kafka" in (ROOT / "deploy/terraform/seaweedfs.tf").read_text()
 
 
@@ -355,10 +372,10 @@ def test_kafka_topics_are_the_ones_the_init_job_creates_and_the_app_uses():
 
 def test_on_kind_every_kafka_client_logs_in_as_a_user_with_only_its_own_reads():
     logins = {}
-    for doc in (p.doc for p in PATCHES if "KAFKA_USERNAME" in p.text):
-        # a CronJob: the runbook's tools
-        spec = doc["spec"]["jobTemplate"]["spec"] if doc["kind"] == "CronJob" else doc["spec"]
-        env = {e["name"]: e for e in spec["template"]["spec"]["containers"][0]["env"]}
+    for doc in on_kind(*WORKLOADS):   # a CronJob too: the runbook's tools
+        env = {e["name"]: e for e in pod_of(doc)["containers"][0].get("env", [])}
+        if "KAFKA_USERNAME" not in env:
+            continue
         assert env["KAFKA_SECURITY_PROTOCOL"]["value"] == "SASL_SSL"
         assert env["KAFKA_BOOTSTRAP"]["value"] == "kafka:9093"
         assert env["KAFKA_PASSWORD"]["valueFrom"]["secretKeyRef"]["name"] == env["KAFKA_USERNAME"]["value"]
@@ -433,25 +450,24 @@ def test_terraform_keeps_its_state_in_the_locked_bucket_the_tfstate_container_pu
 
 
 def test_on_kind_every_redis_client_gets_the_url_with_the_password():
-    # app-config's REDIS_URL has no password (compose's); on kind Valkey requires one. Every pod template in the base
-    # that reads app-config or REDIS_URL must get redis-url: by the overlay's targeted patch, which appends it after
-    # app-config (a later envFrom source wins), or by its own patch (the web apps); anything else fails here until it
-    # gets one
-    targeted = [p for p in PATCHES if "redis-url" in p.text and p.target]
-    own = [p for p in PATCHES if "redis-url" in p.text and not p.target]
-    for d in base_docs():
-        spec = d.get("spec", {})
-        pod = spec.get("jobTemplate", {}).get("spec", spec).get("template", {}).get("spec")
-        if not pod or d["metadata"]["name"] == "redis":
-            continue
-        kind, name = d["kind"], d["metadata"]["name"]
+    # app-config's REDIS_URL has no password (compose's); on kind Valkey requires one. Every container that reads
+    # app-config or REDIS_URL must get it from the redis-url Secret: as an env entry (env beats envFrom), or an envFrom
+    # source after app-config (a later source wins)
+    checked = 0
+    for d in on_kind(*WORKLOADS):
+        pod = pod_of(d)
         for c in pod.get("containers", []) + pod.get("initContainers", []):
-            config = any(e.get("configMapRef", {}).get("name") == "app-config" for e in c.get("envFrom", []))
-            url = any(e["name"] == "REDIS_URL" for e in c.get("env", []))
-            if config or url:
-                assert ((config and any(p.applies_to(kind, name) for p in targeted))
-                        or any(p.applies_to(kind, name) for p in own)), \
-                    f"{kind} {name} reads Redis's URL: give it redis-url in the kind overlay"
+            sources = [e.get("configMapRef", e.get("secretRef", {})).get("name") for e in c.get("envFrom", [])]
+            env = {e["name"]: e for e in c.get("env", [])}
+            if "app-config" not in sources and "REDIS_URL" not in env:
+                continue
+            checked += 1
+            if "REDIS_URL" in env:
+                ok = env["REDIS_URL"].get("valueFrom", {}).get("secretKeyRef", {}).get("name") == "redis-url"
+            else:
+                ok = "redis-url" in sources[sources.index("app-config"):]
+            assert ok, f"{d['kind']} {d['metadata']['name']}/{c['name']} reads Redis's URL: give it redis-url"
+    assert checked > 10
 
 
 def test_on_kind_seaweedfs_runs_without_cluster_rights_and_with_the_repos_identities_and_notifications():
@@ -529,10 +545,9 @@ def test_every_base_workload_runs_hardened():
     # the base's own Kafka, Postgres, Elasticsearch, Redis and SeaweedFS don't run on the kind lab (operators and
     # charts do, hardened there: seaweedfs.tf, the operators' defaults): the overlay deletes them
     seen = 0
+    deleted = deleted_on_kind()
     for d in base_docs():
-        if d.get("kind") not in ("Deployment", "StatefulSet", "Job", "CronJob"):
-            continue
-        if (d["kind"], d["metadata"]["name"]) in DELETED_ON_KIND:
+        if d.get("kind") not in WORKLOADS or (d["kind"], d["metadata"]["name"]) in deleted:
             continue
         spec = d["spec"].get("jobTemplate", {}).get("spec", d["spec"])["template"]["spec"]
         pod = spec.get("securityContext") or {}
@@ -665,11 +680,15 @@ def test_kind_monitoring_scrapes_what_compose_does_with_the_same_rules_and_job_n
 def test_on_kind_only_the_apis_get_the_llm_settings_and_key_and_keep_their_other_volumes():
     # 7b: the model's key reaches api and api-internal only (deploy/terraform/llm.tf); the patch appends (`/-`), so
     # their Kafka and Elasticsearch CAs stay mounted (a replace dropped them, found while building it)
-    (llm,) = [p for p in PATCHES if "llm-keys" in p.text or "name: llm}" in p.text]
-    deployments = {d["metadata"]["name"] for d in base_docs() if d["kind"] == "Deployment"}
-    assert {n for n in deployments if llm.applies_to("Deployment", n)} == API
-    ops = llm.doc
-    assert all(op["op"] == "add" and op["path"].endswith("/-") for op in ops)
+    def sources(d: dict) -> set:
+        return {e.get("configMapRef", e.get("secretRef", {})).get("name")
+                for c in pod_of(d)["containers"] for e in c.get("envFrom", [])}
+    given = {d["metadata"]["name"] for d in on_kind(*WORKLOADS) if sources(d) & {"llm", "llm-keys"}}
+    assert given == API
+    for name in API:
+        d = kind_object("Deployment", name)
+        assert {"llm", "llm-keys"} <= sources(d), name
+        assert {"kafka-ca", "es-ca", "llm-ca"} <= {v["name"] for v in pod_of(d)["volumes"]}, name
     tf = (ROOT / "deploy/terraform/llm.tf").read_text()
     assert 'target          = { name = "llm-keys" }' in tf and 'name      = "llm"' in tf
 
@@ -687,8 +706,8 @@ def test_on_kind_with_sso_each_app_trusts_its_own_issuer_and_the_dev_login_is_of
     assert 'ALLOW_DEV_LOGIN = "false"' in tf and "auth = var.sso ? local.sso : local.dev" in tf
     # each Deployment reads its own auth ConfigMap, and the base's own values for those settings are removed
     for app in issuer:
-        assert any(p.applies_to("Deployment", app) and f"configMapRef: {{name: auth-{app}}}" in p.text
-                   for p in PATCHES), app
+        envfrom = kind_object("Deployment", app)["spec"]["template"]["spec"]["containers"][0]["envFrom"]
+        assert {"configMapRef": {"name": f"auth-{app}"}} in envfrom, app
 
 
 def test_every_pod_the_repo_defines_for_kind_passes_pod_security_restricted():
@@ -696,17 +715,14 @@ def test_every_pod_the_repo_defines_for_kind_passes_pod_security_restricted():
     # is refused at rollout. The same rules here, statically, for every pod template the base and overlay define
     tf = (ROOT / "deploy/terraform/main.tf").read_text()
     assert re.search(r'"pod-security.kubernetes.io/enforce"\s*=\s*"restricted"', tf)
-    docs = base_docs()
-    docs += list(yaml.safe_load_all((ROOT / "deploy/k8s/overlays/kind/monitoring.yaml").read_text()))
-    docs += list(yaml.safe_load_all((ROOT / "tests/e2e/oidc_refresh/kind-lb.yaml").read_text()))
+    docs = on_kind(*WORKLOADS)
+    docs += [d for d in yaml.safe_load_all((ROOT / "tests/e2e/oidc_refresh/kind-lb.yaml").read_text())
+             if d and d["kind"] in WORKLOADS]
     checked = 0
     for d in docs:
-        if not d or d["kind"] not in ("Deployment", "StatefulSet", "Job", "CronJob"):
+        if d["metadata"].get("namespace") == "monitoring":
             continue
-        if (d["kind"], d["metadata"]["name"]) in DELETED_ON_KIND or d["metadata"].get("namespace") == "monitoring":
-            continue
-        spec = d["spec"]["jobTemplate"]["spec"] if d["kind"] == "CronJob" else d["spec"]
-        pod = spec["template"]["spec"]
+        pod = pod_of(d)
         name = d["metadata"]["name"]
         psc = pod.get("securityContext", {})
         assert psc.get("seccompProfile", {}).get("type") == "RuntimeDefault", name
@@ -825,17 +841,15 @@ def test_on_kind_the_apps_images_come_from_the_lab_registry_and_are_always_pulle
     images = {i["name"]: i for i in OVERLAY["images"]}
     assert set(images) == ours
     assert all(i["newName"] == f"localhost:5001/{i['name'].split(':')[0]}" for i in images.values())
-    always = [p for p in PATCHES if "imagePullPolicy" in p.text]
-    assert always and all("value: Always" in p.text for p in always)
     runs_ours = 0
-    for d in base_docs():   # every workload kind runs with one of our images gets one of them
-        spec = d.get("spec", {})
-        pod = spec.get("jobTemplate", {}).get("spec", spec).get("template", {}).get("spec")
-        if not pod or (d["kind"], d["metadata"]["name"]) in DELETED_ON_KIND:
-            continue
-        if any(c["image"].split(":")[0] in ours for c in pod.get("containers", []) + pod.get("initContainers", [])):
-            runs_ours += 1
-            assert any(p.applies_to(d["kind"], d["metadata"]["name"]) for p in always), d["metadata"]["name"]
+    for d in on_kind(*WORKLOADS):   # every container kind runs with one of our images: from the registry, pulled
+        pod = pod_of(d)
+        for c in pod.get("containers", []) + pod.get("initContainers", []):
+            image = c["image"].rsplit(":", 1)[0]   # its tag off (a registry's port stays)
+            assert image not in ours, f"{d['metadata']['name']}: {c['image']} not from the lab registry"
+            if image.removeprefix("localhost:5001/") in ours:
+                runs_ours += 1
+                assert c.get("imagePullPolicy") == "Always", f"{d['metadata']['name']}/{c['name']}"
     assert runs_ours > 10
     up = (ROOT / "deploy/terraform/kind-up.sh").read_text()
     assert "docker push" in up and "kind load" not in up and "kind-registry.sh" in up
@@ -888,18 +902,14 @@ def test_on_kind_the_setup_jobs_are_argo_hooks_migrate_before_the_rollout():
     # ConfigMaps, Services, policies), then the hooks (wave 1: Argo waits for them), then every workload (wave 2):
     # migrations before new code rolls out (invariant 16). Not PreSync: that runs before anything is applied, and on a
     # fresh cluster the Jobs waited for service accounts that only the sync makes (2026-11-18)
-    jobs = {d["metadata"]["name"] for d in base_docs() if d["kind"] == "Job" and ("Job", d["metadata"]["name"])
-            not in DELETED_ON_KIND}
-    hooks = {name: p.text for p in PATCHES if "argocd.argoproj.io/hook" in p.text
-             for name in jobs if p.applies_to("Job", name)}
-    waves = {p.target["kind"]: p.text for p in PATCHES if "sync-wave" in p.text and "name" not in p.target
-             and p.target.get("kind") in ("Deployment", "StatefulSet", "CronJob")}
-    assert set(hooks) == {"migrate", "db-login", "init-buckets", "init-es"}
-    for name, patch in hooks.items():
-        assert "hook: Sync" in patch and "hook-delete-policy: BeforeHookCreation" in patch, name
-        assert 'sync-wave: "1"' in patch, name
-    assert set(waves) == {"Deployment", "StatefulSet", "CronJob"}
-    assert all('argocd.argoproj.io/sync-wave: "2"' in patch for patch in waves.values())
+    jobs = {d["metadata"]["name"]: d["metadata"].get("annotations", {}) for d in on_kind("Job")}
+    assert set(jobs) == {"migrate", "db-login", "init-buckets", "init-es"}
+    for name, a in jobs.items():
+        assert a.get("argocd.argoproj.io/hook") == "Sync", name
+        assert a.get("argocd.argoproj.io/hook-delete-policy") == "BeforeHookCreation", name
+        assert a.get("argocd.argoproj.io/sync-wave") == "1", name
+    for d in on_kind("Deployment", "StatefulSet", "CronJob"):
+        assert d["metadata"].get("annotations", {}).get("argocd.argoproj.io/sync-wave") == "2", d["metadata"]["name"]
     assert "hook: PreSync" not in OVERLAY_FILE.read_text()
 
 
@@ -1021,8 +1031,8 @@ def test_on_kind_the_edge_limits_each_address_before_the_api_does():
     # "middleware does not exist" at the first deploy, 2026-11-18)
     assert all(int(d["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"]) < 0 for d in docs)
     assert "edge-middlewares.yaml" in OVERLAY["resources"]
-    ops = {op["path"]: op["value"] for op in patch_for("Ingress", "public").doc}
-    used = ops["/metadata/annotations/traefik.ingress.kubernetes.io~1router.middlewares"].split(",")
+    annotations = kind_object("Ingress", "public")["metadata"]["annotations"]
+    used = annotations["traefik.ingress.kubernetes.io/router.middlewares"].split(",")
     assert sorted(used) == sorted(f"giodat-{n}@kubernetescrd" for n in mw)
     assert 'group = "traefik.io", kind = "Middleware"' in (ROOT / "deploy/terraform/argocd.tf").read_text()
     # the lab's own traffic (the rollout check, the upgrade drill) comes from one address: its rate stays under the
@@ -1120,18 +1130,16 @@ def test_each_consumer_worker_is_wired_launched_and_allowed_from_one_table(conta
     assert c.reconciler._stage_topics() == {status: consumers[s] for s, status in STAGE_INPUT.items()}
     # launched: compose and kind run each one, under its own Kafka login
     command = {name: ["python", "-m", "giodat", "worker", name] for name in consumers}
-    kind_logins = {p.doc["metadata"]["name"]: e["value"] for p in PATCHES
-                   if "KAFKA_USERNAME" in p.text and p.doc["kind"] == "Deployment"
-                   for e in p.doc["spec"]["template"]["spec"]["containers"][0]["env"] if e["name"] == "KAFKA_USERNAME"}
-    base = {d["metadata"]["name"]: d for d in base_docs("workers.yaml") if d["kind"] == "Deployment"}
+    on_kind_ = {d["metadata"]["name"]: pod_of(d)["containers"][0] for d in on_kind("Deployment")}
+    kind_logins = {name: e["value"] for name, c in on_kind_.items() for e in c.get("env", [])
+                   if e["name"] == "KAFKA_USERNAME"}
     for name, topic in consumers.items():
         acls = KAFKA["users"][f"giodat-{name}"]
         assert {a["name"] for a in acls if a["type"] == "topic" and "Read" in a["operations"]} == {topic}, name
         service = COMPOSE[f"worker-{name}"]
         assert service["command"] == command[name], name
         assert service["environment"]["KAFKA_USERNAME"] == f"giodat-{name}", name
-        container = base[f"worker-{name}"]["spec"]["template"]["spec"]["containers"][0]
-        assert container["command"] == command[name], name
+        assert on_kind_[f"worker-{name}"]["command"] == command[name], name
         assert kind_logins[f"worker-{name}"] == f"giodat-{name}", name
 
 
