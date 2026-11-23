@@ -128,9 +128,11 @@ cluster from the store outside the cluster (`deploy/pgbackups`: the latest base 
 compares its rows with the live ones (2026-11-18: identical, restored in 60 s). After restoring to time T:
 
 1. Stop every app service first, so nothing writes to the old database meanwhile.
-2. `python -m giodat migrate --status` must show nothing pending or changed; `migrate` brings a
-   restore from an older release up to date. Check the services' login still exists in the restored
-   cluster (`giodat`, member of `giodat_app`; roles are per cluster, not per database).
+2. Roles are per cluster, not per database: in a new cluster (or after a logical restore) run
+   `python -m giodat db-roles` as a superuser first (kind: the migrate Job does; compose: `init-db-roles`): it makes
+   `giodat_owner` and the services' login `giodat` again and hands the schema back to the owner. Then
+   `python -m giodat migrate --status`, as `giodat_owner`, must show nothing pending or changed; `migrate` brings a
+   restore from an older release up to date.
 3. **Rebuild the search index** (previous section): it holds files and shares from after T that the
    database no longer knows. Search already hides them (every result is re-checked against Postgres),
    but facets and ranking are off until the rebuild.
@@ -400,7 +402,7 @@ printf '{"search": "%s"}' "$(openssl rand -hex 24)" | b kv patch -mount=giodat e
 | Storage key (`storage`, the identity) | nothing | the S3 gateway (it reads the keys only at start) and the service restart together (checked: 74 s); a request in flight may fail once and is retried |
 | Postgres app login (`postgres`, `app_password`) | **first** `ALTER ROLE giodat PASSWORD '<new>'` in the primary, then the patch | else the services restart with a password Postgres refuses |
 | Postgres schema owner (`postgres`, `schema_owner_password`) | **first** `ALTER ROLE giodat_owner PASSWORD '<new>'` in the primary, then the patch | else the next migrate Job logs in with a password Postgres refuses (db-roles never resets one) |
-| Postgres superuser (`postgres`, `owner_password`) | the patch only | CNPG applies it (the Secret carries `cnpg.io/reload`: without that label CNPG ignored the change, found 2026-11-11); migrate uses it next run |
+| Postgres superuser (`postgres`, `owner_password`) | the patch only | CNPG applies it (the Secret carries `cnpg.io/reload`: without that label CNPG ignored the change, found 2026-11-11); db-roles (the migrate Job's init container) uses it next run |
 | Redis password (`redis`, `password`) | nothing | Valkey and every client restart (checked: 102 s); rate-limit counters start over |
 | Backup key (`pgbackups`, `cnpg`) | then `deploy/pgbackups/setup.sh` (it writes the key into the store's `s3.json` and restarts the store) | until both have it, archiving fails and WAL waits on the primary; CNPG's plugin reads the Secret per operation |
 

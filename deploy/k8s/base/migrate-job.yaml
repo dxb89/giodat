@@ -22,7 +22,14 @@ spec:
           image: giodat:dev
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           imagePullPolicy: Never
-          command: ["python", "-m", "giodat", "db-roles"]
+          # shortcut: an image from before db-roles (ADR 67: a rollback, the upgrade drill's previous release) has no
+          # such command; under these manifests it then leaves the roles as they are (they exist since the first deploy
+          # that had it). Drop the fallback once no such image can be deployed (contract step, like a migration).
+          command: ["sh", "-c"]
+          args:
+            - |
+              if python -m giodat --help 2>/dev/null | grep -q db-roles; then exec python -m giodat db-roles; fi
+              echo "db-roles: not in this image (a release before ADR 67): the roles are left as they are"
           env:
             - name: DATABASE_URL     # a superuser: it creates roles and hands the schema to the owner
               valueFrom:
