@@ -241,8 +241,10 @@ def test_a_restore_whose_copy_fails_ends_failed_and_gives_its_bytes_back(c):
     assert c.uploads.restore(BOB, fid, 1)["version"] == 4   # trying again works
 
 
-def test_a_restore_whose_source_is_pruned_during_the_copy_is_a_conflict_not_an_error(c):
-    # pruned between the check and the copy: the same answer as when the check sees it (409), not a 500
+@pytest.mark.parametrize("pruned", ["object_key", "artifact_key"])
+def test_a_restore_whose_source_is_pruned_during_the_copy_is_a_conflict_not_an_error(c, pruned):
+    # pruned between the check and the copy (its content or its artifact): the same answer as when the check sees it
+    # (409), not a 500
     fid = setup_file(c)
     put_version(c, ALICE, fid, V2)
     drain(c)
@@ -250,7 +252,7 @@ def test_a_restore_whose_source_is_pruned_during_the_copy_is_a_conflict_not_an_e
     copy = c.uploads.store.copy
 
     def pruned_first(*args):
-        c.store.delete(c.settings.clean_bucket, src.object_key)
+        c.store.delete(c.settings.clean_bucket, getattr(src, pruned))
         copy(*args)
     c.uploads.store.copy = pruned_first
     with pytest.raises(Conflict, match="no longer available"):
