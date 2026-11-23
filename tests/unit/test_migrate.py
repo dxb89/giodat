@@ -361,7 +361,11 @@ def test_audit_months_are_dropped_whole_and_come_back_with_rows_written_meanwhil
         conn.execute("SELECT audit_month_partition(now())")
     with repo.pool.connection() as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
         conn.execute("UPDATE audit_events SET action = 'x'")
-    for table in ("audit_events", "audit_events_default"):   # nor delete one itself (ADR 64, migration 024)
+    # nor delete one itself (ADR 64): not through the parent or DEFAULT (024), nor by naming a month's own table,
+    # an old one or one housekeeping makes from now on (025: 011's default privileges had granted DELETE on each)
+    repo.ensure_audit_partitions()
+    this_month = time.strftime("audit_events_y%Ym%m", time.gmtime())
+    for table in ("audit_events", "audit_events_default", name, this_month):
         with repo.pool.connection() as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute(f"DELETE FROM {table} WHERE created_at < 1")
 
@@ -474,3 +478,10 @@ def test_the_services_role_may_never_change_a_closed_periods_numbers(pg_repo, pg
         with pg_repo.pool.connection() as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute(sql)
     pg_admin.execute("DELETE FROM billing_period_seats; DELETE FROM billing_periods")
+
+
+def test_postgres_keeps_audit_rows_for_the_floor_settings_checks(pg_repo):
+    # one owner per shared value: the floor the database enforces is the one Settings refuses below (ADR 64)
+    from giodat.config import AUDIT_RETENTION_MIN_S
+    with pg_repo.pool.connection() as conn:
+        assert conn.execute("SELECT audit_retention_floor_s()").fetchone() == (float(AUDIT_RETENTION_MIN_S),)

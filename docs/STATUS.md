@@ -22,7 +22,7 @@ undoes it); CI waits for the isolated runner VM (`deploy/ci-runner`), so pushed 
 kind-load-probe` HELD, `make kind-rollout-check` 0 failed, `make kind-restore-drill` every row; on compose `make e2e`
 31, `make web-e2e` 13, `make admin-e2e` 6, also from a fresh Kafka volume (the setup made every topic with 12
 partitions). The stack tests need the machine's memory: with about 5 GB free the local model reads its weights from
-disk and an ask takes 70-90 s, past web-e2e's 45 s (Tasks: "kind-e2e and the model").
+disk and an ask takes 70-90 s, past web-e2e's 45 s; `make kind-e2e` loads the model first (`kind_warm_model`).
 
 ## Kind closer to production (2026-11-12 to 2026-11-18)
 
@@ -130,11 +130,6 @@ version); there is no "unlimited" value.
 
 ### Tasks
 
-- **kind-e2e and the model** (found 2026-11-23): right after a deploy, or with the machine short of memory, the local
-  model answers in 70-90 s (its weights read from disk), past web-e2e's 45 s; the lab starves, probes time out and a
-  port-forward drops (ERR_CONNECTION_REFUSED, "Upload failed"). Seen several times on 2026-11-23 with ~5 GB free;
-  passes once the model is warm and memory is free. Fix if it keeps happening: warm the model in `kind-e2e.sh` before
-  the browser suites, or give web-e2e's ask a budget from the API's `LLM_TIMEOUT_S`.
 - **Housekeeping, reviewed 2026-11-21** (read, nothing run): its jobs run one after another (`Housekeeper.run_once`),
   on purpose: the usage rollup must finish before the billing close. Left:
   1. `expire_idempotency_keys` is one unbatched UPDATE (`postgres.py`): after a backlog (housekeeping down for days)
@@ -155,7 +150,8 @@ version); there is no "unlimited" value.
   (ADR 21: one transition, one transaction).
 - **Audit retention** (reviewed 2026-11-22; read, not verified). The pruning itself is the usual approach (~13
   months, monthly partitions dropped whole, ADR 46; append-only; batched purge).
-  Done 2026-11-23 (ADR 64, migrations 023-024): Postgres keeps every row for 365 days whatever the app asks.
+  Done 2026-11-23 (ADR 64, migrations 023-025): Postgres keeps every row for 365 days whatever the app asks (no
+  DELETE for the app role on the log, its DEFAULT or any month's table).
   Before outside customers, or when a contract asks: archive a month to write-once storage (S3 Object Lock) before
   dropping it; legal hold per tenant; retention per tenant; export or streaming to the customer's tools.
   Unchecked: how a user purge treats their audit rows under GDPR erasure (`actor_id` kept or pseudonymised, as

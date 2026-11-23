@@ -1,7 +1,7 @@
 # 64. The audit log keeps a year, whatever the app asks
 
 - Date: 2026-11-23
-- Status: Accepted
+- Status: Accepted; built by migrations 023-025 (025: the month tables, which 024 missed)
 
 The app role could delete any audit row (`DELETE` on `audit_events`, migration 013), and the month drop took any
 cutoff its caller passed: a compromised API or worker could erase the history an investigation needs, today's
