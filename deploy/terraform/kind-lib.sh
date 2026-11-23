@@ -55,8 +55,9 @@ try:
     urllib.request.urlopen(req, timeout=300, context=ctx).read()
 except Exception as exc:   # its class only: nothing of the request (its key) is printed
     print(type(exc).__name__)
-    raise SystemExit(1)' 2>/dev/null) \
-    || echo "warming the model failed (the asks may be slow): ${_km_out:-no answer, or timed out}" >&2
+    raise SystemExit(1)' 2>&1) \
+    || echo "warming the model failed (the asks may be slow):" \
+            "$(printf '%s\n' "${_km_out:-no answer, or timed out}" | grep -v '^command terminated' | tail -1 | cut -c1-200)" >&2
 }
 
 kind_llm_timeout() {   # the APIs' own LLM budget (load-probe needs it; compose's comes from `docker compose exec`)

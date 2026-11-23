@@ -534,3 +534,21 @@ def test_the_app_role_may_not_create_objects_in_the_schema_the_owners_functions_
     # shadow a built-in for them (on Postgres 14 and older PUBLIC could; a DBA's GRANT could again)
     with pg_repo.pool.connection() as conn:
         assert conn.execute("SELECT has_schema_privilege('public', 'CREATE')").fetchone() == (False,)
+
+
+def test_the_callers_session_settings_cant_make_the_month_drop_take_a_month_past_the_cutoff(pg_repo, pg_admin):
+    # audit_partitions_drop_before reads each month's bounds back as text: with extra_float_digits at -15 May 2015's
+    # upper bound (1433116800) prints as 1e+09, far below it, and the month went though it ends past the cutoff
+    # (migration 027 pins the setting)
+    from datetime import datetime, timezone
+    month = datetime(2015, 5, 1, tzinfo=timezone.utc)
+    end = datetime(2015, 6, 1, tzinfo=timezone.utc).timestamp()
+    name = month.strftime("audit_events_y%Ym%m")
+    pg_admin.execute("SELECT audit_month_partition(%s)", (month,))
+    with pg_repo.pool.connection() as conn:
+        conn.execute("SET extra_float_digits = -15")
+        try:
+            conn.execute("SELECT audit_partitions_drop_before(%s)", (end - 100,))   # before the month's end: kept
+        finally:
+            conn.execute("RESET extra_float_digits")
+    assert pg_admin.execute("SELECT to_regclass(%s)", (name,)).fetchone() != (None,)

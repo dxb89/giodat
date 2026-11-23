@@ -2,7 +2,7 @@ name: giodat
 replicas: 1
 storage: 2Gi
 kafkaVersion: 4.2.1
-image: quay.io/strimzi/kafka:1.3.1-kafka-4.2.1
+image: quay.io/strimzi/kafka:1.3.1-kafka-4.2.1@sha256:dee931ec46564fab565d9f53cc99b1c7d3c9ddcc704d0b9f61e1dad0e8fe5979
 # from kafka/access.json (deploy/terraform/kafka.tf passes them); empty here
 topics: []
 partitions: null   # required: kafka/access.json's

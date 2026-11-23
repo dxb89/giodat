@@ -152,7 +152,7 @@ kind: Cluster
 metadata: {name: giodat-pg-drill, namespace: giodat}
 spec:
   instances: 1
-  imageName: ghcr.io/cloudnative-pg/postgresql:16
+  imageName: <the live cluster's: kubectl -n giodat get cluster.postgresql.cnpg.io giodat-pg -o jsonpath='{.spec.imageName}'>
   storage: {size: 2Gi}
   bootstrap:
     recovery: {source: origin}          # latest point; add recoveryTarget: {targetTime: "..."} for time T
@@ -160,7 +160,7 @@ spec:
     - name: origin
       plugin:                           # the Barman Cloud plugin, from the ObjectStore the backups use
         name: barman-cloud.cloudnative-pg.io
-        parameters: {barmanObjectName: giodat-pg-backups, serverName: giodat-pg-2}   # the generation to restore
+        parameters: {barmanObjectName: giodat-pg-backups, serverName: <the generation to restore, giodat-pg-N>}
 YAML
 # compare with the live cluster, then remove the drill: kubectl -n giodat delete cluster.postgresql.cnpg.io giodat-pg-drill
 # a row written just before the drill is there only once its WAL segment is archived (up to ~2 min): wait for it in

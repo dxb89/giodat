@@ -557,7 +557,10 @@ def test_every_image_and_ci_action_is_pinned():
     exact = re.compile(r":v?(cpu-)?\d+\.\d+\.\d+(-[a-z0-9.]+)?(@sha256:[0-9a-f]{64})?$|@sha256:[0-9a-f]{64}$")
     files = [*ROOT.glob("docker-compose*.yml"), *(ROOT / "deploy/k8s").rglob("*.yaml"),
              *(ROOT / "deploy/tfstate").glob("*.yml"), *(ROOT / "deploy/openbao").glob("*.yml"),
-             *(ROOT / "deploy/pgbackups").glob("*.yml"),
+             *(ROOT / "deploy/pgbackups").glob("*.yml"), *(ROOT / "deploy/llm").glob("*.yml"),
+             *(ROOT / "deploy/oidc").glob("*.yml"), *(ROOT / "deploy/registry").glob("*.yml"),
+             *(ROOT / "tests/e2e").rglob("docker-compose*.yml"),
+             *(ROOT / "deploy/terraform/charts").rglob("values.yaml"),
              ROOT / "Dockerfile", ROOT / "adapter/Dockerfile", *ROOT.glob("apps/*/Dockerfile")]
     refs = []
     for f in files:
