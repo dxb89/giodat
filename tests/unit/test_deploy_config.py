@@ -52,7 +52,7 @@ DELETED_ON_KIND = {(p.doc["kind"], p.doc["metadata"]["name"]) for p in PATCHES i
 
 
 def patch_for(kind: str, name: str) -> Patch:
-    """The one JSON patch whose target is exactly this object."""
+    """The one JSON patch whose target is literally {kind, name} (not a pattern that also selects it)."""
     (p,) = [p for p in PATCHES if p.target == {"kind": kind, "name": name}]
     return p
 
@@ -275,7 +275,7 @@ def test_on_kind_every_elasticsearch_client_gets_a_user_with_a_role_and_ecks_ca(
         assert {v["name"]: v for v in spec["volumes"]}["es-ca"]["secret"]["secretName"] == "giodat-es-http-certs-public"
     assert set(given) == ES_CLIENTS | {"init-es"} and set(given.values()) <= ES_USERS
     url = [p.text for p in PATCHES if p.applies_to("ConfigMap", "app-config")]
-    assert url and re.search(r"/data/ES_URL, value: \"https://", url[0])
+    assert any(re.search(r"/data/ES_URL, value: \"https://", t) for t in url)
 
 
 def test_in_compose_every_elasticsearch_client_has_a_user_init_es_creates():
@@ -809,8 +809,17 @@ def test_on_kind_the_apps_images_come_from_the_lab_registry_and_are_always_pulle
     assert set(images) == ours
     assert all(i["newName"] == f"localhost:5001/{i['name'].split(':')[0]}" for i in images.values())
     always = [p for p in PATCHES if "imagePullPolicy" in p.text]
-    assert {p.target["kind"] for p in always} == {"Deployment", "Job", "CronJob"}
-    assert all("value: Always" in p.text for p in always)
+    assert always and all("value: Always" in p.text for p in always)
+    runs_ours = 0
+    for d in base_docs():   # every workload kind runs with one of our images gets one of them
+        spec = d.get("spec", {})
+        pod = spec.get("jobTemplate", {}).get("spec", spec).get("template", {}).get("spec")
+        if not pod or (d["kind"], d["metadata"]["name"]) in DELETED_ON_KIND:
+            continue
+        if any(c["image"].split(":")[0] in ours for c in pod.get("containers", []) + pod.get("initContainers", [])):
+            runs_ours += 1
+            assert any(p.applies_to(d["kind"], d["metadata"]["name"]) for p in always), d["metadata"]["name"]
+    assert runs_ours > 10
     up = (ROOT / "deploy/terraform/kind-up.sh").read_text()
     assert "docker push" in up and "kind load" not in up and "kind-registry.sh" in up
 
