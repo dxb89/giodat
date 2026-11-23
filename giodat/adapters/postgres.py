@@ -32,7 +32,7 @@ from ..domain import (
     day_bounds,
 )
 from ..obs import stamp
-from ..ports import OutboxMessage
+from ..ports import ACCOUNT_UPDATABLE, FILE_UPDATABLE, TENANT_UPDATABLE, OutboxMessage
 
 if TYPE_CHECKING:  # for annotations only
     from psycopg import Connection
@@ -65,15 +65,14 @@ _LATEST = "v.version = f.next_version - 1"
 _VERSION_COLS = ("file_id", "version", "filename", "mime", "size", "sha256", "status", "idempotency_key",
                  "upload_id", "reason", "reason_code", "attempts", "uploaded_by", "comment", "created_at", "updated_at",
                  "expires_at")
-_UPDATABLE = {"reason", "reason_code", "updated_at", "upload_id", "expires_at", "attempts"}
+_UPDATABLE = FILE_UPDATABLE   # the ports' rule (invariant 9); also the allowlist for _q (security class 7)
 
 _TENANT_COLS = ("tenant_id", "name", "plan", "quota_bytes", "rate_multiplier", "status",
                 "used_bytes", "keep_versions", "created_at", "updated_at", "billing_customer_id")
-_TENANT_UPDATABLE = {"name", "plan", "quota_bytes", "rate_multiplier", "status", "keep_versions", "updated_at",
-                     "billing_customer_id"}
+_TENANT_UPDATABLE = TENANT_UPDATABLE
 _ACCOUNT_COLS = ("user_id", "tenant_id", "email", "display_name", "status", "created_at", "last_seen_at",
                  "purge_requested_at")
-_ACCOUNT_UPDATABLE = {"email", "display_name", "status", "last_seen_at", "purge_requested_at"}
+_ACCOUNT_UPDATABLE = ACCOUNT_UPDATABLE
 
 
 def _record(row: Sequence[Any]) -> FileRecord:

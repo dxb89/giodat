@@ -38,10 +38,27 @@ from ..domain import (
     day_bounds,
 )
 from ..obs import stamp
-from ..ports import Decision, FacetBucket, Hit, Message, ObjectInfo, OutboxMessage, ScanResult
+from ..ports import (
+    ACCOUNT_UPDATABLE,
+    FILE_UPDATABLE,
+    TENANT_UPDATABLE,
+    Decision,
+    FacetBucket,
+    Hit,
+    Message,
+    ObjectInfo,
+    OutboxMessage,
+    ScanResult,
+)
 
 EICAR = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
 from ..domain import DEAD, PIPELINE  # noqa: E402
+
+
+def _check_updatable(table: str, allowed: frozenset[str], fields: dict) -> None:
+    unknown = set(fields) - allowed
+    if unknown:  # as Postgres's: before the record is looked up
+        raise ValueError(f"cannot update {table} fields: {unknown}")
 
 
 # ------------------------------------------------------------------ storage
@@ -620,6 +637,7 @@ class MemoryRepo:
 
     def transition(self, file_id: str, from_statuses: Iterable[FileStatus], to_status: FileStatus,
                    outbox: Sequence[OutboxMessage] = (), version: Optional[int] = None, **fields) -> bool:
+        _check_updatable("file_versions", FILE_UPDATABLE, fields)
         with self.lock:
             v = self._latest(file_id) if version is None else self.versions.get((file_id, version))
             if v is None or v.status not in set(from_statuses):
@@ -757,9 +775,10 @@ class MemoryRepo:
             self.tenants.setdefault(tenant.tenant_id, copy.deepcopy(tenant))
 
     def update_tenant(self, tenant_id: str, **fields) -> bool:
+        _check_updatable("tenants", TENANT_UPDATABLE, fields)
         with self.lock:
             t = self.tenants.get(tenant_id)
-            if not t:
+            if not t or not fields:
                 return False
             for k, v in fields.items():
                 setattr(t, k, v)
@@ -796,9 +815,10 @@ class MemoryRepo:
             return True
 
     def update_account(self, user_id: str, **fields) -> bool:
+        _check_updatable("users", ACCOUNT_UPDATABLE, fields)
         with self.lock:
             a = self.accounts.get(user_id)
-            if not a:
+            if not a or not fields:
                 return False
             email = fields.get("email")
             if email and any(o.user_id != user_id and o.tenant_id == a.tenant_id

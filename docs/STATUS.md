@@ -385,11 +385,10 @@ version); there is no "unlimited" value.
   artifacts (move, or read both during a transition).
 - **Architecture review, 2026-11-19 (deepening candidates, for later):** an `improve-codebase-architecture` pass over
   the last 200 commits' hot spots; none touches a CLAUDE.md ruling. In order of strength:
-  1. The repo ports own which fields an update may touch (strong; the first pick). `PostgresRepo` refuses any field
-     outside `_UPDATABLE` / `_TENANT_UPDATABLE` / `_ACCOUNT_UPDATABLE` (`postgres.py:268`), while `MemoryRepo` sets
-     whatever it's given (`memory.py` `transition`, `update_tenant`, `update_account`), `used_bytes` included: a
-     memory-backed test passes with a call production refuses (invariants 6, 9). No test pins the rule; add one to
-     the shared `c` suite (an unknown field refused on both).
+  1. Done 2026-11-23: the repo ports own which fields an update may touch (`ports.FILE_UPDATABLE`,
+     `TENANT_UPDATABLE`, `ACCOUNT_UPDATABLE`); both repos refuse any other field before looking the record up, and
+     an update with no fields is False on both (`test_updates_refuse_fields_outside_the_ports_lists_on_both_repos`).
+     Was: `MemoryRepo` set whatever it was given, `used_bytes` included (invariants 6, 9).
   2. The deploy tests read the kind overlay through one module (strong). `test_deploy_config.py` (the most-changed
      file) parses the overlay about 15 ways (text matches inside patches, a regex target undone by hand, the "deleted
      on kind" set held twice) and checks the patches' wording, not what kind runs. Best source: `kustomize build`
@@ -416,7 +415,7 @@ version); there is no "unlimited" value.
      and billing counts a day without a row as zero instead of carrying the day before; the next day's re-roll and
      the close lower a day's storage to the bytes held at its end (arrived and not yet ended by then: migrations
      020 and 021); the monthly figure rounds down.
-  2. The memory repo accepts update fields Postgres refuses (architecture candidate 1 above; invariants 6, 9).
+  2. Done 2026-11-23 (architecture candidate 1 above): the memory repo now refuses the update fields Postgres refuses.
   3. `kind-e2e.sh`, `kind-load-ingest.sh`, `kind-load-probe.sh` export an empty JWT secret when OpenBao is sealed (a
      wall of 401s): copy `kind-upgrade-drill.sh`'s guard (or architecture candidate 3).
   4. A restore whose copy fails (storage blip, source pruned after the `head`) leaves its new version pending with

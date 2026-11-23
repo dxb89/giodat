@@ -10,6 +10,14 @@ from .domain import Account, Adjustment, AuditEvent, ClosedPeriod, FileRecord, F
 if TYPE_CHECKING:  # config value type, annotations only
     from .config import RateLimit
 
+# The fields a repo update may set, one rule for every adapter (invariant 9): anything else is a ValueError, before
+# the record is looked up. Counters and identity (used_bytes, status of a version, tenant_id, ...) move only through
+# their own methods: the quota counter only inside transition/delete (invariant 6).
+FILE_UPDATABLE = frozenset({"reason", "reason_code", "updated_at", "upload_id", "expires_at", "attempts"})
+TENANT_UPDATABLE = frozenset({"name", "plan", "quota_bytes", "rate_multiplier", "status", "keep_versions",
+                              "updated_at", "billing_customer_id"})
+ACCOUNT_UPDATABLE = frozenset({"email", "display_name", "status", "last_seen_at", "purge_requested_at"})
+
 
 @dataclass
 class ObjectInfo:
@@ -125,6 +133,7 @@ class FileRepo(Protocol):
         - `attempts` resets to 0 when the status actually changes (unless given).
         - live -> dead releases the version's bytes from the tenant counter.
         - -> INDEXED advances files.current_version to max(current, version).
+        - `fields` only from FILE_UPDATABLE (ValueError otherwise).
         Returns False (and changes nothing) if the precondition fails."""
         ...
 
@@ -173,14 +182,19 @@ class DirectoryRepo(Protocol):
     def create_tenant(self, tenant: Tenant) -> None:
         """Insert if absent (concurrent first logins must not fail)."""
         ...
-    def update_tenant(self, tenant_id: str, **fields) -> bool: ...
+    def update_tenant(self, tenant_id: str, **fields) -> bool:
+        """Set `fields` (only from TENANT_UPDATABLE: ValueError otherwise). False: no such tenant, or no fields."""
+        ...
 
     def get_account(self, user_id: str) -> Optional[Account]: ...
     def get_accounts(self, user_ids: Sequence[str]) -> dict[str, Account]: ...
     def create_account(self, account: Account) -> None:
         """Insert if absent."""
         ...
-    def update_account(self, user_id: str, **fields) -> bool: ...
+    def update_account(self, user_id: str, **fields) -> bool:
+        """Set `fields` (only from ACCOUNT_UPDATABLE: ValueError otherwise; an email another user of the tenant has:
+        Conflict). False: no such user, or no fields."""
+        ...
     def request_purge(self, user_id: str, now: float, outbox: Sequence[OutboxMessage]) -> bool:
         """Mark the user's purge as requested and queue its job, in one transaction (False: no such user)."""
         ...

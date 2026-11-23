@@ -115,6 +115,26 @@ def test_create_requires_tenant_row(c):
         c.repo.create(FileRecord("a" * 32, "u", "ghost", "a.txt", "text/plain", 1, "a" * 64))
 
 
+def test_updates_refuse_fields_outside_the_ports_lists_on_both_repos(c):
+    # the quota counter moves only inside transition/delete (invariant 6): a memory-backed test must not pass with a
+    # call production refuses (invariant 9)
+    c.identity.resolve(ALICE)
+    fid = upload(c, ALICE, "a.txt", b"counted bytes")["file_id"]
+    used = c.repo.reserved_bytes("acme")
+    with pytest.raises(ValueError, match="used_bytes"):
+        c.repo.update_tenant("acme", used_bytes=0)
+    with pytest.raises(ValueError, match="tenant_id"):
+        c.repo.update_account("alice", tenant_id="evilcorp")
+    with pytest.raises(ValueError, match="size"):
+        c.repo.transition(fid, [FileStatus.UPLOADED], FileStatus.UPLOADED, version=1, size=1)
+    with pytest.raises(ValueError, match="used_bytes"):   # refused before the record is looked up
+        c.repo.update_tenant("no-such-tenant", used_bytes=0)
+    assert c.repo.reserved_bytes("acme") == used
+    assert c.repo.get_account("alice").tenant_id == "acme"
+    assert c.repo.get(fid).size == len(b"counted bytes")
+    assert not c.repo.update_tenant("acme") and not c.repo.update_account("alice")   # no fields: nothing to do
+
+
 # ------------------------------------------------------------------ 9. metrics
 def test_metrics_exposition_format():
     reg_before = metrics.REGISTRY.render()
