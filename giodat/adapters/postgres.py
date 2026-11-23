@@ -421,10 +421,17 @@ class PostgresRepo:
         return self._purge("outbox", "sent_at < to_timestamp(%s)", sent_before)
 
     def expire_idempotency_keys(self, created_before: float) -> int:
-        with self.pool.connection() as conn:
-            cur = conn.execute("UPDATE file_versions SET idempotency_key = NULL "
-                               "WHERE idempotency_key IS NOT NULL AND created_at < %s", (created_before,))
-        return cur.rowcount
+        # in batches, as _purge: after a backlog one UPDATE would pass the statement timeout and fail every run
+        total = 0
+        while True:
+            with self.pool.connection() as conn:
+                n = conn.execute(
+                    "UPDATE file_versions SET idempotency_key = NULL WHERE (file_id, version) IN "
+                    "(SELECT file_id, version FROM file_versions WHERE idempotency_key IS NOT NULL AND created_at < %s "
+                    "LIMIT %s)", (created_before, self.PURGE_BATCH)).rowcount
+            total += n
+            if n < self.PURGE_BATCH:
+                return total
 
     # ================================================================ tenants
     def get_tenant(self, tenant_id: str) -> Optional[Tenant]:

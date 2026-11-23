@@ -472,6 +472,16 @@ def test_purges_delete_a_backlog_in_batches(c):
     assert c.repo.purge_outbox(time.time() + 60) == 5
 
 
+def test_expiring_idempotency_keys_clears_a_backlog_larger_than_a_batch(c):
+    # one UPDATE for days of keys (housekeeping down a while) passed the 5 s statement timeout and failed every run
+    idents(c)
+    for i in range(5):
+        upload(c, ALICE, f"f{i}.txt", f"backlog {i}".encode(), idem=f"k{i}")
+    c.repo.PURGE_BATCH = 2   # Postgres batches; the memory repo has no statement timeout to dodge
+    assert c.repo.expire_idempotency_keys(time.time() + 60) == 5
+    assert all(c.repo.find_by_idempotency("alice", f"k{i}") is None for i in range(5))
+
+
 def test_search_terms_are_literal_not_like_wildcards(c):
     # "_" and "%" are LIKE wildcards: unescaped, "a_b" would also find "axb", and "%" everything
     for uid, email in (("a_b", "a_b@acme.test"), ("axb", "axb@acme.test")):

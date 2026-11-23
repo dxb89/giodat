@@ -132,10 +132,7 @@ version); there is no "unlimited" value.
 
 - **Housekeeping, reviewed 2026-11-21** (read, nothing run): its jobs run one after another (`Housekeeper.run_once`),
   on purpose: the usage rollup must finish before the billing close. Left:
-  1. `expire_idempotency_keys` is one unbatched UPDATE (`postgres.py`): after a backlog (housekeeping down for days)
-     it can pass the 5 s `statement_timeout`, roll back, and fail the same way every hour, for good. Fix: batch it like
-     `_purge`; test: a backlog larger than a batch ends cleared.
-  2. Pruning takes at most 500 versions a run (`versions_to_prune`), ~12k a day: a big tenant lowering `keep_versions`
+  1. Pruning takes at most 500 versions a run (`versions_to_prune`), ~12k a day: a big tenant lowering `keep_versions`
      waits days for its quota back. Raise or loop only if that happens.
 - **The migration runner can't build an index CONCURRENTLY** (found 2026-11-23): a `-- migrate: no-transaction`
   `CREATE INDEX CONCURRENTLY` deadlocks with a second runner waiting for the advisory lock (the build waits for the
