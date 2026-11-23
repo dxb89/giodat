@@ -648,12 +648,12 @@ class MemoryRepo:
             if v.status != to_status and "attempts" not in fields:
                 v.attempts = 0
             if v.status != to_status:
-                self.status_changed[(v.file_id, v.version)] = fields.get("updated_at", time.time())
+                self.status_changed[(v.file_id, v.version)] = fields["updated_at"]
             if v.status == FileStatus.PENDING and to_status not in DEAD and to_status != v.status:
-                self.uploaded_at[(v.file_id, v.version)] = fields.get("updated_at", time.time())
+                self.uploaded_at[(v.file_id, v.version)] = fields["updated_at"]
             if v.status not in DEAD and to_status in DEAD:
                 self._release(v)
-                self.ended_at[(v.file_id, v.version)] = fields.get("updated_at", time.time())
+                self.ended_at[(v.file_id, v.version)] = fields["updated_at"]
                 if v.status != FileStatus.PENDING:  # as Postgres's _ARRIVAL_OR_OLD_UPDATE: the old updated_at
                     self.uploaded_at.setdefault((v.file_id, v.version), v.updated_at)
             v.status = to_status
@@ -783,8 +783,10 @@ class MemoryRepo:
             t = self.tenants.get(tenant_id)
             if not t or not fields:
                 return False
+            if "status" in fields:   # the enum, as Postgres reads it back; an unknown one changes nothing
+                fields["status"] = TenantStatus(fields["status"])
             for k, v in fields.items():
-                setattr(t, k, TenantStatus(v) if k == "status" else v)   # read back as the enum, as Postgres
+                setattr(t, k, v)
             return True
 
     # ---------------------------------------------------------------- users
@@ -801,9 +803,9 @@ class MemoryRepo:
         with self.lock:
             if account.user_id in self.accounts:
                 return
-            if account.email and any(a.tenant_id == account.tenant_id
-                                     and (a.email or "").lower() == account.email.lower()
-                                     for a in self.accounts.values()):
+            if account.email is not None and any(a.tenant_id == account.tenant_id and a.email is not None
+                                                 and a.email.lower() == account.email.lower()
+                                                 for a in self.accounts.values()):
                 account = copy.deepcopy(account)
                 account.email = None  # mirrors the unique (tenant, email) index: keep the first
             self.accounts[account.user_id] = copy.deepcopy(account)
@@ -824,13 +826,15 @@ class MemoryRepo:
             a = self.accounts.get(user_id)
             if not a or not fields:
                 return False
+            if "status" in fields:   # the enum, as Postgres reads it back; an unknown one changes nothing
+                fields["status"] = AccountStatus(fields["status"])
             email = fields.get("email")
             if email is not None and any(o.user_id != user_id and o.tenant_id == a.tenant_id
                                          and o.email is not None and o.email.lower() == email.lower()
                                          for o in self.accounts.values()):
                 raise Conflict("users: a unique value is already taken")  # unique (tenant, lower(email)), not NULL
             for k, v in fields.items():
-                setattr(a, k, AccountStatus(v) if k == "status" else v)   # read back as the enum, as Postgres
+                setattr(a, k, v)
             return True
 
     def find_account_by_email(self, tenant_id: str, email: str) -> Optional[Account]:

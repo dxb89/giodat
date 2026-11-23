@@ -471,7 +471,7 @@ class PostgresRepo:
             # ON CONFLICT DO NOTHING also covers a duplicate (tenant, email); in
             # that case retry without the email so the user can still sign in
             cur = conn.execute(sql, values)
-            if cur.rowcount == 0 and account.email:
+            if cur.rowcount == 0 and account.email is not None:   # "" too: the index covers every non-NULL value
                 if conn.execute("SELECT 1 FROM users WHERE user_id = %s", (account.user_id,)).fetchone() is None:
                     values[_ACCOUNT_COLS.index("email")] = None
                     conn.execute(sql, values)

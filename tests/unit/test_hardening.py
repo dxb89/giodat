@@ -167,6 +167,27 @@ def test_statuses_and_emails_read_back_alike_on_both_repos(c):
         c.repo.update_account("alice", email="")
 
 
+def test_a_second_account_with_the_empty_email_is_still_created_without_it(c):
+    # the unique index covers "" too: the second sign-in keeps its account, without the address (as for any taken one)
+    from giodat.domain import Account
+    c.identity.resolve(ALICE)   # the tenant
+    c.repo.create_account(Account("dan", "acme", email="", created_at=0, last_seen_at=0))
+    c.repo.create_account(Account("dana", "acme", email="", created_at=0, last_seen_at=0))
+    c.repo.create_account(Account("dora", "acme", email=None, created_at=0, last_seen_at=0))
+    assert c.repo.get_account("dan").email == ""
+    assert c.repo.get_account("dana").email is None and c.repo.get_account("dora").email is None
+
+
+def test_an_unknown_status_changes_nothing_on_both_repos(c):
+    c.identity.resolve(ALICE)
+    with pytest.raises(Exception):   # noqa: B017 - Postgres's CHECK violation, memory's ValueError: both refuse
+        c.repo.update_account("alice", email="new@acme.com", status="bogus")
+    assert c.repo.get_account("alice").email == "alice@acme.com"
+    with pytest.raises(Exception):   # noqa: B017
+        c.repo.update_tenant("acme", name="renamed", status="bogus")
+    assert c.repo.get_tenant("acme").name != "renamed"
+
+
 # ------------------------------------------------------------------ 9. metrics
 def test_metrics_exposition_format():
     reg_before = metrics.REGISTRY.render()
