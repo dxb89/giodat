@@ -78,7 +78,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     api.add_argument("--host", default="0.0.0.0")
     api.add_argument("--port", type=int, default=8000)
     w = sub.add_parser("worker")
-    w.add_argument("stage", choices=sorted(Topics().consumers))
+    w.add_argument("stage", choices=list(Topics().consumers))   # in the pipeline's order
     mg = sub.add_parser("migrate", help="apply pending database migrations (migrations/NNN_*.sql)")
     mg.add_argument("--status", action="store_true", help="list migrations and their state, change nothing")
     mg.add_argument("--check", action="store_true", help="exit 1 if any migration is pending (deploy gate)")

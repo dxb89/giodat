@@ -98,7 +98,7 @@ def drain(c: Container, max_rounds: int = 20) -> None:
     state = vars(c)  # the runners live on the container: their consumer offsets must survive between drains
     if "_test_workers" not in state:
         runners = [c.stage_runner(name, quick_retries=0, sleep=lambda s: None)
-                   for name in ("finalizer", "scan", "extract", "index", "deleter", "acl")]
+                   for name in c.settings.topics.consumers]   # every consumer worker (one table)
         # retries are released immediately here (no waiting in tests)
         tiers = [t.topic for t in c.settings.retry_tiers]
         state["_test_workers"] = runners, c.retrier(c.consumer("g-retrier", tiers, clock=lambda: float("inf")),

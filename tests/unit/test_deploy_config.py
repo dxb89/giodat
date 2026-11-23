@@ -1051,6 +1051,9 @@ def test_the_kind_scripts_reach_the_lab_through_one_library():
     for name in KIND_SCRIPTS:
         script = (ROOT / f"deploy/terraform/{name}.sh").read_text()
         assert re.search(r'^\. (deploy/terraform/|"\$\(dirname "\$0"\)/)kind-lib\.sh"?$', script, re.M), name
+        # no set -e: `|| exit 1` is what stops the script when there is no secret
+        assert all(m == "$(kind_jwt_secret) || exit 1" for m in re.findall(r"\$\(kind_jwt_secret\)[^\n]*", script)), \
+            name
         own = r"port-forward\s+\"?svc/|bao kv get|giodat-edge-ca|^k\(\)|--context kind-lab -n (giodat|argocd) "
         assert not re.search(own, script, re.M), name
 
@@ -1058,7 +1061,7 @@ def test_the_kind_scripts_reach_the_lab_through_one_library():
 def _kind_lib(tmp_path, call: str, docker_prints: str) -> subprocess.CompletedProcess[str]:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
-    (bin_dir / "docker").write_text(f"#!/bin/sh\nprintf '%s' '{docker_prints}'\n")
+    (bin_dir / "docker").write_text(f"#!/bin/sh\necho 'docker: its own error' >&2\nprintf '%s' '{docker_prints}'\n")
     (bin_dir / "docker").chmod(0o755)
     env_file = tmp_path / ".config/giodat/openbao/env"
     env_file.parent.mkdir(parents=True, exist_ok=True)
@@ -1072,10 +1075,15 @@ def test_a_sealed_openbao_stops_a_kind_script_instead_of_an_empty_token(tmp_path
     # code audit 2026-11-19, 3: an empty secret signed every e2e token with "": a wall of 401s, not the cause
     sealed = _kind_lib(tmp_path, "kind_jwt_secret", "")
     assert sealed.returncode != 0 and sealed.stdout == "" and "sealed?" in sealed.stderr
+    assert "docker: its own error" in sealed.stderr   # the cause too, not only the guess
     unsealed = _kind_lib(tmp_path, "kind_jwt_secret", "s3cret")
     assert unsealed.returncode == 0 and unsealed.stdout == "s3cret"
     gave_up = _kind_lib(tmp_path, "kind_wait 'the thing' 2 0 false", "")
     assert gave_up.returncode != 0 and "the thing never came up" in gave_up.stderr
+    # sh has no locals: the library's own variables must not overwrite a caller's
+    kept = _kind_lib(tmp_path, "i=7 secret=mine; kind_wait x 2 0 false; kind_jwt_secret >/dev/null; echo $i $secret",
+                     "s")
+    assert kept.stdout.split() == ["7", "mine"]
 
 
 def test_each_consumer_worker_is_wired_launched_and_allowed_from_one_table(settings, capsys):
@@ -1087,7 +1095,6 @@ def test_each_consumer_worker_is_wired_launched_and_allowed_from_one_table(setti
     from giodat.__main__ import main
     from giodat.bootstrap import Container
     from giodat.domain import STAGE_INPUT
-    from giodat.finalizer import Reconciler
     consumers = settings.topics.consumers
     with pytest.raises(SystemExit):
         main(["worker", "no-such-worker"])
@@ -1096,7 +1103,18 @@ def test_each_consumer_worker_is_wired_launched_and_allowed_from_one_table(setti
     c = Container(settings, memory=True)
     assert {name: c.stage(name)[0] for name in consumers} == consumers
     assert settings.stage_topics == frozenset(consumers.values())
-    assert Reconciler._stage_topics(c.reconciler) == {status: consumers[s] for s, status in STAGE_INPUT.items()}
+    assert c.reconciler._stage_topics() == {status: consumers[s] for s, status in STAGE_INPUT.items()}
+    # launched: compose and kind run each one, under its own Kafka login
+    command = {name: ["python", "-m", "giodat", "worker", name] for name in consumers}
+    kind_logins = {p.doc["metadata"]["name"]: e["value"] for p in PATCHES
+                   if "KAFKA_USERNAME" in p.text and p.doc["kind"] == "Deployment"
+                   for e in p.doc["spec"]["template"]["spec"]["containers"][0]["env"] if e["name"] == "KAFKA_USERNAME"}
+    base = {d["metadata"]["name"]: d for d in base_docs("workers.yaml") if d["kind"] == "Deployment"}
     for name, topic in consumers.items():
         acls = KAFKA["users"][f"giodat-{name}"]
         assert {a["name"] for a in acls if a["type"] == "topic" and "Read" in a["operations"]} == {topic}, name
+        service = COMPOSE[f"worker-{name}"]
+        assert service["command"] == command[name] and service["environment"]["KAFKA_USERNAME"] == f"giodat-{name}"
+        container = base[f"worker-{name}"]["spec"]["template"]["spec"]["containers"][0]
+        assert container["command"] == command[name], name
+        assert kind_logins[f"worker-{name}"] == f"giodat-{name}", name
