@@ -20,8 +20,8 @@ EVE = User("eve", "evilcorp", email="eve@evil.com", name="Eve")
 CHECKED = {"reserved_bytes", "live_versions", "find_account_by_email", "visible_file_ids", "share_roles", "list_files",
            "list_accounts", "tenant_stats", "list_ai_tokens", "list_seats", "list_usage", "list_audit",
            "get_billing_period", "list_adjustments", "mark_billing_pushed", "list_billing_periods"}
-# keyed by the tenant's own id (the caller's, from its identity), or records by id that the caller checks through
-# access.py: nothing to filter
+# keyed by the tenant's own id (the caller's, from its identity), or records by id whose caller checks the tenant
+# (get_latest_many: uploads.batch_status, inline): nothing to filter
 EXEMPT = {"get_tenant", "create_tenant", "update_tenant", "get_latest_many"}
 
 
@@ -57,10 +57,14 @@ def test_another_tenant_finds_nothing_of_the_first_tenants_data(c):
     assert c.repo.reserved_bytes("evilcorp") == 0
     assert c.repo.live_versions([("evilcorp", a[0], 1)]) == set()
     assert c.repo.find_account_by_email("evilcorp", ALICE.email) is None
-    assert c.repo.visible_file_ids("evilcorp", "eve", a) == {}
-    assert c.repo.share_roles("eve", a) == {}
-    for scope in ("all", "mine", "shared"):
-        assert c.repo.list_files("evilcorp", "eve", scope=scope) == [], scope
+    assert c.repo.share_roles("eve", a) == {} and c.repo.share_roles("bob", a) == {a[0]: "editor"}
+    # the tenant filter alone: acme's own user asked under another tenant, and a share across tenants (the service
+    # refuses one; written here straight to the repo) still shows evilcorp nothing
+    c.repo.add_share(Share(a[1], "eve", granted_by="alice", role="viewer"))
+    for tenant, user in (("evilcorp", "eve"), ("evilcorp", "alice")):
+        assert c.repo.visible_file_ids(tenant, user, a) == {}, user
+        for scope in ("all", "mine", "shared"):
+            assert c.repo.list_files(tenant, user, scope=scope) == [], (user, scope)
     assert [x.user_id for x in c.repo.list_accounts("evilcorp")] == ["eve"]
     stats = c.repo.tenant_stats("evilcorp")
     assert (stats["files"], stats["versions"], stats["users_active"], stats["storage_bytes"]) == (0, 0, 1, 0)
