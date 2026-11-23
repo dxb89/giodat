@@ -361,6 +361,9 @@ def test_audit_months_are_dropped_whole_and_come_back_with_rows_written_meanwhil
         conn.execute("SELECT audit_month_partition(now())")
     with repo.pool.connection() as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
         conn.execute("UPDATE audit_events SET action = 'x'")
+    for table in ("audit_events", "audit_events_default"):   # nor delete one itself (ADR 64, migration 024)
+        with repo.pool.connection() as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(f"DELETE FROM {table} WHERE created_at < 1")
 
 
 def test_audit_months_are_utc_calendar_months_whatever_the_sessions_time_zone(pg_repo, pg_admin):
