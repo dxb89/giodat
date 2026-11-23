@@ -568,6 +568,12 @@ def test_every_image_and_ci_action_is_pinned():
             refs.append((f.name, ref))
             assert exact.search(ref), f"{f.name}: {ref} is not pinned"
     assert len(refs) >= 20
+    # images in Terraform strings: a digest too (Renovate's regex manager for them needs it: renovate.json)
+    for f in (ROOT / "deploy/terraform").glob("*.tf"):
+        for ref in re.findall(r'image\s*=\s*"([^"]+)"', f.read_text()):
+            assert re.search(r":\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$", ref), f"{f.name}: {ref} is not pinned by digest"
+    for name in ("openbao/openbao", "ghcr.io/cloudnative-pg/pgbouncer"):   # audit 2026-11-19, finding 3
+        assert all("@sha256:" in r for _, r in refs if r.startswith(name)), name
     for f in (ROOT / ".github/workflows").glob("*.yml"):
         for uses in re.findall(r"uses:\s*([^\s#]+)", f.read_text()):
             assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", uses), f"{f.name}: {uses} not pinned by SHA"

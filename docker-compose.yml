@@ -261,7 +261,7 @@ services:
 
   # Connection pooling in front of Postgres (ADR 47), the PgBouncer CNPG runs on kind (the same image)
   pgbouncer:
-    image: ghcr.io/cloudnative-pg/pgbouncer:1.25.1
+    image: ghcr.io/cloudnative-pg/pgbouncer:1.25.1@sha256:e6ddfe22d845e603825e235dd8334b21ecd125abea2a2172478f556b8dee2bb8
     restart: unless-stopped
     entrypoint: ["pgbouncer", "/etc/pgbouncer/pgbouncer.ini"]
     volumes:

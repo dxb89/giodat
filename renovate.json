@@ -9,6 +9,15 @@
   "dockerfile": { "pinDigests": true },
   "github-actions": { "pinDigests": true },
   "kubernetes": { "fileMatch": ["^deploy/k8s/.+\\.yaml$"], "pinDigests": true },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Images in Terraform strings (a chart's values or a CRD's spec): no built-in manager sees them",
+      "fileMatch": ["^deploy/terraform/.+\\.tf$"],
+      "matchStrings": ["image\\s*=\\s*\"(?<depName>[^\":@]+):(?<currentValue>[^\"@]+)@(?<currentDigest>sha256:[0-9a-f]{64})\""],
+      "datasourceTemplate": "docker"
+    }
+  ],
   "packageRules": [
     {
       "description": "Group minor/patch updates per ecosystem to keep PR volume sane",

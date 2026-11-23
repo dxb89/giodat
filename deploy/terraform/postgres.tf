@@ -112,7 +112,7 @@ resource "helm_release" "postgres" {
         max_client_conn         = "500"
         default_pool_size       = "20"
       }
-      template = { spec = { containers = [{ name = "pgbouncer", image = "ghcr.io/cloudnative-pg/pgbouncer:1.25.1" }] } }
+      template = { spec = { containers = [{ name = "pgbouncer", image = "ghcr.io/cloudnative-pg/pgbouncer:1.25.1@sha256:e6ddfe22d845e603825e235dd8334b21ecd125abea2a2172478f556b8dee2bb8" }] } }
     }]
   })]
   depends_on = [helm_release.cnpg_operator, helm_release.barman_cloud, helm_release.secrets] # CRDs, Secrets first
