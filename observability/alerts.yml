@@ -195,6 +195,16 @@ groups:
         annotations:
           summary: "Housekeeping's {{ $labels.task }} failed 3 times in 3 hours (its log: \"housekeeping: {{ $labels.task }} failed\"); the other jobs still run; RUNBOOK \"Housekeeping not completing\""
 
+      # the relay (every 0.5 s) and the reconciler (every 60 s) can be up (no WorkerDown) while every run raises:
+      # nothing leaves the outbox, or the pipeline's safety net stops. Housekeeping catches its jobs' errors itself
+      # (above), so its runs here almost never fail
+      - alert: PeriodicJobFailing
+        expr: time() - max by (task) (giodat_periodic_last_success_timestamp_seconds{task=~"relay|reconciler"}) > 600
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "The {{ $labels.task }} hasn't finished a run for over 10 minutes though it is up (its log: \"{{ $labels.task }} failed\"): the relay publishes nothing, or the reconciler's retries and stall checks stop; RUNBOOK \"A periodic job failing\""
+
       # Postgres backups (kind: CNPG with the Barman Cloud plugin; compose has no such series). CNPG's own "last
       # available" doesn't follow the plugin's backups: the plugin's success time against CNPG's failure time
       - alert: PostgresBackupFailed

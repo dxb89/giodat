@@ -241,6 +241,26 @@ tests:
             exp_annotations:
               summary: "The edge refused over 50 requests (429) in 10m before they reached the API: a flood from one address (429) or too many at once (503)"
 
+  # the reconciler: runs succeed until 30m, then every run raises; the relay keeps succeeding
+  - interval: 1m
+    input_series:
+      - series: 'giodat_periodic_last_success_timestamp_seconds{task="reconciler", instance="reconciler:9100"}'
+        values: '0+60x30 1800x60'
+      - series: 'giodat_periodic_last_success_timestamp_seconds{task="relay", instance="relay:9100"}'
+        values: '0+60x90'
+      - series: 'giodat_periodic_last_success_timestamp_seconds{task="housekeeping", instance="housekeeping:9100"}'
+        values: '0x90'
+    alert_rule_test:
+      - eval_time: 42m           # 12 min since the last success, but not held for 5m yet
+        alertname: PeriodicJobFailing
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: PeriodicJobFailing
+        exp_alerts:
+          - exp_labels: {severity: page, task: reconciler}
+            exp_annotations:
+              summary: "The reconciler hasn't finished a run for over 10 minutes though it is up (its log: \"reconciler failed\"): the relay publishes nothing, or the reconciler's retries and stall checks stop; RUNBOOK \"A periodic job failing\""
+
   # housekeeping: started at 0, runs that complete at 60m and 120m, then none (each later run has a job failing, or
   # hangs). Only housekeeping exports the gauge
   - interval: 1m

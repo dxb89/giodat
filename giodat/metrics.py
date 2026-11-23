@@ -199,6 +199,9 @@ HOUSEKEEPING_JOB_FAILED = Counter("giodat_housekeeping_job_failed_total",
                                   "Housekeeping jobs that failed (`task`: Prometheus owns the label `job`)", ["task"])
 HOUSEKEEPING_COMPLETED = Gauge("giodat_housekeeping_last_completed_timestamp_seconds",
                                "When housekeeping last finished a run with every job done, or started (epoch s)", [])
+PERIODIC_LAST_SUCCESS = Gauge("giodat_periodic_last_success_timestamp_seconds",
+                              "When a periodic job (relay, reconciler, housekeeping) last ran without raising, or "
+                              "started (epoch s; `task`: Prometheus owns the label `job`)", ["task"])
 # a deletion or purge message Postgres doesn't back (nothing ended, nothing requested): forged, or a bug. Alerted on
 DELETIONS_REFUSED = Counter("giodat_deleter_refused_total", "Deletion/purge messages the deleter refused", ["kind"])
 

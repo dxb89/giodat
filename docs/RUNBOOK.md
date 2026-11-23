@@ -302,6 +302,16 @@ hangs (a storage call without a timeout?): restart the pod (`kubectl -n giodat r
 compose: `docker compose restart worker-housekeeping`). Every job is idempotent and catches up on its next run: the
 usage rollup re-rolls yesterday, and a missed day bills no storage, never an estimate (ADR 62).
 
+## A periodic job failing
+
+`PeriodicJobFailing` (pages): the relay or the reconciler is up (else `WorkerDown`) but no run has finished for over
+10 minutes (`giodat_periodic_last_success_timestamp_seconds{task}`): every run raises. The relay: nothing leaves the
+outbox (`OutboxBacklog` follows), so no stage gets new work. The reconciler: stalled files aren't retried or failed,
+and the stall alerts it feeds go quiet. Read the job's log for `<task> failed` and its traceback (kind: `kubectl -n
+giodat logs deploy/worker-relay` or `deploy/worker-reconciler`; compose: `docker compose logs worker-relay`): Postgres
+or Kafka down (fix that first: both jobs resume on their own, every run idempotent), a statement timeout, or a code
+bug (roll back the release). Housekeeping has its own alerts ("Housekeeping not completing").
+
 ## Billing periods not reaching the provider
 
 `BillingPushBehind`: a closed period of a linked tenant has waited over a day (ADR 53). Housekeeping retries

@@ -354,6 +354,25 @@ def test_periodic_runner_survives_errors():
     assert len(calls) == 3
 
 
+def test_a_periodic_job_exports_its_last_success_and_a_failing_run_leaves_it_behind():
+    # a job that is up but fails every run must show (CLAUDE.md, Conventions: Metrics): the series exists from the
+    # start (an alert needs a first sample) and moves only on a run that succeeded
+    from giodat import metrics
+    now = iter([100.0, 160.0, 220.0])
+    outcomes = iter([None, RuntimeError("down"), {"ok": 1}])
+
+    def job():
+        o = next(outcomes)
+        if isinstance(o, Exception):
+            raise o
+        return o
+    seen = []
+    runner = PeriodicRunner("reconciler", job, 0, clock=lambda: next(now),
+                            sleep=lambda s: seen.append(metrics.PERIODIC_LAST_SUCCESS.value(task="reconciler")))
+    runner.run(iterations=3)
+    assert seen == [160.0, 160.0, 220.0]   # started at 100; ok, failed (unchanged), ok
+
+
 def test_the_process_settings_come_from_the_environment_like_every_other(monkeypatch):
     # once read where they were used (bootstrap, __main__), unseen by the README check
     env = {"OCR": "tesseract", "LOG_FORMAT": "text", "LOG_LEVEL": "DEBUG", "ES_REFRESH": "wait_for",

@@ -290,23 +290,28 @@ class RetryRelay:
 
 
 class PeriodicRunner:
-    """Runs a job every `interval_s` (outbox relay, reconciler)."""
+    """Runs a job every `interval_s` (outbox relay, reconciler, housekeeping). A run that raises is logged and
+    retried next tick; `giodat_periodic_last_success_timestamp_seconds` shows how long ago one last succeeded."""
 
     def __init__(self, name: str, job: Callable[[], object], interval_s: float,
-                 sleep: Callable[[float], None] = time.sleep, traced: bool = True):
+                 sleep: Callable[[float], None] = time.sleep, traced: bool = True,
+                 clock: Callable[[], float] = time.time):
         self.name = name
         self.job = job
         self.interval_s = interval_s
         self.sleep = sleep
+        self.clock = clock
         self.traced = traced  # a span per run; off for the relay (every 0.5 s: its work shows in its messages' traces)
         self.running = True
 
     def run(self, iterations: Optional[int] = None) -> None:
+        metrics.PERIODIC_LAST_SUCCESS.set(self.clock(), task=self.name)   # from the start: an alert needs a sample
         n = 0
         while self.running and (iterations is None or n < iterations):
             try:
                 with trace(None), span(self.name) if self.traced else nullcontext():
                     result = self.job()
+                metrics.PERIODIC_LAST_SUCCESS.set(self.clock(), task=self.name)
                 if result:
                     log.info("%s: %s", self.name, result, extra=log_fields(job=self.name, result=result))
             except Exception:  # noqa: BLE001 - keep the loop alive, log and retry next tick

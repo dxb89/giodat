@@ -175,9 +175,6 @@ version); there is no "unlimited" value.
   `deploy/terraform/postgres.tf`), so the owner's `SECURITY DEFINER` functions run as superuser and a hole in one
   reaches COPY PROGRAM and the server's files. Fix: a dedicated owner role with CREATEROLE (migration 011 creates
   `giodat_app`), not a superuser; ownership of the schema moved to it.
-- **No metric when the relay or the reconciler fail every run** (found 2026-11-23): `PeriodicRunner` only logs a
-  failed run; `WorkerDown` sees a dead process, not a failing one. Export each job's last completed run (as
-  housekeeping does) and alert on it (CLAUDE.md, Conventions: Metrics).
 - **A scheduled dependency scan** (found 2026-11-23): the scan runs only when a lock changes or with an audit, and
   no bot runs Renovate, so a new CVE in an unchanged dependency goes unseen. Weekly on the CI runner once it runs;
   until then by hand, weekly, results under "Security audits".
