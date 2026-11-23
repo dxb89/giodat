@@ -1126,6 +1126,8 @@ def test_kind_e2e_warms_the_model_before_its_suites_through_the_path_the_gateway
     e2e = (ROOT / "deploy/terraform/kind-e2e.sh").read_text()
     assert e2e.index("kind_warm_model") < e2e.index('make "$t"')
     lib = (ROOT / "deploy/terraform/kind-lib.sh").read_text()
+    body = lib[lib.index("kind_warm_model() {"):lib.index("kind_llm_timeout() {")]
     gateway = " ".join(p.read_text() for p in (ROOT / "deploy/llm").glob("*.conf"))
     allowed = set(re.findall(r"location = (/\S+)", gateway))
-    assert allowed and re.search(r'"/api/\w+"', lib).group(0).strip('"') in allowed
+    path = re.search(r'"(/api/\w+)"', body)
+    assert allowed and path and path.group(1) in allowed
