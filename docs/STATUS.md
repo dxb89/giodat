@@ -410,8 +410,10 @@ version); there is no "unlimited" value.
      `domain.STAGE_INPUT`, the pipeline stages' input statuses) are taken from. `kafka/access.json` stays the Kafka
      setup's own file; `test_each_consumer_worker_is_wired_launched_and_allowed_from_one_table` checks every copy
      against the table, each worker's Kafka login included (it reads its own topic and no other).
-  5. The last env reads into `Settings` (speculative, small): `OCR`, `ES_REFRESH` (`bootstrap.py`), `LOG_LEVEL`,
-     `LOG_FORMAT`, `METRICS_PORT` (`__main__.py`); unchecked whether `test_docs.py` already sees them.
+  5. Done 2026-11-23: `OCR`, `ES_REFRESH`, `LOG_LEVEL`, `LOG_FORMAT`, `METRICS_PORT` and `MIGRATIONS_DIR` (the
+     last env reads outside `config.py`) are `Settings`, in the README's configuration reference (so `test_docs.py`
+     checks them); `OCR`, `LOG_FORMAT` and `ES_REFRESH` refuse a misspelt value at start (before: no OCR, plain-text
+     logs, or an error at the first write).
 - **Code audit, 2026-11-19 (`ponytail-audit`, for later; read, nothing run):**
   1. **Billing:** fixed 2026-11-21 (a new row gets the live snapshot, in both repos). Was: a UTC day with no
      housekeeping run is billed as zero storage. The next day's re-roll of yesterday (`UsageService.rollup`,

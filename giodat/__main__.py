@@ -166,13 +166,12 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
 
     if args.cmd == "migrate":
         import logging
-        import os
         from pathlib import Path
 
         from .migrate import DEFAULT_DIR, MigrationError, Migrator, connect_factory, discover, lock_connect_factory
         logging.basicConfig(level=logging.INFO, format="%(message)s")
         settings = Settings.from_env()
-        directory = Path(args.dir or os.environ.get("MIGRATIONS_DIR") or DEFAULT_DIR)
+        directory = Path(args.dir or settings.migrations_dir or DEFAULT_DIR)
         migrator = Migrator(connect_factory(settings.database_url), discover(directory),
                             lock_connect=lock_connect_factory(settings.database_url))
         try:
@@ -192,12 +191,11 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         print(mint_dev_token(Settings.from_env(), args.user, args.tenant, args.ttl, args.email, args.name))
         return
 
-    import os
-
     from . import metrics
     from .obs import setup_logging
-    setup_logging(os.environ.get("LOG_LEVEL", "INFO"), json_logs=os.environ.get("LOG_FORMAT", "json") == "json")
-    container = Container(Settings.from_env())
+    settings = Settings.from_env()
+    setup_logging(settings.log_level, json_logs=settings.log_format == "json")
+    container = Container(settings)
     if container.settings.otel_exporter_otlp_endpoint:   # not the extractor: it returned above (no network)
         from .adapters import tracing
         service = {"api": "api-internal" if container.settings.platform_api_enabled else "api",
@@ -205,7 +203,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         tracing.install(f"giodat-{service}", container.settings.otel_exporter_otlp_endpoint)
     if args.cmd != "api" or not container.settings.metrics_on_api_port:
         # internal port (not exposed publicly); the API's public port has no /metrics
-        metrics.serve(int(os.environ.get("METRICS_PORT", "9100")))
+        metrics.serve(container.settings.metrics_port)
 
     if args.cmd == "api":
         import uvicorn

@@ -259,6 +259,9 @@ def test_pipeline_survives_an_elasticsearch_outage(c):
     ({"llm_backend": "ollama", "ollama_url": "ollama:11434"}, "OLLAMA_URL"),
     ({"llm_backend": "ollama", "ollama_model": ""}, "OLLAMA_MODEL"),
     ({"llm_backend": "anthropic", "anthropic_api_key": ""}, "ANTHROPIC_API_KEY"),
+    ({"ocr": "Tesseract"}, "OCR"),               # misspelt: silently no OCR before
+    ({"log_format": "jsonl"}, "LOG_FORMAT"),     # silently plain-text logs before
+    ({"es_refresh": "wait-for"}, "ES_REFRESH"),  # an error at the first write before
 ])
 def test_an_unusable_llm_or_billing_setting_stops_the_process_at_start(bad, match):
     # not at the first question: that request would end in a 500
@@ -347,3 +350,14 @@ def test_periodic_runner_survives_errors():
         return {"ok": 1}
     PeriodicRunner("j", job, 0, sleep=lambda s: None).run(iterations=3)
     assert len(calls) == 3
+
+
+def test_the_process_settings_come_from_the_environment_like_every_other(monkeypatch):
+    # once read where they were used (bootstrap, __main__), unseen by the README check
+    env = {"OCR": "tesseract", "LOG_FORMAT": "text", "LOG_LEVEL": "DEBUG", "ES_REFRESH": "wait_for",
+           "METRICS_PORT": "9200", "MIGRATIONS_DIR": "/srv/migrations"}
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    s = Settings.from_env()
+    assert (s.ocr, s.log_format, s.log_level, s.es_refresh, s.metrics_port, s.migrations_dir) == \
+        ("tesseract", "text", "DEBUG", "wait_for", 9200, "/srv/migrations")

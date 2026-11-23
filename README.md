@@ -542,6 +542,12 @@ its own values in `docker-compose.yml`.
 | `PLATFORM_API_ENABLED` | `false` | serve the cross-tenant `/v1/platform/*` routes (the internal instance only) |
 | `API_DOCS_ENABLED` | `false` | serve `/docs`, `/redoc` and `/openapi.json` |
 | `METRICS_ON_API_PORT` | `false` | also serve `/metrics` on the API port (normally only on `METRICS_PORT`) |
+| `METRICS_PORT` | `9100` | the internal port every process serves `/metrics` on (not published) |
+| `LOG_LEVEL` | `INFO` | the logs' level (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
+| `LOG_FORMAT` | `json` | `json`: JSON lines with the trace id; `text`: plain lines, for a terminal (anything else is refused at start) |
+| `OCR` | `none` | `tesseract`: OCR of scanned pages, in the extract worker (in the `extractor` sandbox); `none`: no OCR (anything else is refused at start) |
+| `ES_REFRESH` | `false` | Elasticsearch's refresh after each write: `false` (production), `true` or `wait_for` (only for tests that search right after indexing) |
+| `MIGRATIONS_DIR` | the repo's `migrations/` | where `migrate` reads its `NNN_name.sql` files (`migrate --dir` overrides it) |
 | `AUDIT_RECORD_SEARCHES` | `true` | record searches and asks in the audit log (usage counts searches from it) |
 | `LLM_BACKEND` | `extractive`, or `anthropic` when `ANTHROPIC_API_KEY` is set | what answers `ask`: Claude, a local model through Ollama (`ollama`), or quoting the sources without an LLM |
 | `OLLAMA_URL` / `OLLAMA_MODEL` | `http://ollama:11434` / `ministral-3:3b` | the Ollama server and model for `LLM_BACKEND=ollama` (`docker-compose.ollama.yml`) |

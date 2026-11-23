@@ -1,7 +1,6 @@
 """Wiring: build services from settings with real or in-memory adapters."""
 from __future__ import annotations
 
-import os
 import time
 from dataclasses import dataclass
 from functools import cached_property
@@ -80,7 +79,7 @@ class Container:
 
     @cached_property
     def ocr(self):
-        if os.environ.get("OCR", "none") == "tesseract" and not self.memory:
+        if self.settings.ocr == "tesseract" and not self.memory:
             from .adapters.extractors import SandboxedOcr
             s = self.settings
             return SandboxedOcr(s.extract_timeout_s, s.extract_mem_bytes, s.extract_socket)
@@ -110,7 +109,7 @@ class Container:
         credentials: the one place that builds them."""
         from .adapters.elastic import ElasticIndex
         s = self.settings
-        return ElasticIndex(s.es_url, name, refresh=os.environ.get("ES_REFRESH", "false"),
+        return ElasticIndex(s.es_url, name, refresh=s.es_refresh,
                             timeout=s.es_timeout_s, search_timeout=s.es_search_timeout_s,
                             route_by_tenant=route_by_tenant,
                             auth=(s.es_username, s.es_password) if s.es_username else None,

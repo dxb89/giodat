@@ -221,6 +221,17 @@ class Settings:
     # Prometheus metrics on a separate, internal port (METRICS_PORT)
     api_docs_enabled: bool = False
     metrics_on_api_port: bool = False
+    metrics_port: int = 9100
+    # logs: level, and JSON lines (`json`) or plain text (`text`, for a terminal)
+    log_level: str = "INFO"
+    log_format: str = "json"
+    # OCR of scanned pages in the extract worker: `tesseract` (in the extractor sandbox) or `none`
+    ocr: str = "none"
+    # Elasticsearch's refresh on every write: `false` (production), `true` or `wait_for` (tests that search right
+    # after indexing)
+    es_refresh: str = "false"
+    # `migrate`'s directory of NNN_name.sql files; empty: the repo's migrations/ (migrate --dir overrides both)
+    migrations_dir: str = ""
     # readiness (/readyz): dependencies that make this instance unready when down.
     # Others are reported as "degraded" but keep it in the load balancer: they're
     # shared by every instance, so failing on them turns e.g. an Elasticsearch
@@ -324,6 +335,12 @@ class Settings:
     topics: Topics = field(default_factory=Topics)
 
     def __post_init__(self) -> None:
+        # a misspelt choice would silently mean the default (no OCR, plain-text logs): refuse it at start
+        for name, value, allowed in (("OCR", self.ocr, ("none", "tesseract")),
+                                     ("LOG_FORMAT", self.log_format, ("json", "text")),
+                                     ("ES_REFRESH", self.es_refresh, ("false", "true", "wait_for"))):
+            if value not in allowed:
+                raise ValueError(f"{name} {value!r}: one of {', '.join(allowed)}")
         # what answers ask must be usable at start: found at the first question, that request would be a 500
         if self.llm_backend not in ("anthropic", "ollama", "extractive"):
             raise ValueError(f"LLM_BACKEND {self.llm_backend!r}: anthropic, ollama or extractive")
@@ -479,6 +496,12 @@ class Settings:
             api_threads=_env_int("API_THREADS", d.api_threads),
             api_docs_enabled=_env_bool("API_DOCS_ENABLED", d.api_docs_enabled),
             metrics_on_api_port=_env_bool("METRICS_ON_API_PORT", d.metrics_on_api_port),
+            metrics_port=_env_int("METRICS_PORT", d.metrics_port),
+            log_level=_env("LOG_LEVEL", d.log_level),
+            log_format=_env("LOG_FORMAT", d.log_format),
+            ocr=_env("OCR", d.ocr),
+            es_refresh=_env("ES_REFRESH", d.es_refresh),
+            migrations_dir=_env("MIGRATIONS_DIR", d.migrations_dir),
             ready_required=_env_list("READY_REQUIRED", d.ready_required),
             ready_timeout_s=float(_env("READY_TIMEOUT_S", str(d.ready_timeout_s))),
             ready_cache_s=float(_env("READY_CACHE_S", str(d.ready_cache_s))),
