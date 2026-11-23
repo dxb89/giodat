@@ -36,22 +36,28 @@ KUSTOMIZE_IMAGE = (
 
 
 @functools.cache
-def _render_kind() -> tuple[dict, ...]:
+def _render_kind() -> tuple[tuple[dict, ...], str, bool]:
+    """(objects, problem, broken): `broken` is kustomize refusing the overlay (always a failure); no Docker, or
+    Docker unable to run the image (its exit codes 125 and up), is the environment's (a skip, unless required)."""
     cmd = ["docker", "run", "--rm", "-v", f"{ROOT}:/repo:ro", "-w", "/repo", KUSTOMIZE_IMAGE, "build",
            "--load-restrictor", "LoadRestrictionsNone", "deploy/k8s/overlays/kind"]
     try:
-        out = subprocess.run(cmd, capture_output=True, text=True, timeout=180, check=True).stdout
-    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
-        detail = getattr(e, "stderr", None) or e
-        if os.environ.get("GIODAT_REQUIRE_KUSTOMIZE") == "1":
-            pytest.fail(f"can't render the kind overlay: {detail}")
-        pytest.skip(f"can't render the kind overlay (Docker): {detail}")
-    return tuple(d for d in yaml.safe_load_all(out) if d)
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return (), f"no Docker: {e}", False
+    if proc.returncode:
+        return (), proc.stderr.strip(), proc.returncode < 125
+    return tuple(d for d in yaml.safe_load_all(proc.stdout) if d), "", False
 
 
 def on_kind(*kinds: str) -> list[dict]:
     """What Argo CD applies on kind (`kustomize build` of the overlay), every object or those of the kinds named."""
-    return [d for d in _render_kind() if not kinds or d["kind"] in kinds]
+    docs, problem, broken = _render_kind()
+    if broken or (problem and os.environ.get("GIODAT_REQUIRE_KUSTOMIZE") == "1"):
+        pytest.fail(f"can't render the kind overlay: {problem}")
+    if problem:
+        pytest.skip(f"can't render the kind overlay: {problem}")
+    return [d for d in docs if not kinds or d["kind"] in kinds]
 
 
 def kind_object(kind: str, name: str) -> dict:
@@ -68,10 +74,11 @@ def pod_of(d: dict) -> dict:
     return spec["template"]["spec"]
 
 
-def deleted_on_kind() -> set[tuple[str, str]]:
-    """The base's objects kind doesn't run (the overlay deletes them: operators and charts run those)."""
-    kept = {(d["kind"], d["metadata"]["name"]) for d in on_kind()}
-    return {(d["kind"], d["metadata"]["name"]) for d in base_docs() if "metadata" in d} - kept
+def deleted_by_the_overlay() -> set[tuple[str, str]]:
+    """The base's objects kind doesn't run: the overlay's patches that are a whole-object `$patch: delete`
+    (checked against the render: test_the_overlays_deletes_are_exactly_what_kind_leaves_out)."""
+    docs = [yaml.safe_load(p["patch"]) for p in OVERLAY["patches"]]
+    return {(d["kind"], d["metadata"]["name"]) for d in docs if isinstance(d, dict) and d.get("$patch") == "delete"}
 
 
 def base_docs(*files: str) -> list[dict]:
@@ -463,7 +470,8 @@ def test_on_kind_every_redis_client_gets_the_url_with_the_password():
                 continue
             checked += 1
             if "REDIS_URL" in env:
-                ok = env["REDIS_URL"].get("valueFrom", {}).get("secretKeyRef", {}).get("name") == "redis-url"
+                ref = env["REDIS_URL"].get("valueFrom", {}).get("secretKeyRef", {})
+                ok = (ref.get("name"), ref.get("key")) == ("redis-url", "REDIS_URL")
             else:
                 ok = "redis-url" in sources[sources.index("app-config"):]
             assert ok, f"{d['kind']} {d['metadata']['name']}/{c['name']} reads Redis's URL: give it redis-url"
@@ -545,7 +553,7 @@ def test_every_base_workload_runs_hardened():
     # the base's own Kafka, Postgres, Elasticsearch, Redis and SeaweedFS don't run on the kind lab (operators and
     # charts do, hardened there: seaweedfs.tf, the operators' defaults): the overlay deletes them
     seen = 0
-    deleted = deleted_on_kind()
+    deleted = deleted_by_the_overlay()   # read without the render: this test is about the base
     for d in base_docs():
         if d.get("kind") not in WORKLOADS or (d["kind"], d["metadata"]["name"]) in deleted:
             continue
@@ -679,7 +687,7 @@ def test_kind_monitoring_scrapes_what_compose_does_with_the_same_rules_and_job_n
 
 def test_on_kind_only_the_apis_get_the_llm_settings_and_key_and_keep_their_other_volumes():
     # 7b: the model's key reaches api and api-internal only (deploy/terraform/llm.tf); the patch appends (`/-`), so
-    # their Kafka and Elasticsearch CAs stay mounted (a replace dropped them, found while building it)
+    # their config sources and Kafka and Elasticsearch CAs stay (a replace dropped them, found while building it)
     def sources(d: dict) -> set:
         return {e.get("configMapRef", e.get("secretRef", {})).get("name")
                 for c in pod_of(d)["containers"] for e in c.get("envFrom", [])}
@@ -687,8 +695,11 @@ def test_on_kind_only_the_apis_get_the_llm_settings_and_key_and_keep_their_other
     assert given == API
     for name in API:
         d = kind_object("Deployment", name)
-        assert {"llm", "llm-keys"} <= sources(d), name
+        (c,) = pod_of(d)["containers"]
+        order = [e.get("configMapRef", e.get("secretRef", {})).get("name") for e in c["envFrom"]]
+        assert order.index("app-config") < order.index("redis-url") < order.index("llm") < order.index("llm-keys"), name
         assert {"kafka-ca", "es-ca", "llm-ca"} <= {v["name"] for v in pod_of(d)["volumes"]}, name
+        assert {"kafka-ca", "es-ca", "llm-ca"} <= {m["name"] for m in c["volumeMounts"]}, name
     tf = (ROOT / "deploy/terraform/llm.tf").read_text()
     assert 'target          = { name = "llm-keys" }' in tf and 'name      = "llm"' in tf
 
@@ -708,6 +719,35 @@ def test_on_kind_with_sso_each_app_trusts_its_own_issuer_and_the_dev_login_is_of
     for app in issuer:
         envfrom = kind_object("Deployment", app)["spec"]["template"]["spec"]["containers"][0]["envFrom"]
         assert {"configMapRef": {"name": f"auth-{app}"}} in envfrom, app
+
+
+def test_the_overlays_deletes_are_exactly_what_kind_leaves_out():
+    kept = {(d["kind"], d["metadata"]["name"]) for d in on_kind()}
+    base = {(d["kind"], d["metadata"]["name"]) for d in base_docs() if "metadata" in d}
+    generators = yaml.safe_load((ROOT / "deploy/k8s/base/kustomization.yaml").read_text())
+    base |= {(kind, g["name"]) for key, kind in (("configMapGenerator", "ConfigMap"), ("secretGenerator", "Secret"))
+             for g in generators.get(key, [])}
+    kept |= {(k, n.rsplit("-", 1)[0]) for k, n in kept if k in ("ConfigMap", "Secret")}   # a generator's hash suffix
+    assert deleted_by_the_overlay() == base - kept
+
+
+def test_on_kind_the_overlay_only_adds_to_a_containers_env_sources():
+    # a patch that replaced envFrom instead of appending (`/-`) would drop app-config, redis-url or auth-<app> and
+    # leave the app on compose's values: every base source stays, in its order, and the overlay's come after
+    base = {(d["kind"], d["metadata"]["name"]): d for d in base_docs() if d.get("kind") in WORKLOADS}
+    checked = 0
+    for d in on_kind(*WORKLOADS):
+        before = base.get((d["kind"], d["metadata"]["name"]))
+        if before is None:
+            continue
+        mine = {c["name"]: c for c in pod_of(before)["containers"]}
+        for c in pod_of(d)["containers"]:
+            sources = [e.get("configMapRef", e.get("secretRef", {})).get("name") for e in c.get("envFrom", [])]
+            had = [e.get("configMapRef", e.get("secretRef", {})).get("name")
+                   for e in mine.get(c["name"], {}).get("envFrom", [])]
+            assert sources[:len(had)] == had, f"{d['metadata']['name']}/{c['name']}: {had} became {sources}"
+            checked += len(had)
+    assert checked > 10
 
 
 def test_every_pod_the_repo_defines_for_kind_passes_pod_security_restricted():
@@ -1128,19 +1168,21 @@ def test_each_consumer_worker_is_wired_launched_and_allowed_from_one_table(conta
     assert {name: c.stage(name)[0] for name in consumers} == consumers
     assert settings.stage_topics == frozenset(consumers.values())
     assert c.reconciler._stage_topics() == {status: consumers[s] for s, status in STAGE_INPUT.items()}
-    # launched: compose and kind run each one, under its own Kafka login
-    command = {name: ["python", "-m", "giodat", "worker", name] for name in consumers}
-    on_kind_ = {d["metadata"]["name"]: pod_of(d)["containers"][0] for d in on_kind("Deployment")}
-    kind_logins = {name: e["value"] for name, c in on_kind_.items() for e in c.get("env", [])
-                   if e["name"] == "KAFKA_USERNAME"}
+    # launched: compose runs each one, under its own Kafka login (kind: the next test)
     for name, topic in consumers.items():
         acls = KAFKA["users"][f"giodat-{name}"]
         assert {a["name"] for a in acls if a["type"] == "topic" and "Read" in a["operations"]} == {topic}, name
         service = COMPOSE[f"worker-{name}"]
-        assert service["command"] == command[name], name
+        assert service["command"] == ["python", "-m", "giodat", "worker", name], name
         assert service["environment"]["KAFKA_USERNAME"] == f"giodat-{name}", name
-        assert on_kind_[f"worker-{name}"]["command"] == command[name], name
-        assert kind_logins[f"worker-{name}"] == f"giodat-{name}", name
+
+
+def test_on_kind_each_consumer_worker_runs_under_its_own_kafka_login(settings):
+    workers = {d["metadata"]["name"]: pod_of(d)["containers"][0] for d in on_kind("Deployment")}
+    for name in settings.topics.consumers:
+        c = workers[f"worker-{name}"]
+        assert c["command"] == ["python", "-m", "giodat", "worker", name], name
+        assert {e["name"]: e.get("value") for e in c["env"]}["KAFKA_USERNAME"] == f"giodat-{name}", name
 
 
 def test_kind_e2e_warms_the_model_before_its_suites_through_the_path_the_gateway_lets_through():

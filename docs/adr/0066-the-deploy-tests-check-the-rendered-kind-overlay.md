@@ -18,7 +18,9 @@ keep reading the base, and learn what kind deletes from the render.
 - **Version:** Argo CD v3.6.1's own kustomize, v5.8.3, run as its pinned image (`KUSTOMIZE_IMAGE`, version and
   digest; Renovate reads it). Bump it with Argo CD, so the tests render what Argo renders.
 - **Through Docker**, as the tests' Postgres (`tests/pgfixture.py`): ~1 s a run, no tool installed. Without Docker
-  the tests skip; `GIODAT_REQUIRE_KUSTOMIZE=1` fails them instead (the pre-push hook sets it).
+  the tests that read the render skip; `GIODAT_REQUIRE_KUSTOMIZE=1` fails them instead (the pre-push hook sets it).
+  An overlay kustomize refuses always fails. The base's own checks don't need the render (the overlay's deletes are
+  read from its `$patch: delete`s, and a test checks those against the render).
 - **CI:** its unit job runs in a container without Docker, so it doesn't require the render yet (STATUS, the CI
   runner): there it needs the runner's Docker socket or a pinned, checksummed kustomize binary.
 - A production overlay is rendered the same way.
