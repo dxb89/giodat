@@ -170,8 +170,10 @@ version); there is no "unlimited" value.
 - **Design review, 2026-11-19** (`docs/DESIGN_REVIEW_2026-11-19.md`), in its suggested order:
   1. Now: done 2026-11-23 (item 5): `HousekeepingNotCompleting` (no run with every job done for 3 hours) and
      `HousekeepingJobFailing` (a job failing 3 times in 3 hours), RUNBOOK "Housekeeping not completing".
-  2. Before outside customers: a tenant-isolation test over every tenant-scoped repository method (row-level security
-     later if wanted), and decide production's target so compose and kind stop being two copies.
+  2. Before outside customers: the tenant-isolation test, done 2026-11-23 (`tests/unit/test_tenant_isolation.py`: every
+     repository method taking a tenant or a list of ids, asked as another tenant, finds nothing; a new one fails until
+     it is checked; row-level security later if wanted). Left: decide production's target so compose and kind stop
+     being two copies (the user's decision).
   3. Before connectors or bulk import: pipeline fairness: more partitions, then a per-tenant in-flight cap at the
      relay or a bulk lane.
   4. When load is planned: measure Postgres's ceiling on the read path (batched audit writes only if needed); search
