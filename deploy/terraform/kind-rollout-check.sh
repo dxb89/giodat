@@ -7,7 +7,7 @@
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
-k() { kubectl --context kind-lab -n giodat "$@"; }
+. deploy/terraform/kind-lib.sh
 stop=$(mktemp)
 ca=$(mktemp)
 load=""
@@ -15,8 +15,7 @@ cleanup() { echo stop > "$stop"; [ -z "$load" ] || wait "$load" 2>/dev/null; rm 
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 # HTTPS at the edge (STATUS: d): the lab CA cert-manager signed the Ingress's certificate with
-kubectl --context kind-lab -n cert-manager get secret giodat-edge-ca -o jsonpath='{.data.ca\.crt}' | base64 -d > "$ca" \
-  || exit 1
+kind_edge_ca "$ca" || exit 1
 uv run python deploy/terraform/kind-traffic.py "$stop" "$ca" &
 load=$!
 sleep 5

@@ -7,9 +7,8 @@
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
-k() { kubectl --context kind-lab -n giodat "$@"; }
+. deploy/terraform/kind-lib.sh
 tmp=$(mktemp -d)
-pids=""
 # the original, before anything changes: without it there is nothing to restore, so nothing is touched
 k get configmap app-config -o json > "$tmp/app-config.json" || { rm -rf "$tmp"; exit 1; }
 # app-config is Argo CD's (argocd.tf): its self-heal would undo the run's settings, so auto-sync pauses for the run
@@ -24,7 +23,7 @@ settle() {
     k rollout status "$d" --timeout=900s >/dev/null || echo "$d didn't roll out" >&2; done
 }
 restore() {
-  kill $pids 2>/dev/null
+  kind_stop_forwards
   # back to exactly what it was: the settings that had values get them again, the ones it didn't have go
   uv run python - "$tmp/app-config.json" <<'PY' | k patch configmap app-config --type=json -p "$(cat)" >/dev/null
 import json, sys
@@ -52,16 +51,11 @@ print(json.dumps({"data": yaml.safe_load(open("docker-compose.load.yml"))["x-loa
 PY
 settle "$(uv run python -c 'import yaml; print(yaml.safe_load(open("docker-compose.load.yml"))["x-load"]["STUCK_AFTER_S"])')" \
   || exit 1
-for f in svc/api:8000:8000 svc/seaweedfs-s3:8333:8333 svc/files-proxy:8334:8334; do
-  IFS=: read -r s l r <<IN
-$f
-IN
-  kubectl --context kind-lab -n giodat port-forward "$s" "$l:$r" >/dev/null 2>&1 & pids="$pids $!"
-done
-kubectl --context kind-lab -n monitoring port-forward svc/kps-prometheus 9090:9090 >/dev/null 2>&1 & pids="$pids $!"
-i=0; until curl -s -m 3 localhost:8000/readyz | grep -q '"status":"ok"'; do
-  i=$((i+1)); [ $i -lt 30 ] || { echo "the API isn't ready through the forward" >&2; exit 1; }; sleep 2; done
-. ~/.config/giodat/openbao/env
-E2E_JWT_SECRET=$(docker exec -e BAO_TOKEN giodat-openbao-openbao-1 bao kv get -mount=giodat -field=jwt-secret api-auth)
+kind_forward giodat api 8000 8000
+kind_forward giodat seaweedfs-s3 8333 8333
+kind_forward giodat files-proxy 8334 8334
+kind_forward monitoring kps-prometheus 9090 9090
+kind_api_ready || exit 1
+E2E_JWT_SECRET=$(kind_jwt_secret) || exit 1
 export E2E_JWT_SECRET
 E2E_API_URL=http://localhost:8000 PYTHONPATH=tests/e2e:tests:. uv run python tests/e2e/load_ingest.py

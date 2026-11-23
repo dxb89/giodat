@@ -7,7 +7,9 @@
 - names something outside the code holds stay as they are, in the config and in the workers' wiring
   (ADR 27)."""
 import json
+import os
 import re
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -907,7 +909,7 @@ def test_the_upgrade_drill_rolls_back_to_the_previous_release_then_forward_under
     # forward even after a failed rollback: kind always ends on this tree
     assert "rolling forward anyway" in drill and 'if [ "$status" -eq 0 ]; then' not in drill
     assert '"$tmp/token" &' in drill                                         # a file: an argument shows in ps
-    assert '[ -n "$secret" ]' in drill               # a sealed OpenBao stops the drill, not 401s on every request
+    assert "secret=$(kind_jwt_secret) || exit 1" in drill   # a sealed OpenBao stops the drill (kind-lib.sh)
     # this tree's images are built before the traffic: a build on the same machine starved the pods mid-rollout
     build = "docker build -q --label com.docker.compose.project=giodat-dev -t giodat:dev ."
     assert drill.index(build) < drill.index("kind-traffic.py")
@@ -989,7 +991,7 @@ def test_on_kind_the_overload_probe_runs_through_the_edge_too():
     assert "E2E_API_URL=https://api.giodat.test:8088" in probe and "REQUESTS_CA_BUNDLE=" in probe
     assert "runpy.run_path('tests/e2e/load_probe.py'" in probe and "edge-429" in probe   # the app's probe, the edge's
     # the setup's uploads go to storage's port-forward: it must answer first (a race lost on a busy machine)
-    assert probe.index("until curl -s -o /dev/null localhost:8333") < probe.index("runpy.run_path")
+    assert probe.index('kind_wait "storage\'s port-forward"') < probe.index("runpy.run_path")
     assert "kind-load-probe:" in (ROOT / "Makefile").read_text()
 
 
@@ -1037,3 +1039,39 @@ def test_both_web_apps_run_next_16_with_a_proxy_on_the_node_runtime():
         assert "runtime:" not in (d / "proxy.ts").read_text(), app   # no runtime setting: Node, always
     root = json.loads((ROOT / "package.json").read_text())
     assert root["devDependencies"]["@next/eslint-plugin-next"].lstrip("^~").startswith("16."), "eslint's Next rules"
+
+
+KIND_SCRIPTS = ("kind-e2e", "kind-load-ingest", "kind-load-probe", "kind-upgrade-drill", "kind-oidc-refresh-check",
+                "kind-rollout-check")
+
+
+def test_the_kind_scripts_reach_the_lab_through_one_library():
+    # one place for the port-forwards, the readiness waits, the JWT secret and the edge CA (STATUS: architecture
+    # review 2026-11-19, 3): a fix there reaches every script
+    for name in KIND_SCRIPTS:
+        script = (ROOT / f"deploy/terraform/{name}.sh").read_text()
+        assert ". deploy/terraform/kind-lib.sh" in script, name
+        assert not re.search(r"port-forward\s+\"?svc/|bao kv get|giodat-edge-ca", script), name
+
+
+def _kind_lib(tmp_path, call: str, docker_prints: str) -> subprocess.CompletedProcess[str]:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    (bin_dir / "docker").write_text(f"#!/bin/sh\nprintf '%s' '{docker_prints}'\n")
+    (bin_dir / "docker").chmod(0o755)
+    env_file = tmp_path / ".config/giodat/openbao/env"
+    env_file.parent.mkdir(parents=True, exist_ok=True)
+    env_file.write_text("export BAO_TOKEN=test\n")
+    env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(tmp_path)}
+    return subprocess.run(["sh", "-c", f". deploy/terraform/kind-lib.sh; {call}"], cwd=ROOT, env=env,
+                          capture_output=True, text=True, timeout=30)
+
+
+def test_a_sealed_openbao_stops_a_kind_script_instead_of_an_empty_token(tmp_path):
+    # code audit 2026-11-19, 3: an empty secret signed every e2e token with "": a wall of 401s, not the cause
+    sealed = _kind_lib(tmp_path, "kind_jwt_secret", "")
+    assert sealed.returncode != 0 and sealed.stdout == "" and "sealed?" in sealed.stderr
+    unsealed = _kind_lib(tmp_path, "kind_jwt_secret", "s3cret")
+    assert unsealed.returncode == 0 and unsealed.stdout == "s3cret"
+    gave_up = _kind_lib(tmp_path, "kind_wait 'the thing' 2 0 false", "")
+    assert gave_up.returncode != 0 and "the thing never came up" in gave_up.stderr

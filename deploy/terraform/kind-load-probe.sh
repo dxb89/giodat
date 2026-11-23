@@ -7,21 +7,15 @@
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
-k() { kubectl --context kind-lab -n giodat "$@"; }
+. deploy/terraform/kind-lib.sh
 tmp=$(mktemp -d)
-pid=""
-trap 'kill $pid 2>/dev/null; rm -rf "$tmp"' EXIT
+trap 'kind_stop_forwards; rm -rf "$tmp"' EXIT
 trap 'exit 130' INT TERM HUP
-kubectl --context kind-lab -n cert-manager get secret giodat-edge-ca -o jsonpath='{.data.ca\.crt}' | base64 -d \
-  > "$tmp/ca" || exit 1
-k port-forward svc/seaweedfs-s3 8333:8333 >/dev/null 2>&1 & pid=$!
-i=0; until curl -s -o /dev/null localhost:8333; do   # the setup's uploads go there: wait for the forward
-  i=$((i + 1)); [ "$i" -lt 30 ] || { echo "storage's port-forward didn't come up" >&2; exit 1; }; sleep 1
-done
-. ~/.config/giodat/openbao/env
-E2E_JWT_SECRET=$(docker exec -e BAO_TOKEN giodat-openbao-openbao-1 bao kv get -mount=giodat -field=jwt-secret api-auth) \
-  || exit 1
-LLM_TIMEOUT_S=$(k exec deploy/api -- printenv LLM_TIMEOUT_S 2>/dev/null || echo 30)
+kind_edge_ca "$tmp/ca" || exit 1
+kind_forward giodat seaweedfs-s3 8333 8333
+kind_wait "storage's port-forward" 30 1 curl -s -o /dev/null localhost:8333 || exit 1   # the setup's uploads go there
+E2E_JWT_SECRET=$(kind_jwt_secret) || exit 1
+LLM_TIMEOUT_S=$(kind_llm_timeout)
 export E2E_JWT_SECRET LLM_TIMEOUT_S
 export E2E_API_URL=https://api.giodat.test:8088 REQUESTS_CA_BUNDLE="$tmp/ca" PYTHONPATH=tests/e2e:tests:.
 # *.giodat.test is this machine's kind: resolved here (no /etc/hosts entry), the name kept for TLS (SNI)

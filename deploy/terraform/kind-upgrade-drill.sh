@@ -12,6 +12,7 @@
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
+. deploy/terraform/kind-lib.sh
 previous=${PREVIOUS:-origin/main}
 git fetch -q origin || exit 1
 ref=$(git rev-parse --verify -q "$previous^{commit}") || { echo "no commit $previous" >&2; exit 1; }
@@ -45,12 +46,9 @@ done
 docker build -q --label com.docker.compose.project=giodat-dev -t giodat:dev . >/dev/null && docker compose build -q web admin-web s3-event-adapter || exit 1
 # the traffic: the edge's CA, and a token for a user of the drill's own tenant (signed with the APIs' secret, as
 # make kind-e2e's tokens are)
-kubectl --context kind-lab -n cert-manager get secret giodat-edge-ca -o jsonpath='{.data.ca\.crt}' | base64 -d \
-  > "$tmp/ca" || exit 1
-. ~/.config/giodat/openbao/env
+kind_edge_ca "$tmp/ca" || exit 1
 # (the secret in a shell variable, given on stdin by printf, a builtin: in no process's arguments)
-secret=$(docker exec -e BAO_TOKEN giodat-openbao-openbao-1 bao kv get -mount=giodat -field=jwt-secret api-auth) \
-  && [ -n "$secret" ] || { echo "no jwt-secret from OpenBao (sealed? sh deploy/openbao/setup.sh)" >&2; exit 1; }
+secret=$(kind_jwt_secret) || exit 1
 (umask 077; printf '%s' "$secret" | uv run python -c '
 import sys, time
 import jwt

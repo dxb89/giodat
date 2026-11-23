@@ -396,10 +396,12 @@ version); there is no "unlimited" value.
      Deployments as deleted (their patches delete env entries), so the hardening test skipped all five; it checks
      them now. Left: `kustomize build` as the source (what kind really runs), not in CI: a supply-chain addition,
      ask first.
-  3. One sourced setup module for the kind scripts (strong). `kind-e2e`, `kind-load-ingest`, `kind-load-probe`,
-     `kind-upgrade-drill`, `kind-oidc-refresh-check` repeat the port-forwards, the readiness wait and the JWT secret
-     read; only the upgrade drill fails clearly on a sealed OpenBao (the others export an empty secret: a wall of
-     401s). Their tests pin wording (`drill.index(a) < drill.index(b)`).
+  3. Done 2026-11-23: `deploy/terraform/kind-lib.sh`, sourced by `kind-e2e`, `kind-load-ingest`, `kind-load-probe`,
+     `kind-upgrade-drill`, `kind-oidc-refresh-check` and `kind-rollout-check`: `k`, the port-forwards
+     (`kind_forward`, stopped by `kind_stop_forwards`), the waits (`kind_wait`, `kind_api_ready`), the JWT secret
+     (`kind_jwt_secret`: none, as from a sealed OpenBao, stops the script), the edge CA, the APIs' LLM budget. Its
+     test runs it with a stub `docker` (`test_a_sealed_openbao_stops_a_kind_script_instead_of_an_empty_token`);
+     another checks no script reads the secret, the CA or a forward itself.
   4. One table for the pipeline's stages (worth exploring): a stage is described in `domain.py` (`STAGE_INPUT`),
      `config.py` (`stage_topics`), `finalizer.py` (`_stage_topics`), `bootstrap.py` (`stage()`), `__main__.py`
      (the CLI's choices) and `kafka/access.json` + its tests.
@@ -419,8 +421,12 @@ version); there is no "unlimited" value.
      the close lower a day's storage to the bytes held at its end (arrived and not yet ended by then: migrations
      020 and 021); the monthly figure rounds down.
   2. Done 2026-11-23 (architecture candidate 1 above): the memory repo now refuses the update fields Postgres refuses.
-  3. `kind-e2e.sh`, `kind-load-ingest.sh`, `kind-load-probe.sh` export an empty JWT secret when OpenBao is sealed (a
-     wall of 401s): copy `kind-upgrade-drill.sh`'s guard (or architecture candidate 3).
+  3. Done 2026-11-23 (architecture candidate 3): no kind script exports an empty JWT secret any more.
+  3b. Found 2026-11-23: `make kind-e2e` right after a deploy can fail in cascade. The model's first ask after it was
+     unloaded took 75 s on a loaded machine (6 cores, the model on the CPU), past web-e2e's 45 s; the lab starved,
+     probes timed out and a port-forward dropped (ERR_CONNECTION_REFUSED on :3001). A rerun with the model loaded
+     passed 13/13. Fix if it recurs: warm the model in `kind-e2e.sh` before the browser suites (one ask, or
+     `ollama run` with a keep-alive).
   4. A restore whose copy fails (storage blip, source pruned after the `head`) leaves its new version pending with
      the bytes reserved until `PENDING_TTL_S` (24 h); a second click reserves them again. Fix: end it (`FAILED`) on a
      copy failure and re-raise; test with a failing `store.copy`.
