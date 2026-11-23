@@ -453,10 +453,10 @@ review loop uses (optional; read a plugin's hooks before enabling it).
 ```bash
 uv sync
 TEST_DATABASE_URL=postgresql://postgres:dev@localhost:5432/postgres uv run pytest tests/unit tests/integration
-                                           # memory + Postgres (compose's Postgres alone is fine beside kind)
+                                           # against Postgres (compose's Postgres alone is fine beside kind; without
+                                           # TEST_DATABASE_URL: local binaries, then testcontainers)
 make lint                                  # ruff: pyflakes, pycodestyle, bugbear, import order (pyproject.toml)
 make typecheck                             # ty over giodat, tests, adapter (CI runs both)
-GIODAT_TEST_BACKENDS=memory uv run pytest tests/unit tests/integration   # memory only: fast, not enough for repository changes
 make web-test                              # TypeScript: tests, typecheck, lint in every workspace
 
 # the stack tests, on the kind dev stack first

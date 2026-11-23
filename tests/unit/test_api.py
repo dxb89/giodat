@@ -119,11 +119,10 @@ def test_auth_checked_before_body_validation(c):
     assert r.status_code == 401
 
 
-def app_with(settings, **changes):
+def app_with(container, settings, **changes):
     from dataclasses import replace
 
-    from giodat.bootstrap import Container
-    c = Container(replace(settings, **changes), memory=True)
+    c = container(replace(settings, **changes))
     return c, AsgiClient(create_app(c), headers=ALICE)
 
 
@@ -132,8 +131,8 @@ def test_docs_are_off_by_default(api):
         assert api.get(path).status_code == 404
 
 
-def test_openapi_schema_when_docs_enabled(settings):
-    _, api = app_with(settings, api_docs_enabled=True)
+def test_openapi_schema_when_docs_enabled(container, settings):
+    _, api = app_with(container, settings, api_docs_enabled=True)
     paths = api.get("/openapi.json").json()["paths"]
     assert {"/v1/uploads", "/v1/uploads/{file_id}/complete", "/v1/search", "/readyz"} <= set(paths)
     assert api.get("/docs").status_code == 200
@@ -190,18 +189,17 @@ def test_is_overload_checks_cause_chain():
 
 
 # ------------------------------------------------------------------ rate limiting
-def tight_app(settings, **limits):
+def tight_app(container, settings, **limits):
     from dataclasses import replace
 
-    from giodat.bootstrap import Container
     from giodat.config import RateLimits
-    c = Container(replace(settings, rate_limits=RateLimits(**limits)), memory=True)
+    c = container(replace(settings, rate_limits=RateLimits(**limits)))
     return c, AsgiClient(create_app(c), headers=ALICE)
 
 
-def test_search_rate_limited_with_headers(settings):
+def test_search_rate_limited_with_headers(container, settings):
     from giodat.config import RateLimit
-    _, client = tight_app(settings, search_user=RateLimit(per_minute=60, burst=2))
+    _, client = tight_app(container, settings, search_user=RateLimit(per_minute=60, burst=2))
     ok = client.get("/v1/search", params={"q": "x"})
     assert ok.status_code == 200
     assert ok.headers["x-ratelimit-limit"] == "2" and ok.headers["x-ratelimit-remaining"] == "1"
@@ -211,32 +209,31 @@ def test_search_rate_limited_with_headers(settings):
     assert int(limited.headers["retry-after"]) >= 1
 
 
-def test_tenant_bucket_shared_across_users(settings):
+def test_tenant_bucket_shared_across_users(container, settings):
     from giodat.config import RateLimit
-    c, alice = tight_app(settings, upload_tenant=RateLimit(per_minute=60, burst=1))
+    c, alice = tight_app(container, settings, upload_tenant=RateLimit(per_minute=60, burst=1))
     bob = AsgiClient(create_app(c), headers={"X-User-Id": "bob", "X-Tenant-Id": "acme"})
     assert alice.post("/v1/uploads", json_body=init_body("a.txt", DATA)).status_code == 201
     assert bob.post("/v1/uploads", json_body=init_body("b.txt", DATA + b"!")).status_code == 429
 
 
-def test_rate_limits_are_per_route_group(settings):
+def test_rate_limits_are_per_route_group(container, settings):
     from giodat.config import RateLimit
-    _, client = tight_app(settings, search_user=RateLimit(per_minute=60, burst=1))
+    _, client = tight_app(container, settings, search_user=RateLimit(per_minute=60, burst=1))
     client.get("/v1/search", params={"q": "x"})
     assert client.get("/v1/search", params={"q": "x"}).status_code == 429
     assert client.get("/v1/uploads/" + "0" * 32).status_code == 404  # read group unaffected
 
 
 # ------------------------------------------------------------------ JWT mode
-def test_jwt_mode_over_http(settings):
+def test_jwt_mode_over_http(container, settings):
     import time
     from dataclasses import replace
 
     import jwt as pyjwt
 
-    from giodat.bootstrap import Container
     secret = "x" * 40
-    c = Container(replace(settings, auth_mode="jwt", jwt_secret=secret, jwt_algorithms="HS256"), memory=True)
+    c = container(replace(settings, auth_mode="jwt", jwt_secret=secret, jwt_algorithms="HS256"))
     app = create_app(c)
     tok = pyjwt.encode({"sub": "alice", "tenant_id": "acme", "exp": int(time.time()) + 60}, secret, "HS256")
 
@@ -282,14 +279,14 @@ def test_share_endpoints(c, api):
 
 
 # ------------------------------------------------------------------ observability over HTTP
-def test_request_id_echoed_and_metrics_off_the_public_port(api, settings):
+def test_request_id_echoed_and_metrics_off_the_public_port(container, api, settings):
     r = api.get("/v1/uploads/" + "0" * 32, headers={"X-Request-Id": "client-req-12345"})
     assert r.headers["x-request-id"] == "client-req-12345"
     generated = api.get("/healthz").headers["x-request-id"]
     assert len(generated) == 32
     assert api.get("/metrics").status_code == 404  # served on METRICS_PORT instead
 
-    _, internal = app_with(settings, metrics_on_api_port=True)  # opt-in for setups without a second port
+    _, internal = app_with(container, settings, metrics_on_api_port=True)  # opt-in for setups without a second port
     internal.get("/v1/uploads/" + "0" * 32)
     text = internal.get("/metrics").body.decode()
     assert 'route="/v1/uploads/{file_id}"' in text  # template, not the raw id
@@ -383,16 +380,15 @@ def test_admin_routes_need_tenant_admin(c):
     assert admin.get("/v1/admin/overview").json()["tenant"]["tenant_id"] == "acme"
 
 
-def test_platform_routes_absent_unless_enabled(c, settings):
+def test_platform_routes_absent_unless_enabled(container, c, settings):
     from dataclasses import replace
 
-    from giodat.bootstrap import Container
     ops = {"X-User-Id": "ops", "X-Tenant-Id": "platform", "X-User-Roles": "platform_admin"}
     public = AsgiClient(create_app(c), headers=ops)
     assert public.get("/v1/platform/tenants").status_code == 404
     # the tenant console (public API) mustn't offer platform pages, whatever the token says
     assert public.get("/v1/me").json()["user"]["is_platform_admin"] is False
-    internal = Container(replace(settings, platform_api_enabled=True), memory=True)
+    internal = container(replace(settings, platform_api_enabled=True))
     client = AsgiClient(create_app(internal), headers=ops)
     assert client.get("/v1/platform/tenants").status_code == 200
     assert client.get("/v1/me").json()["user"]["is_platform_admin"] is True
@@ -419,8 +415,8 @@ def test_list_batch_cancel_over_http(c, api):
 
 
 # ------------------------------------------------------------------ readiness, per-IP guard over HTTP
-def test_readyz_reports_dependencies_and_fails_only_on_required_ones(settings):
-    c, api = app_with(settings, ready_cache_s=0)
+def test_readyz_reports_dependencies_and_fails_only_on_required_ones(container, settings):
+    c, api = app_with(container, settings, ready_cache_s=0)
     r = api.get("/readyz")
     assert r.status_code == 200 and r.json()["status"] == "ok"
     assert set(r.json()["checks"]) == {"postgres", "elasticsearch", "kafka", "storage"}
@@ -430,27 +426,33 @@ def test_readyz_reports_dependencies_and_fails_only_on_required_ones(settings):
     assert r.status_code == 200 and r.json()["status"] == "degraded"
     assert r.json()["checks"]["elasticsearch"]["ok"] is False
 
-    c.repo.down = True  # nothing works without Postgres
+    c.repo.pool = _PoolDown()  # nothing works without Postgres
     r = api.get("/readyz")
     assert r.status_code == 503 and r.json()["ready"] is False
     assert "error" not in str(r.json())  # no internals leaked
     assert r.headers["cache-control"] == "no-store"
 
 
-def test_a_read_replica_down_degrades_readyz_and_never_makes_it_fail(settings):
-    c, api = app_with(settings, ready_cache_s=0, database_read_url="postgresql://replica.invalid/search")
+class _PoolDown:
+    """A connection pool whose database doesn't answer (this test's repository only: the pool itself is shared)."""
+    def connection(self, *args, **kwargs):
+        raise ConnectionError("postgres down")
+
+
+def test_a_read_replica_down_degrades_readyz_and_never_makes_it_fail(container, settings):
+    c, api = app_with(container, settings, ready_cache_s=0, database_read_url="postgresql://replica.invalid/search")
     r = api.get("/readyz")
     check = r.json()["checks"]["postgres_read"]
     assert check["ok"] is True and check["required"] is False
-    c.repo.read_down = True  # the audit log, usage and stats can't be read: everything else still works
+    c.repo.read_pool = _PoolDown()  # the audit log, usage and stats can't be read: everything else still works
     r = api.get("/readyz")
     assert r.status_code == 200 and r.json()["status"] == "degraded"
     assert r.json()["checks"]["postgres_read"]["ok"] is False
 
 
-def test_bad_token_flood_is_cut_off_before_verification(settings, monkeypatch):
+def test_bad_token_flood_is_cut_off_before_verification(container, settings, monkeypatch):
     from giodat.config import RateLimit, RateLimits
-    c, _ = app_with(settings, auth_mode="jwt", jwt_secret="s" * 32, jwt_algorithms="HS256",
+    c, _ = app_with(container, settings, auth_mode="jwt", jwt_secret="s" * 32, jwt_algorithms="HS256",
                     rate_limits=RateLimits(ip_auth_fail=RateLimit(per_minute=1, burst=3)))
     verified = []
     real = c.authenticator.authenticate
@@ -519,11 +521,10 @@ def test_an_oversized_body_is_refused_before_the_api_reads_it(c, content_length)
     assert read <= MAX_BODY_BYTES + 64 * 1024  # stopped within one chunk of the limit
 
 
-def test_billing_over_http_for_tenant_admins_and_operators(c, settings):
+def test_billing_over_http_for_tenant_admins_and_operators(container, c, settings):
     from dataclasses import replace
 
-    from giodat.bootstrap import Container
-    internal = Container(replace(settings, platform_api_enabled=True), memory=True)
+    internal = container(replace(settings, platform_api_enabled=True))
     admin = {"X-User-Id": "alice", "X-Tenant-Id": "acme", "X-User-Roles": "tenant_admin"}
     ops = AsgiClient(create_app(internal), headers={"X-User-Id": "ops", "X-Tenant-Id": "platform",
                                                     "X-User-Roles": "platform_admin"})

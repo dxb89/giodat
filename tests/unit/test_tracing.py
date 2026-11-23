@@ -55,12 +55,11 @@ def test_a_trace_id_that_isnt_w3c_gets_a_trace_of_its_own(spans):
     assert s.context.trace_id != 0 and len(format(s.context.trace_id, "032x")) == 32
 
 
-def test_an_api_request_is_one_server_span_named_by_its_route_template(spans, settings):
+def test_an_api_request_is_one_server_span_named_by_its_route_template(container, spans, settings):
     from dataclasses import replace
 
     from giodat.api import create_app
-    from giodat.bootstrap import Container
-    c = Container(replace(settings), memory=True)
+    c = container(replace(settings))
     api = AsgiClient(create_app(c), headers={"X-User-Id": "alice", "X-Tenant-Id": "acme"})
     tid = "fedcba9876543210fedcba9876543210"
     r = api.get("/v1/files/no-such-file", headers={"X-Request-Id": tid})
@@ -101,7 +100,8 @@ def test_a_database_or_http_call_is_recorded_inside_our_spans_only(spans):
     assert sorted(s.name for s in spans.get_finished_spans()) == ["SELECT", "index process"]
 
 
-def test_with_the_global_tracer_set_as_in_production_a_request_is_still_one_trace_under_its_request_id(spans, settings):
+def test_with_the_global_tracer_set_as_in_production_a_request_is_still_one_trace_under_its_request_id(
+        container, spans, settings):
     # FastAPI traces requests itself once a global tracer provider exists (as tracing.install sets one): its span
     # would be the root, started before our middleware sets the trace id, so the trace would get a random id
     from dataclasses import replace
@@ -109,9 +109,8 @@ def test_with_the_global_tracer_set_as_in_production_a_request_is_still_one_trac
     from opentelemetry import trace as ot
 
     from giodat.api import create_app
-    from giodat.bootstrap import Container
     ot.set_tracer_provider(spans.provider)          # once per process: only this test sets it
-    c = Container(replace(settings), memory=True)
+    c = container(replace(settings))
     api = AsgiClient(create_app(c), headers={"X-User-Id": "alice", "X-Tenant-Id": "acme"})
     tid = "aaaabbbbccccddddeeeeffff00001111"
     api.get("/v1/files", headers={"X-Request-Id": tid})

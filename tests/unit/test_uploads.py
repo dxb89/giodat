@@ -34,11 +34,10 @@ def test_post_policy_rejects_other_content_type(c, alice):
         c.store.upload_post(resp["upload"], DATA, content_type="text/html")
 
 
-def test_put_mode_still_available(settings, alice):
+def test_put_mode_still_available(container, settings, alice):
     from dataclasses import replace
 
-    from giodat.bootstrap import Container
-    c = Container(replace(settings, upload_method="put"), memory=True)
+    c = container(replace(settings, upload_method="put"))
     up = c.uploads.init_upload(alice, init_body("a.txt", DATA), None)["upload"]
     assert up["method"] == "PUT" and up["headers"]["Content-Type"] == "text/plain"
 
@@ -78,12 +77,11 @@ def test_init_multipart_presigns_every_part(c, alice):
     assert c.repo.get(resp["file_id"]).upload_id
 
 
-@pytest.mark.memory_only  # inspects MemoryRepo internals
-def test_idempotency_key_replays_same_file(c, alice):
+def test_idempotency_key_replays_same_file(c, alice, pg_admin):
     r1 = c.uploads.init_upload(alice, init_body("a.txt", DATA), "key-1")
     r2 = c.uploads.init_upload(alice, init_body("a.txt", DATA), "key-1")
     assert r1["file_id"] == r2["file_id"]
-    assert len(c.repo.files) == 1
+    assert pg_admin.execute("SELECT count(*) FROM files").fetchone() == (1,)
 
 
 def test_idempotency_key_with_different_file_conflicts(c, alice):
@@ -172,11 +170,10 @@ def test_complete_after_verification_is_a_noop(c, alice):
     assert len(c.repo.fetch_outbox()) == outbox_before
 
 
-def test_signed_checksum_fast_path(settings, alice):
+def test_signed_checksum_fast_path(container, settings, alice):
     from dataclasses import replace
 
-    from giodat.bootstrap import Container
-    c = Container(replace(settings, s3_sign_checksum=True), memory=True)
+    c = container(replace(settings, s3_sign_checksum=True))
     resp = c.uploads.init_upload(alice, init_body("a.txt", DATA), None)
     assert resp["upload"]["fields"]["x-amz-checksum-sha256"]  # signed into the policy
 
@@ -266,16 +263,13 @@ def test_delete_writes_outbox_and_is_idempotent(c, alice):
     assert topics.count(c.settings.topics.deleted) == 1
 
 
-@pytest.mark.memory_only  # inspects MemoryRepo internals
-def test_quota_is_enforced_atomically_in_create(c, alice):
+def test_quota_is_enforced_atomically_in_create(c, alice, pg_admin):
     """Even if the unlocked pre-check passes (race), create() must refuse."""
-    from giodat.domain import FileRecord
     c.repo.reserved_bytes = lambda tenant: 0  # simulate a stale pre-check
     c.uploads.init_upload(alice, init_body("a.txt", b"a" * 4_000_000), None)
     with pytest.raises(QuotaExceeded):
         c.uploads.init_upload(alice, init_body("b.txt", b"b" * 2_000_000), None)
-    assert len(c.repo.files) == 1
-    assert isinstance(next(iter(c.repo.files.values())), FileRecord)
+    assert pg_admin.execute("SELECT count(*) FROM files").fetchone() == (1,)
 
 
 def test_quota_failure_aborts_multipart(c, alice):

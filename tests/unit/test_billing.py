@@ -1,5 +1,5 @@
 """Billing (ADR 53): the close freezes each tenant's meters for a billing period. Through the services and
-ports, so every test runs on both repositories (the `c` fixture)."""
+ports, on the real Postgres repository (the `c` fixture)."""
 import time
 from datetime import date, datetime, timezone
 from decimal import Decimal

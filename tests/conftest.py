@@ -35,30 +35,24 @@ def settings():
     )
 
 
-# Every test that uses `c` runs against each repository backend: the in-memory
-# reference implementation and the real Postgres adapter (via a temporary
-# database, see pgfixture.py), so the two can't drift apart.
-# GIODAT_TEST_BACKENDS=memory runs only the fast variant.
-BACKENDS = [b.strip() for b in os.environ.get("GIODAT_TEST_BACKENDS", "memory,postgres").split(",") if b.strip()]
+# The memory doubles of the external systems (storage, bus, index, scanner, limiters, billing provider) and the real
+# Postgres repository: a temporary database migrated with the real tool, emptied for each test (pgfixture.py).
+# Invariant 9, ADR 65.
+@pytest.fixture
+def container(request):
+    """Builds containers for a test: each with the memory doubles and the test's one Postgres repository."""
+    repo = request.getfixturevalue("pg_repo")
 
-
-def pytest_configure(config):
-    config.addinivalue_line("markers", "memory_only: inspects MemoryRepo internals; not run against Postgres")
-
-
-@pytest.fixture(params=BACKENDS)
-def backend(request):
-    if request.param == "postgres" and request.node.get_closest_marker("memory_only"):
-        pytest.skip("inspects MemoryRepo internals")
-    return request.param
+    def make(settings: Settings) -> Container:
+        c = Container(settings, memory=True)
+        c.repo = repo
+        return c
+    return make
 
 
 @pytest.fixture
-def c(settings, backend, request):
-    c = Container(settings, memory=True)  # memory storage, index, bus...
-    if backend == "postgres":
-        c.repo = request.getfixturevalue("pg_repo")  # ...but the real Postgres repository
-    return c
+def c(settings, container):
+    return container(settings)
 
 
 @pytest.fixture

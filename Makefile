@@ -1,4 +1,4 @@
-.PHONY: kind-up kind-e2e kind-load-ingest kind-oidc-refresh-check kind-rollout-check kind-restore-drill kind-upgrade-drill kind-load-probe up down test test-fast lint typecheck check e2e search-eval load-ingest load-probe oidc-refresh-check ollama-seed logs web-test web-e2e admin-e2e alerts-test lock migrate
+.PHONY: kind-up kind-e2e kind-load-ingest kind-oidc-refresh-check kind-rollout-check kind-restore-drill kind-upgrade-drill kind-load-probe up down test lint typecheck check e2e search-eval load-ingest load-probe oidc-refresh-check ollama-seed logs web-test web-e2e admin-e2e alerts-test lock migrate
 kind-up:       # the dev stack (kind, ADR 56): build, push to the lab registry, clean, apply (asks; AUTO_APPROVE=1
                # doesn't), push this tree as `lab` and wait for Argo CD's sync (deploy/terraform/SETUP.md: a new machine)
 	deploy/terraform/kind-up.sh
@@ -22,10 +22,8 @@ up: lock       # compose: the second stack (its own features, CI, before a relea
 	docker compose restart pgbouncer   # it would keep a recreated Postgres's old address (pgbouncer.ini)
 down:
 	docker compose down -v
-test:          # memory + Postgres backends (temporary Postgres: TEST_DATABASE_URL, local binaries or Docker)
+test:          # against Postgres (a temporary database: TEST_DATABASE_URL, local binaries or Docker; ADR 65)
 	uv run pytest tests/unit tests/integration
-test-fast:     # in-memory backend only
-	GIODAT_TEST_BACKENDS=memory uv run pytest tests/unit tests/integration
 lint:          # ruff (rules in pyproject.toml); `uv run ruff check --fix ...` fixes import order etc.
 	uv run ruff check giodat tests adapter deploy
 typecheck:     # ty (pre-1.0; version pinned by uv.lock)

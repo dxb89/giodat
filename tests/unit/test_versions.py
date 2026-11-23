@@ -311,12 +311,11 @@ def test_retention_prunes_old_versions(c):
         c.uploads.restore(ALICE, fid, 1)
 
 
-@pytest.mark.memory_only  # inspects MemoryRepo internals
 def test_reconciler_requeues_stuck_versions(c):
     fid = setup_file(c)
     put_version(c, ALICE, fid, V2)
     # lose v2's uploaded message: mark its outbox row sent without publishing
-    c.repo.sent.update(m.id for m in c.repo.fetch_outbox())
+    c.repo.relay_outbox(1000, lambda rows: None)
     rec = c.repo.get(fid, 2)
     c.reconciler.clock = lambda: rec.updated_at + c.settings.stuck_after_s + 1
     assert c.reconciler.run_once()["requeued"] == 1

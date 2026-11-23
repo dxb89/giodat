@@ -345,7 +345,7 @@ class PostgresRepo:
                 self._insert_outbox(conn, outbox)
 
     def list_indexed(self, after: Optional[str] = None, limit: int = 500) -> list[FileRecord]:
-        # COLLATE "C": bytewise, the order Python's str comparison uses (the memory repo)
+        # COLLATE "C": bytewise, the order Python's str comparison uses (callers compare ids as str)
         return self._fetch('v.version = f.current_version AND f.deleted_at IS NULL '
                            'AND v.file_id COLLATE "C" > %s ORDER BY v.file_id COLLATE "C" LIMIT %s',
                            (after or "", limit), many=True)
@@ -690,12 +690,12 @@ class PostgresRepo:
         keys = ("files", "versions", "users_active", "users_deactivated", "storage_bytes")
         return dict(zip(keys, (int(x) for x in row), strict=True)) if row else dict.fromkeys(keys, 0)
 
-    # Counters from the audit log (which actions count: domain.ACTION_COUNTERS, passed in, as the memory repo reads
-    # it). Snapshots: a snapshot run writes the live ones; a re-roll keeps a row's own, and a row it creates (no run
-    # that day) gets storage 0, which is billed, and the live counts, which aren't (ADR 62: never an estimate that
-    # could overbill; settle_storage lowers the rows that have a snapshot). Only tenants that existed before the day
-    # ended get a row (ADR 53). The counter columns are domain.COUNTERS written out (a new one: here too; the shared
-    # test fails on Postgres until it is).
+    # Counters from the audit log (which actions count: domain.ACTION_COUNTERS, passed in). Snapshots: a snapshot
+    # run writes the live ones; a re-roll keeps a row's own, and a row it creates (no run that day) gets storage 0,
+    # which is billed, and the live counts, which aren't (ADR 62: never an estimate that could overbill;
+    # settle_storage lowers the rows that have a snapshot). Only tenants that existed before the day ended get a row
+    # (ADR 53). The counter columns are domain.COUNTERS written out (a new one: here too; the rule's test fails until
+    # it is).
     _ROLLUP_SQL: LiteralString = """
         WITH counts AS (
           SELECT tenant_id,

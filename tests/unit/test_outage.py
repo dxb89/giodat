@@ -14,7 +14,7 @@ def up(timeout):
     return None
 
 
-# ------------------------------------------------------------------ the flag (both repositories)
+# ------------------------------------------------------------------ the flag
 def test_an_outage_flag_keeps_its_start_and_is_fresh_while_refreshed(c):
     c.repo.mark_stage_down("scan", now=100.0, fresh_after=0.0)
     c.repo.mark_stage_down("scan", now=160.0, fresh_after=0.0)  # still down: refreshed, the start stays

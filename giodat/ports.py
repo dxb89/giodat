@@ -325,7 +325,7 @@ class StageHealthRepo(Protocol):
 
 
 class Repo(FileRepo, DirectoryRepo, AdminRepo, AuditRepo, StageHealthRepo, BillingRepo, Protocol):
-    """Everything MemoryRepo and PostgresRepo implement, for services that use several parts."""
+    """Everything PostgresRepo implements, for services that use several parts."""
 
 
 @dataclass

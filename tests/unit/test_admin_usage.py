@@ -147,16 +147,14 @@ def test_rollup_is_idempotent_and_platform_sums(c):
     assert acme["uploads"] == 1 and allt["uploads"] == 2  # not doubled by re-runs
 
 
-@pytest.mark.memory_only  # inspects MemoryRepo internals
-def test_snapshots_carry_forward_and_counters_dont():
-    from giodat.adapters.memory import MemoryRepo
+def test_snapshots_carry_forward_and_counters_dont(c, pg_admin):
     from giodat.domain import AuditEvent, Tenant
-    repo = MemoryRepo()
+    repo = c.repo
     repo.create_tenant(Tenant("acme", quota_bytes=100, created_at=0))
     d0 = date(2026, 10, 1)
     clock = [day_bounds(d0)[0] + 3600]
     svc = UsageService(repo, clock=lambda: clock[0])
-    repo.tenants["acme"].used_bytes = 42
+    pg_admin.execute("UPDATE tenants SET used_bytes = 42 WHERE tenant_id = 'acme'")   # as held bytes would
     repo.add_audit(AuditEvent("acme", "alice", "search", created_at=clock[0]))
     svc.rollup()
     clock[0] += 3 * 86400  # three days later, no activity, no rollups in between
@@ -249,12 +247,8 @@ def test_deleting_a_file_keeps_the_end_of_a_version_that_ended_before(c):
 
 def _as_before_migration_020(c, file_id):
     # a version verified before uploaded_at existed (or by older code during the rollout): no arrival time
-    if hasattr(c.repo, "uploaded_at"):
-        for key in [k for k in c.repo.uploaded_at if k[0] == file_id]:
-            del c.repo.uploaded_at[key]
-    else:
-        with c.repo.pool.connection() as conn:
-            conn.execute("UPDATE file_versions SET uploaded_at = NULL WHERE file_id = %s", (file_id,))
+    with c.repo.pool.connection() as conn:
+        conn.execute("UPDATE file_versions SET uploaded_at = NULL WHERE file_id = %s", (file_id,))
 
 
 def test_an_older_version_deleted_after_a_day_is_still_billed_for_it(c):
@@ -399,10 +393,9 @@ def test_no_usage_row_for_a_day_before_the_tenant_existed(c):
     assert c.repo.list_usage("acme", day_before.isoformat(), day_before.isoformat()) == []
 
 
-def test_late_events_picked_up_by_rerolling_yesterday():
-    from giodat.adapters.memory import MemoryRepo
+def test_late_events_picked_up_by_rerolling_yesterday(c):
     from giodat.domain import AuditEvent, Tenant
-    repo = MemoryRepo()
+    repo = c.repo
     repo.create_tenant(Tenant("acme", quota_bytes=100, created_at=0))
     day1 = date(2026, 10, 1)
     clock = [day_bounds(day1)[1] - 60]  # 23:59 on day 1
@@ -437,9 +430,9 @@ def test_llm_tokens_counted(c):
     assert c.usage.series("acme", 1)["points"][0]["llm_tokens"] == 120
 
 
-def test_both_repositories_count_audit_actions_by_the_one_rule(c):
-    # domain.ACTION_COUNTERS is the only place that says which audit actions count;
-    # the Postgres rollup gets its actions as parameters, the memory repo reads it directly
+def test_the_rollup_counts_audit_actions_by_the_one_rule(c):
+    # domain.ACTION_COUNTERS is the only place that says which audit actions count; the rollup gets them as
+    # parameters
     from giodat.domain import ACTION_COUNTERS, COUNTERS, LLM_TOKENS_ACTION, AuditEvent, Tenant
     if c.repo.get_tenant("rule") is None:
         c.repo.create_tenant(Tenant("rule", quota_bytes=100, created_at=0))
@@ -460,7 +453,7 @@ def test_purges_delete_a_backlog_in_batches(c):
     from giodat.domain import AuditEvent
     from giodat.ports import OutboxMessage
 
-    c.repo.PURGE_BATCH = 2  # Postgres batches; the memory repo has no statement timeout to dodge
+    c.repo.PURGE_BATCH = 2  # batches past the statement timeout: a small one, so the test crosses several
     for i in range(5):
         c.repo.add_audit(AuditEvent(tenant_id="acme", actor_id="alice", action="search", created_at=1000.0 + i))
     c.repo.add_audit(AuditEvent(tenant_id="acme", actor_id="alice", action="search", created_at=9000.0))
@@ -477,7 +470,7 @@ def test_expiring_idempotency_keys_clears_a_backlog_larger_than_a_batch(c):
     idents(c)
     for i in range(5):
         upload(c, ALICE, f"f{i}.txt", f"backlog {i}".encode(), idem=f"k{i}")
-    c.repo.PURGE_BATCH = 2   # Postgres batches; the memory repo has no statement timeout to dodge
+    c.repo.PURGE_BATCH = 2   # batches past the statement timeout: a small one, so the test crosses several
     assert c.repo.expire_idempotency_keys(time.time() + 60) == 5
     assert all(c.repo.find_by_idempotency("alice", f"k{i}") is None for i in range(5))
 
@@ -500,14 +493,14 @@ def test_search_terms_are_literal_not_like_wildcards(c):
 
 def test_audit_retention_removes_whole_months_and_keeps_rows_written_while_a_month_was_missing(c, request):
     # Postgres drops whole months (migration 013); rows written after their month was dropped wait in DEFAULT until
-    # the month is back: through the port both stores give the same answers. Two years back: past the floor (023)
+    # the month is back. Two years back: past the floor (023)
     from datetime import datetime, timezone
 
     from giodat.domain import AuditEvent
     month = datetime(datetime.now(timezone.utc).year - 2, 3, 1, tzinfo=timezone.utc)
     start = month.timestamp()
-    if hasattr(c.repo, "pool"):   # its partition, as the owner made the months the retention kept (013)
-        request.getfixturevalue("pg_admin").execute("SELECT audit_month_partition(%s)", (month,))
+    # its partition, as the owner made the months the retention kept (013)
+    request.getfixturevalue("pg_admin").execute("SELECT audit_month_partition(%s)", (month,))
     for i in range(3):
         c.repo.add_audit(AuditEvent(tenant_id="acme", actor_id="alice", action="search", created_at=start + 60 + i))
     end = start + 40 * 86400   # past the month's end: it goes whole
@@ -520,7 +513,7 @@ def test_audit_retention_removes_whole_months_and_keeps_rows_written_while_a_mon
 
 
 def test_no_caller_can_purge_audit_rows_younger_than_the_floor(c):
-    # a compromised API or worker can't erase recent history (migration 023 refuses it, the memory repo too)
+    # a compromised API or worker can't erase recent history (migration 023 refuses it)
     from giodat.config import AUDIT_RETENTION_MIN_S
     from giodat.domain import AuditEvent
     now = time.time()

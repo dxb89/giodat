@@ -10,13 +10,12 @@ DATA = b"some text content " * 5
 
 
 @pytest.fixture
-def c(settings):
+def c(settings, container):
     """PUT mode: the store doesn't pin size/type, so the finalizer's own
     verification is what stands between bad bytes and the pipeline."""
     from dataclasses import replace
 
-    from giodat.bootstrap import Container
-    return Container(replace(settings, upload_method="put"), memory=True)
+    return container(replace(settings, upload_method="put"))
 
 
 def s3_event(c, key, name="ObjectCreated:Put", bucket=None):

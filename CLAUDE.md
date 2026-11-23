@@ -21,10 +21,10 @@ npm install                                  # JS workspaces: packages/shared, a
 
 # before calling a change done (see "Tests prove the change" below)
 TEST_DATABASE_URL=postgresql://postgres:dev@localhost:5432/postgres uv run pytest tests/unit tests/integration
-                                             # memory + Postgres (the compose DB; its own temp database each run)
+                                             # against Postgres (the compose DB; its own temp database each run;
+                                             # without TEST_DATABASE_URL: local binaries, then testcontainers)
 make lint && make typecheck                  # ruff + ty; make check = both + tests
 make web-test                                # TypeScript: npm test + typecheck + lint, all workspaces
-GIODAT_TEST_BACKENDS=memory uv run pytest tests/unit tests/integration   # fast, memory only: not enough for repo changes
 
 # the stacks. Kind is the dev stack (closest to production: TLS, operators, OpenBao, NetworkPolicies, monitoring):
 # verify changes there first. Compose is the second: when a change touches compose or its own features (load-ingest,
@@ -73,7 +73,8 @@ behaviour. Then run the unit + integration suite, `make lint` and `make typechec
 **Python service** (`giodat/`, in the layers of "Layered architecture"):
 - Entry points: `api.py` (FastAPI routes), `__main__.py` (CLI: api, workers, relay, reconciler, housekeeping,
   reindex, extractor, migrate, token, admin). Composition: `bootstrap.py` (`Container`; `Container(settings,
-  memory=True)` for tests; `stage_runner(name)` / `retrier()` build workers).
+  memory=True)` for tests: memory doubles of the external systems, the repository Postgres's; `stage_runner(name)` /
+  `retrier()` build workers).
 - Services: `uploads.py` (files, versions, cancel, listing, activity), `access.py` (the file-access policy),
   `ending.py` (ending a version: the transition plus its cleanup), `outage.py` (a stage's workers report a
   dependency down, so an outage isn't counted as lost messages),
@@ -82,7 +83,8 @@ behaviour. Then run the unit + integration suite, `make lint` and `make typechec
   LLM cap), `sharing.py`, `identity.py`, `audit.py`, `admin.py` (`AdminService`, `TenantAdmin`, `PlatformAdmin`),
   `usage.py` (daily rollups), `ratelimit.py` (policy + IP guard), `auth.py`, `reindex.py`, `health.py` (readiness),
   `worker.py` (`StageRunner`, `RetryRelay`, `PeriodicRunner`).
-- Ports: `ports.py`. Adapters (`adapters/`): `memory.py` (the reference implementation for tests), `postgres.py`,
+- Ports: `ports.py`. Adapters (`adapters/`): `memory.py` (doubles of the external systems for tests: store, bus,
+  index, scanner, limiters, billing provider; no repository), `postgres.py` (the repository),
   `s3.py`, `kafka.py`, `elastic.py`, `clamav.py`, `redis.py`, `llm.py` (Claude, extractive), `embedder.py`
   (`HttpEmbedder` → the `embeddings` service; `HashingEmbedder` for tests), `extractors.py` + `extract_child.py`
   (the sandbox; `extractor_server` = the no-network `extractor` service).
@@ -168,8 +170,10 @@ both on the disposable runner VM only (`deploy/ci-runner`: one job per boot, res
     (`seaweedfs/s3.json`). A new service or bucket access means an entry there; `test_deploy_config.py` checks it.
 8. **Users who can't see a file get 404; users who can see it but lack permission get 403.** One policy
    implements it: `access.py` (`file_access` / `require_file`).
-9. The **memory adapters mirror Postgres semantics exactly**. When you change a repo method,
-   change `adapters/memory.py` and `adapters/postgres.py` together; the shared suite checks both.
+9. **Repositories are tested against Postgres** (ADR 65): `PostgresRepo` is the one implementation, and every
+   repository and service test runs on a real, migrated database. The memory adapters are doubles of external
+   systems (storage, Kafka, Elasticsearch, ClamAV, Redis, the billing provider): they behave like those for what
+   the tests use, and what needs the real one runs on the stack.
 10. Audit: data-returning reads (download, search, ask) fail closed if the audit write fails.
 11. **Platform (cross-tenant) routes exist only when `PLATFORM_API_ENABLED=true`** (internal instance).
     Tenant-admin code must always scope by the caller's tenant (`TenantAdmin._target`).
@@ -226,7 +230,7 @@ entry points    api.py (routes: parse, call one service, shape the response), __
 composition     bootstrap.py: the only place that picks adapters and wires services
 services        uploads, finalizer, pipeline, search, ask, sharing, identity, audit, admin, usage, ...
 ports           ports.py: the interfaces services use (repos, store, index, embedder, bus, ...)
-adapters        adapters/*: implement a port; postgres + memory mirror each other (invariant 9)
+adapters        adapters/*: implement a port; the repository is Postgres's alone (invariant 9)
 domain (pure)   domain.py, messages.py, prompting.py; shared + dependency-free: config, obs, metrics
 ```
 
@@ -240,7 +244,7 @@ domain (pure)   domain.py, messages.py, prompting.py; shared + dependency-free: 
   `access.py` (`file_access` / `require_file`: 404 if they can't see it, 403 if they may not do it); every
   service checks through it. Role checks take the resolved `Identity` (`TenantAdmin`, `AuditService.query`),
   never a flag a route computed. A new external system means a port +
-  an adapter (+ the memory twin), injected in `bootstrap.py`; a service needing another service gets it
+  an adapter (+ its memory double for tests), injected in `bootstrap.py`; a service needing another service gets it
   injected, and shared helpers live in their own module (like `embedding_check.py`), not in another service.
 - Next apps: browser code reaches the API only through server actions; `lib/api.ts` is `server-only`
   (invariant 12).
@@ -267,7 +271,7 @@ the answer to "Rulings" below.
   only when no single port does.
 - **KISS beats DRY, except for rules.** Merge duplicated code only when it is a rule that must change everywhere at
   once (e.g. `access.py`, `_like()`). Code that only looks alike stays duplicated if sharing it would need
-  parameters or flags. Deliberately duplicated, don't "fix": the memory/Postgres repos, `Settings.from_env()`,
+  parameters or flags. Deliberately duplicated, don't "fix": `Settings.from_env()`,
   per-route `Depends(rate_limit(...))`, the `limit + 1` pagination snippets, `metrics.py`.
 - **YAGNI:** nothing without a caller today. Dead code your change creates goes in the same change. Pre-existing
   dead code you notice: mention it, don't delete it in the current change (in this repo some code is reached only
@@ -304,8 +308,8 @@ the answer to "Rulings" below.
 
 - 2026-11-03: `/v1/me`'s `is_platform_admin and platform_api_enabled` is response shaping (what this API instance
   offers, invariant 11); it stays in the route.
-- 2026-11-03: service tests assert through the ports, so they run on both repositories; a read-only port method
-  that exists only for tests is fine when both repos implement it (`FileRepo.fetch_outbox`).
+- 2026-11-03: service tests assert through the ports; a read-only port method that exists only for tests is fine
+  (`FileRepo.fetch_outbox`).
 - 2026-11-03: `UploadService.access` / `_require` stay as pass-through test hooks (race tests patch them).
 - 2026-11-03: `IndexAdmin` has one real implementation; it stays a port because tests use a fake in its place.
 - 2026-11-03: the upload queue (`packages/shared/src/upload/`) stays in `shared` though only `apps/web` uses it:
@@ -468,12 +472,10 @@ number of security findings.
 How to prove a change: "Tests prove the change" under Commands. Where a test goes (these are the agreed seams;
 ask before testing at a new kind of seam: a new area or subpackage, an app's first test):
 
-- **Service behaviour** → the `c` fixture, which runs each test against `MemoryRepo` and the real `PostgresRepo` (a
-  temporary database migrated with the real tool). Repository behaviour must use it: some files override `c` with a
-  memory-only one (e.g. `test_finalizer.py`). Check that `[postgres]` shows in `-v` output. Locally, run with
-  `TEST_DATABASE_URL` (see Commands) before calling a repository change done: without it the Postgres variants
-  skip (CI sets `GIODAT_REQUIRE_POSTGRES=1`). Tests that inspect `MemoryRepo` internals are
-  `@pytest.mark.memory_only`; avoid adding more. Assert through the service's public methods where they show the
+- **Service behaviour** → the `c` fixture: the memory doubles of the external systems and the real `PostgresRepo` (a
+  temporary database migrated with the real tool, emptied for each test). Every test that uses a repository needs
+  Postgres: `TEST_DATABASE_URL` (see Commands), else local binaries or testcontainers; without any, those tests skip,
+  and CI (`GIODAT_REQUIRE_POSTGRES=1`) fails instead. Assert through the service's public methods where they show the
   result; through the port (`c.repo`) when the effect is only visible there (outbox messages, quota, statuses no
   service method returns).
 - **Config and structure** → static tests: `test_deploy_config.py` (compose, `s3.json`), `test_layers.py` (imports),

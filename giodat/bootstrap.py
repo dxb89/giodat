@@ -45,9 +45,8 @@ class Container:
 
     @cached_property
     def repo(self):
-        if self.memory:
-            from .adapters.memory import MemoryRepo
-            return MemoryRepo()
+        if self.memory:   # the doubles stand in for external systems; the repository is always Postgres (ADR 65)
+            raise RuntimeError("a memory container takes its repository from the test (tests/conftest.py: container)")
         from .adapters.postgres import PostgresRepo
         s = self.settings
         return PostgresRepo(s.database_url, max_size=s.db_pool_max, pool_timeout_s=s.db_pool_timeout_s,

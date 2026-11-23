@@ -1,5 +1,5 @@
 """PostgresRepo's connections: the read pool (DATABASE_READ_URL) and the statement timeout behind PgBouncer.
-Postgres only (pgfixture): what's tested is where a query goes, which the memory repo doesn't have."""
+What's tested is where a query goes: the pools themselves (pgfixture)."""
 import time
 import uuid
 from urllib.parse import urlparse, urlunparse

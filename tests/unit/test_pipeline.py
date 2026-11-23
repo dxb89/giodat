@@ -408,7 +408,7 @@ def test_index_embeds_a_huge_file_only_within_its_budget(c, alice):
     assert {h.source["chunk_no"] for h in vector_hits} == set(embedded)  # vector search skips the rest, like ES
 
 
-# ------------------------------------------------------------------ reconciler: backlog vs lost (both repos)
+# ------------------------------------------------------------------ reconciler: backlog vs lost
 def stuck_file(c, user):
     rec = upload(c, user, "a.txt", b"waiting in the scan queue")  # uploaded; its message never handled
     c.relay.run_once()

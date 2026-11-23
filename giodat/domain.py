@@ -468,7 +468,7 @@ class AuditEvent:
 
 
 # Daily usage per tenant. Counters are counted from audit events (the rule below is the
-# only place that says which actions count; both repositories use it), snapshots are
+# only place that says which actions count; the rollup takes it from here), snapshots are
 # taken from current state.
 COUNTERS = ("uploads", "downloads", "searches", "asks", "llm_tokens")
 SNAPSHOTS = ("storage_bytes", "files", "versions", "users")

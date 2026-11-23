@@ -254,7 +254,7 @@ cd apps/web && sudo env "PATH=$PATH" npx playwright install-deps chromium && cd 
 ### Check Part 4
 
 ```bash
-GIODAT_TEST_BACKENDS=memory uv run pytest tests/unit -q -p no:cacheprovider     # passes (a few skips are fine)
+uv run pytest tests/unit -q -p no:cacheprovider     # passes, a Postgres from testcontainers (a few skips are fine)
 make lint && make typecheck                                                     # "All checks passed!" twice
 ```
 

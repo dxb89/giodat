@@ -51,13 +51,11 @@ def test_actions_are_audited_with_actor_file_and_trace(c):
     assert {"file.upload_started", "share.grant"} <= set(actions)
 
 
-@pytest.mark.memory_only  # inspects MemoryRepo internals
 def test_audit_requires_admin_and_is_tenant_scoped(c):
     corpus(c)
     with pytest.raises(Forbidden):
         c.audit.query(c.identity.resolve(ALICE))
-    tenants = {e.tenant_id for e in c.repo.audit}
-    assert tenants == {"acme", "evilcorp"}
+    assert c.repo.list_audit("acme") and c.repo.list_audit("evilcorp")   # both tenants have events
     events = c.audit.query(c.identity.resolve(ADMIN), limit=200)["events"]
     assert all(e["actor"] != "eve" for e in events)
 
@@ -98,13 +96,18 @@ def test_download_fails_closed_if_audit_cannot_be_written(c):
     c.uploads.delete(ALICE, ids["a_txt"])  # mutation already committed: logged, not raised
 
 
-@pytest.mark.memory_only  # inspects MemoryRepo internals
 def test_audit_retention(c):
+    # events older than the retention go, the recent ones stay (and the floor refuses younger cutoffs: ADR 64)
+    import time
+
+    from giodat.domain import AuditEvent
     corpus(c)
-    n = len(c.repo.audit)
-    for e in c.repo.audit:   # older than the retention (the floor refuses younger cutoffs: migration 023)
-        e.created_at -= 2 * 400 * 86400
-    assert c.housekeeper.run_once()["audit_purged"] == n
+    recent = len(c.repo.list_audit("acme", limit=1000))
+    old = time.time() - 2 * 400 * 86400
+    for i in range(3):
+        c.repo.add_audit(AuditEvent("acme", "alice", "file.download", created_at=old + i))
+    assert c.housekeeper.run_once()["audit_purged"] == 3
+    assert len(c.repo.list_audit("acme", limit=1000)) == recent
 
 
 # ================================================================== filters & facets

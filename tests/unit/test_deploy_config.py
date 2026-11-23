@@ -174,11 +174,10 @@ def test_the_consumer_lag_alert_watches_the_workers_consumer_groups():
     assert (f'consumergroup=~"{GROUP_PREFIX}.*", consumergroup!~"{GROUP_PREFIX}(retrier|replay)"') in rules
 
 
-def test_the_workers_consumer_groups_keep_their_names(settings, monkeypatch):
+def test_the_workers_consumer_groups_keep_their_names(container, settings, monkeypatch):
     # Kafka keeps each group's offsets by name: a renamed group starts over (ADR 27)
-    from giodat.bootstrap import Container
 
-    c = Container(settings, memory=True)
+    c = container(settings)
     groups, real = [], c.consumer
 
     def recording(group_id, topics, **kw):
@@ -1095,21 +1094,20 @@ def test_a_sealed_openbao_stops_a_kind_script_instead_of_an_empty_token(tmp_path
     assert kept.stdout.split() == ["7", "mine"]
 
 
-def test_each_consumer_worker_is_wired_launched_and_allowed_from_one_table(settings, capsys):
+def test_each_consumer_worker_is_wired_launched_and_allowed_from_one_table(container, settings, capsys):
     # Topics.consumers is the one table (the architecture review of 2026-11-19, item 4): the CLI offers exactly its
     # workers, the container wires each to its topic, the retrier may send to exactly those topics, the reconciler
     # re-sends a stage's files to its worker's topic, and each worker's Kafka login may read its own topic and no other
     import pytest
 
     from giodat.__main__ import main
-    from giodat.bootstrap import Container
     from giodat.domain import STAGE_INPUT
     consumers = settings.topics.consumers
     with pytest.raises(SystemExit):
         main(["worker", "no-such-worker"])
     offered = re.search(r"choose from (.*)\)", capsys.readouterr().err)
     assert offered and set(re.findall(r"[\w-]+", offered.group(1))) == set(consumers)
-    c = Container(settings, memory=True)
+    c = container(settings)
     assert {name: c.stage(name)[0] for name in consumers} == consumers
     assert settings.stage_topics == frozenset(consumers.values())
     assert c.reconciler._stage_topics() == {status: consumers[s] for s, status in STAGE_INPUT.items()}
