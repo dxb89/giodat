@@ -142,8 +142,6 @@ version); there is no "unlimited" value.
      `_purge`; test: a backlog larger than a batch ends cleared.
   2. Pruning takes at most 500 versions a run (`versions_to_prune`), ~12k a day: a big tenant lowering `keep_versions`
      waits days for its quota back. Raise or loop only if that happens.
-  3. A job failing every run shows only in the logs (billing alone has an alert): a failed-jobs counter labelled by
-     job and an alert on it, with the design review's "housekeeping hasn't completed a run".
 - **The migration runner can't build an index CONCURRENTLY** (found 2026-11-23): a `-- migrate: no-transaction`
   `CREATE INDEX CONCURRENTLY` deadlocks with a second runner waiting for the advisory lock (the build waits for the
   waiter's statement, which waits for the build's lock); README and `migrate.py` warn about it. Fix when a large table
@@ -170,7 +168,8 @@ version); there is no "unlimited" value.
   and the `file` provider's report then); until then adjustments, the push and the download have no stack test
   (closing a month on a stack freezes it for good); a real billing provider (one adapter behind `BillingProvider`).
 - **Design review, 2026-11-19** (`docs/DESIGN_REVIEW_2026-11-19.md`), in its suggested order:
-  1. Now: an alert when housekeeping hasn't completed a run for a few hours (not only its pod down).
+  1. Now: done 2026-11-23 (item 5): `HousekeepingNotCompleting` (no run with every job done for 3 hours) and
+     `HousekeepingJobFailing` (a job failing 3 times in 3 hours), RUNBOOK "Housekeeping not completing".
   2. Before outside customers: a tenant-isolation test over every tenant-scoped repository method (row-level security
      later if wanted), and decide production's target so compose and kind stop being two copies.
   3. Before connectors or bulk import: pipeline fairness: more partitions, then a per-tenant in-flight cap at the

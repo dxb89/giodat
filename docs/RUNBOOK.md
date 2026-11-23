@@ -280,6 +280,18 @@ wrote it: the retry topics, `kafka/access.json`); for a real purge that's a purg
 the request and carries on. A `kind="file"` refusal is a deletion for something Postgres still holds live: never
 expected from the outbox, so investigate it as an attack.
 
+## Housekeeping not completing
+
+`HousekeepingNotCompleting`: no housekeeping run has finished with every job done for over 3 hours (it runs hourly);
+`HousekeepingJobFailing` names a job that failed 3 times in 3 hours. Its pod is up (else `WorkerDown`), but a job
+fails every run, or a run hangs. Each job runs on its own, so the others go on; what waits is what the failing one
+does (the usage rollup: billing's daily numbers; the billing close; the audit purge). Look at housekeeping's log for
+`housekeeping: <job> failed` and its traceback: a statement timeout (a backlog too big for one statement: batch it,
+STATUS "Housekeeping"), a dependency down (Postgres, storage), or a code bug. No log line at all for hours: the run
+hangs (a storage call without a timeout?): restart the pod (`kubectl -n giodat rollout restart deploy/worker-housekeeping`;
+compose: `docker compose restart worker-housekeeping`). Every job is idempotent and catches up on its next run: the
+usage rollup re-rolls yesterday, and a missed day bills no storage, never an estimate (ADR 62).
+
 ## Billing periods not reaching the provider
 
 `BillingPushBehind`: a closed period of a linked tenant has waited over a day (ADR 53). Housekeeping retries

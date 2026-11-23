@@ -303,8 +303,11 @@ class Housekeeper:
         for name, job in jobs.items():
             try:
                 done[name] = job()
-            except Exception:  # noqa: BLE001 - logged; the next run tries again
+            except Exception:  # noqa: BLE001 - logged and counted (HousekeepingJobFailing); the next run tries again
                 log.exception("housekeeping: %s failed", name)
+                metrics.HOUSEKEEPING_JOB_FAILED.inc(task=name)
+        if len(done) == len(jobs):   # billing depends on every day's run: HousekeepingNotCompleting watches this
+            metrics.HOUSEKEEPING_COMPLETED.set(self.clock())
         return done
 
     def abort_stale_multipart(self, now: float) -> int:

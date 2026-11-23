@@ -195,6 +195,10 @@ SCAN_REJECTED = Counter("giodat_scan_rejected_total", "Versions the scan stage r
 BILLING_UNPUSHED_OLDEST = Gauge("giodat_billing_unpushed_oldest_seconds",
                                 "Age of the oldest closed billing period of a linked tenant not yet pushed", [])
 BILLING_PUSH_FAILED = Counter("giodat_billing_push_failed_total", "Billing pushes the provider didn't take", [])
+HOUSEKEEPING_JOB_FAILED = Counter("giodat_housekeeping_job_failed_total",
+                                  "Housekeeping jobs that failed (`task`: Prometheus owns the label `job`)", ["task"])
+HOUSEKEEPING_COMPLETED = Gauge("giodat_housekeeping_last_completed_timestamp_seconds",
+                               "When housekeeping last finished a run with every job done (epoch seconds)", [])
 # a deletion or purge message Postgres doesn't back (nothing ended, nothing requested): forged, or a bug. Alerted on
 DELETIONS_REFUSED = Counter("giodat_deleter_refused_total", "Deletion/purge messages the deleter refused", ["kind"])
 

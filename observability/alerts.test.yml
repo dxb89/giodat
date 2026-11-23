@@ -209,6 +209,42 @@ tests:
             exp_annotations:
               summary: "A closed billing period of a linked tenant has waited over a day to reach the billing provider: provider down or refusing (giodat_billing_push_failed_total, housekeeping's logs), or BILLING_PROVIDER unset"
 
+  # housekeeping: runs that complete at 60m and 120m, then none (each later run has a job failing, or hangs)
+  - interval: 1m
+    input_series:
+      - series: 'giodat_housekeeping_last_completed_timestamp_seconds{instance="housekeeping:9100"}'
+        values: '0x59 3600x59 7200x300'
+      - series: 'giodat_housekeeping_last_completed_timestamp_seconds{instance="api:9100"}'
+        values: '0x420'
+    alert_rule_test:
+      - eval_time: 290m          # 7200 s + 3 h = 300m: not yet
+        alertname: HousekeepingNotCompleting
+        exp_alerts: []
+      - eval_time: 320m          # over 3 h since 300m, held for 15m
+        alertname: HousekeepingNotCompleting
+        exp_alerts:
+          - exp_labels: {severity: ticket}
+            exp_annotations:
+              summary: "Housekeeping hasn't finished a run with every job done for over 3 hours (a job failing every run: HousekeepingJobFailing names it; or a run that hangs): usage rollups and the billing close wait; RUNBOOK \"Housekeeping not completing\""
+
+  # a job failing every hourly run, another failing once
+  - interval: 1m
+    input_series:
+      - series: 'giodat_housekeeping_job_failed_total{instance="housekeeping:9100", task="usage_rows"}'
+        values: '0x59 1x59 2x59 3x59'
+      - series: 'giodat_housekeeping_job_failed_total{instance="housekeeping:9100", task="audit_purged"}'
+        values: '0x59 1x179'
+    alert_rule_test:
+      - eval_time: 150m          # twice so far
+        alertname: HousekeepingJobFailing
+        exp_alerts: []
+      - eval_time: 185m          # the third time: usage_rows only
+        alertname: HousekeepingJobFailing
+        exp_alerts:
+          - exp_labels: {severity: ticket, task: usage_rows}
+            exp_annotations:
+              summary: "Housekeeping's usage_rows failed 3 times in 3 hours (its log: \"housekeeping: usage_rows failed\"); the other jobs still run; RUNBOOK \"Housekeeping not completing\""
+
   # Postgres backups (kind: CNPG and its Barman Cloud plugin; compose has no such series, so nothing fires there)
   - interval: 1m
     input_series:

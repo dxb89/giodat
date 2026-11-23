@@ -167,6 +167,21 @@ groups:
         annotations:
           summary: "A closed billing period of a linked tenant has waited over a day to reach the billing provider: provider down or refusing (giodat_billing_push_failed_total, housekeeping's logs), or BILLING_PROVIDER unset"
 
+      # housekeeping runs hourly and billing's daily numbers depend on it (design review 2026-11-19, 5): its pod can
+      # be up (no WorkerDown) while a job fails every run or a run hangs. The gauge is set by housekeeping only (0
+      # elsewhere, and on its own until its first complete run after a start: `for` covers that)
+      - alert: HousekeepingNotCompleting
+        expr: time() - max(giodat_housekeeping_last_completed_timestamp_seconds) > 3 * 3600
+        for: 15m
+        labels: {severity: ticket}
+        annotations:
+          summary: "Housekeeping hasn't finished a run with every job done for over 3 hours (a job failing every run: HousekeepingJobFailing names it; or a run that hangs): usage rollups and the billing close wait; RUNBOOK \"Housekeeping not completing\""
+      - alert: HousekeepingJobFailing
+        expr: sum by (task) (increase(giodat_housekeeping_job_failed_total[3h])) >= 3
+        labels: {severity: ticket}
+        annotations:
+          summary: "Housekeeping's {{ $labels.task }} failed 3 times in 3 hours (its log: \"housekeeping: {{ $labels.task }} failed\"); the other jobs still run; RUNBOOK \"Housekeeping not completing\""
+
       # Postgres backups (kind: CNPG with the Barman Cloud plugin; compose has no such series). CNPG's own "last
       # available" doesn't follow the plugin's backups: the plugin's success time against CNPG's failure time
       - alert: PostgresBackupFailed

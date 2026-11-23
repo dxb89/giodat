@@ -283,3 +283,23 @@ def test_one_failing_housekeeping_job_does_not_skip_the_others(c):
     out = c.housekeeper.run_once()
     assert "audit_purged" not in out  # failed (logged), and the jobs after it still ran:
     assert {"usage_rows", "multipart_aborted"} <= set(out)
+
+
+def test_housekeeping_counts_a_failing_job_and_marks_only_a_complete_run(c):
+    # what HousekeepingJobFailing and HousekeepingNotCompleting watch (observability/alerts.yml)
+    from giodat import metrics
+    now = [1_800_000_000.0]
+    c.housekeeper.clock = lambda: now[0]
+    c.housekeeper.run_once()
+    assert metrics.HOUSEKEEPING_COMPLETED.value() == now[0]
+    failed = metrics.HOUSEKEEPING_JOB_FAILED.value(task="audit_purged")
+    purge = c.repo.purge_audit
+
+    def stuck(before):
+        raise TimeoutError("canceling statement due to statement timeout")
+    c.repo.purge_audit = stuck
+    now[0] += 3600
+    c.housekeeper.run_once()
+    assert metrics.HOUSEKEEPING_JOB_FAILED.value(task="audit_purged") == failed + 1
+    assert metrics.HOUSEKEEPING_COMPLETED.value() == now[0] - 3600   # not complete: the mark stays
+    c.repo.purge_audit = purge
