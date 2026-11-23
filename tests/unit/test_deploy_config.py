@@ -576,6 +576,13 @@ def test_every_image_and_ci_action_is_pinned():
             assert re.search(r":\d+\.\d+(\.\d+)?@sha256:[0-9a-f]{64}$", ref), f"{f.name}: {ref} is not pinned by digest"
     for name in ("openbao/openbao", "ghcr.io/cloudnative-pg/pgbouncer"):   # audit 2026-11-19, finding 3
         assert all("@sha256:" in r for _, r in refs if r.startswith(name)), name
+    # CI's service images, and the Makefile's tool images (make lock, make alerts-test): by version and digest
+    for f in (ROOT / ".github/workflows").glob("*.yml"):
+        for ref in re.findall(r"(?m)^\s*image:\s*([^\s#]+)", f.read_text()):
+            assert re.search(r":[\w.-]*\d+\.\d+[\w.-]*@sha256:[0-9a-f]{64}$", ref), f"{f.name}: {ref} is not pinned"
+    makefile = (ROOT / "Makefile").read_text()
+    tools = re.findall(r"(?m)^\w+_IMAGE\s*:=\s*(\S+)", makefile) + re.findall(r"--entrypoint promtool (\S+)", makefile)
+    assert len(tools) == 3 and all("@sha256:" in t for t in tools), tools
     for f in (ROOT / ".github/workflows").glob("*.yml"):
         for uses in re.findall(r"uses:\s*([^\s#]+)", f.read_text()):
             assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", uses), f"{f.name}: {uses} not pinned by SHA"
