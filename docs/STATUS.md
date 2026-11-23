@@ -405,9 +405,11 @@ version); there is no "unlimited" value.
      source it too: `k`, `kind_argo`). Two tests still check an order by text position (the probe waits for storage
      before it runs; the drill builds before the traffic): there the order is the behaviour, and a static test can
      only read it from the text; running the scripts is the real proof (the kind runs).
-  4. One table for the pipeline's stages (worth exploring): a stage is described in `domain.py` (`STAGE_INPUT`),
-     `config.py` (`stage_topics`), `finalizer.py` (`_stage_topics`), `bootstrap.py` (`stage()`), `__main__.py`
-     (the CLI's choices) and `kafka/access.json` + its tests.
+  4. Done 2026-11-23: one table, `Topics.consumers` (each consumer worker and the topic it reads), which the CLI's
+     choices, `bootstrap.stage()`, the retrier's targets (`Settings.stage_topics`) and the reconciler's re-sends (with
+     `domain.STAGE_INPUT`, the pipeline stages' input statuses) are taken from. `kafka/access.json` stays the Kafka
+     setup's own file; `test_each_consumer_worker_is_wired_launched_and_allowed_from_one_table` checks every copy
+     against the table, each worker's Kafka login included (it reads its own topic and no other).
   5. The last env reads into `Settings` (speculative, small): `OCR`, `ES_REFRESH` (`bootstrap.py`), `LOG_LEVEL`,
      `LOG_FORMAT`, `METRICS_PORT` (`__main__.py`); unchecked whether `test_docs.py` already sees them.
 - **Code audit, 2026-11-19 (`ponytail-audit`, for later; read, nothing run):**

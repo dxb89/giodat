@@ -34,6 +34,14 @@ class Topics:
     acl: str = "files.acl"
     dlq: str = "files.dlq"
 
+    @property
+    def consumers(self) -> dict[str, str]:
+        """Each consumer worker and the topic it reads: the one table the CLI's choices, the wiring
+        (bootstrap.stage), the retrier's targets (Settings.stage_topics) and the reconciler's re-sends
+        (with domain.STAGE_INPUT) are taken from."""
+        return {"finalizer": self.s3_events, "scan": self.uploaded, "extract": self.scanned,
+                "index": self.extracted, "deleter": self.deleted, "acl": self.acl}
+
 
 _UNITS = {"s": 1, "m": 60, "h": 3600}
 
@@ -409,9 +417,8 @@ class Settings:
 
     @property
     def stage_topics(self) -> frozenset[str]:
-        """Topics the retrier may send messages back to."""
-        t = self.topics
-        return frozenset({t.s3_events, t.uploaded, t.scanned, t.extracted, t.deleted, t.acl})
+        """Topics the retrier may send messages back to: the ones a consumer worker reads."""
+        return frozenset(self.topics.consumers.values())
 
     @classmethod
     def from_env(cls) -> "Settings":

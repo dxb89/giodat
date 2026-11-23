@@ -1076,3 +1076,27 @@ def test_a_sealed_openbao_stops_a_kind_script_instead_of_an_empty_token(tmp_path
     assert unsealed.returncode == 0 and unsealed.stdout == "s3cret"
     gave_up = _kind_lib(tmp_path, "kind_wait 'the thing' 2 0 false", "")
     assert gave_up.returncode != 0 and "the thing never came up" in gave_up.stderr
+
+
+def test_each_consumer_worker_is_wired_launched_and_allowed_from_one_table(settings, capsys):
+    # Topics.consumers is the one table (STATUS: architecture review 2026-11-19, 4): the CLI offers exactly its workers,
+    # the container wires each to its topic, the retrier may send to exactly those topics, the reconciler re-sends a
+    # stage's files to its worker's topic, and each worker's Kafka login may read its own topic and no other
+    import pytest
+
+    from giodat.__main__ import main
+    from giodat.bootstrap import Container
+    from giodat.domain import STAGE_INPUT
+    from giodat.finalizer import Reconciler
+    consumers = settings.topics.consumers
+    with pytest.raises(SystemExit):
+        main(["worker", "no-such-worker"])
+    offered = re.search(r"choose from (.*)\)", capsys.readouterr().err)
+    assert offered and set(re.findall(r"[\w-]+", offered.group(1))) == set(consumers)
+    c = Container(settings, memory=True)
+    assert {name: c.stage(name)[0] for name in consumers} == consumers
+    assert settings.stage_topics == frozenset(consumers.values())
+    assert Reconciler._stage_topics(c.reconciler) == {status: consumers[s] for s, status in STAGE_INPUT.items()}
+    for name, topic in consumers.items():
+        acls = KAFKA["users"][f"giodat-{name}"]
+        assert {a["name"] for a in acls if a["type"] == "topic" and "Read" in a["operations"]} == {topic}, name

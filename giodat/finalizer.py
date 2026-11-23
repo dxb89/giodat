@@ -12,7 +12,7 @@ from urllib.parse import unquote_plus
 
 from . import metrics
 from .config import Settings
-from .domain import STAGE_OF, FileRecord, FileStatus, ReasonCode, ValidationError, parse_object_key
+from .domain import STAGE_INPUT, STAGE_OF, FileRecord, FileStatus, ReasonCode, ValidationError, parse_object_key
 from .ending import end_version
 from .messages import stage_message, uploaded_message
 from .obs import log_fields
@@ -182,9 +182,9 @@ class Reconciler:
             self.repo.transition(rec.file_id, [status], status, version=rec.version, attempts=rec.attempts + 1)
 
     def _stage_topics(self) -> dict[FileStatus, str]:
-        t = self.s.topics
-        return {FileStatus.UPLOADED: t.uploaded, FileStatus.SCANNED: t.scanned,
-                FileStatus.EXTRACTED: t.extracted}
+        """Each pipeline stage's input status and the topic its worker reads (the re-send goes there)."""
+        consumers = self.s.topics.consumers
+        return {status: consumers[stage] for stage, status in STAGE_INPUT.items()}
 
     def run_once(self, limit: int = 500) -> dict[str, int]:
         counts = {"checked": 0, "finalized": 0, "expired": 0, "rejected": 0,

@@ -345,18 +345,17 @@ class Container:
 
     # ------------------------------------------------------------ stage table
     def stage(self, name: str):
-        """(topic, handler) for each consumer worker."""
-        t = self.settings.topics
-        table = {
-            "finalizer": (t.s3_events, lambda v: self.finalizer.handle_message(v)),
-            "scan": (t.uploaded, lambda v: self.scan_stage.handle(v)),
-            "extract": (t.scanned, lambda v: self.extract_stage.handle(v)),
-            "index": (t.extracted, lambda v: self.index_stage.handle(v)),
+        """(topic, handler) for each consumer worker (its topic: Topics.consumers)."""
+        handlers = {
+            "finalizer": lambda v: self.finalizer.handle_message(v),
+            "scan": lambda v: self.scan_stage.handle(v),
+            "extract": lambda v: self.extract_stage.handle(v),
+            "index": lambda v: self.index_stage.handle(v),
             # the deleter's topic carries purge jobs too (messages.purge_message)
-            "deleter": (t.deleted, lambda v: (self.admin.purge_step(v) if is_purge(v)
-                                              else self.index_stage.handle_deleted(v))),
-            "acl": (t.acl, lambda v: self.index_stage.handle_acl(v)),
+            "deleter": lambda v: (self.admin.purge_step(v) if is_purge(v) else self.index_stage.handle_deleted(v)),
+            "acl": lambda v: self.index_stage.handle_acl(v),
         }
-        if name not in table:
-            raise ValueError(f"unknown stage {name!r}; choose from {sorted(table)}")
-        return table[name]
+        topics = self.settings.topics.consumers
+        if name not in topics:
+            raise ValueError(f"unknown stage {name!r}; choose from {sorted(topics)}")
+        return topics[name], handlers[name]
