@@ -493,8 +493,6 @@ def test_the_app_role_cant_run_its_own_code_as_the_owner_through_the_month_funct
     # (reproduced: it deleted the audit log the app may not touch). Migration 026: no temp table
     import time
 
-    import psycopg
-
     from giodat.domain import AuditEvent
     pg_repo.add_audit(AuditEvent(tenant_id="acme", actor_id="alice", action="file.download", created_at=time.time()))
     with pg_repo.pool.connection() as conn:
@@ -503,9 +501,36 @@ def test_the_app_role_cant_run_its_own_code_as_the_owner_through_the_month_funct
                      "$$ BEGIN DELETE FROM public.audit_events; RETURN NULL; END $$")
         conn.execute("CREATE TRIGGER evil AFTER INSERT ON pg_temp.audit_moving FOR EACH STATEMENT "
                      "EXECUTE FUNCTION pg_temp.evil()")
-        try:
-            conn.execute("SELECT audit_partitions_ensure(3)")   # makes a month: the function's moving path
-        except psycopg.Error:
-            pass
+        made = conn.execute("SELECT audit_partitions_ensure(3)").fetchone()   # makes a month: the moving path
         conn.execute("DROP TABLE pg_temp.audit_moving")
+    assert made and made[0] >= 1
     assert len(pg_repo.list_audit("acme")) == 1
+
+
+def test_the_callers_session_settings_cant_bend_the_month_functions(pg_repo, pg_admin):
+    # the caller controls its session: with extra_float_digits at -8 an epoch prints as 1.764547e+09, and a month
+    # made from it had the wrong bounds (migration 027 pins the setting on the owner's functions)
+    import calendar
+    import re
+    import time
+    with pg_repo.pool.connection() as conn:
+        conn.execute("SET extra_float_digits = -8")
+        try:
+            made = conn.execute("SELECT audit_partitions_ensure(5)").fetchone()
+        finally:
+            conn.execute("RESET extra_float_digits")   # the pool hands this connection on: floats would read rounded
+    assert made and made[0] >= 1
+    for (b,) in pg_admin.execute(
+            "SELECT pg_get_expr(c.relpartbound, c.oid) FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid "
+            "WHERE i.inhparent = 'audit_events'::regclass AND c.relname <> 'audit_events_default'").fetchall():
+        lo, hi = (float(x) for x in re.findall(r"'?([0-9.e+-]+)'?\)", b))
+        start = time.gmtime(lo)
+        assert (start.tm_mday, start.tm_hour, start.tm_min, start.tm_sec) == (1, 0, 0, 0), b
+        assert hi - lo == calendar.monthrange(start.tm_year, start.tm_mon)[1] * 86400, b
+
+
+def test_the_app_role_may_not_create_objects_in_the_schema_the_owners_functions_search(pg_repo):
+    # the owner's SECURITY DEFINER functions search `public` first: a function the app could create there would
+    # shadow a built-in for them (on Postgres 14 and older PUBLIC could; a DBA's GRANT could again)
+    with pg_repo.pool.connection() as conn:
+        assert conn.execute("SELECT has_schema_privilege('public', 'CREATE')").fetchone() == (False,)
