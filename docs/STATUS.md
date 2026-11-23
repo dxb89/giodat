@@ -172,8 +172,8 @@ version); there is no "unlimited" value.
      `HousekeepingJobFailing` (a job failing 3 times in 3 hours), RUNBOOK "Housekeeping not completing".
   2. Before outside customers: the tenant-isolation test, done 2026-11-23 (`tests/unit/test_tenant_isolation.py`: every
      repository method taking a tenant or a list of ids, asked as another tenant, finds nothing; a new one fails until
-     it is checked; row-level security later if wanted). Left: decide production's target so compose and kind stop
-     being two copies (the user's decision).
+     it is checked; row-level security later if wanted). Production's target decided 2026-11-23: Kubernetes, kind's
+     manifests its base, compose shrinking to what kind can't do (ADR 63).
   3. Before connectors or bulk import: pipeline fairness: more partitions, then a per-tenant in-flight cap at the
      relay or a bulk lane.
   4. When load is planned: measure Postgres's ceiling on the read path (batched audit writes only if needed); search
@@ -197,8 +197,8 @@ version); there is no "unlimited" value.
   (`DEFAULT_ACTIONS_URL = self`). Compose-only meanwhile: CI's `e2e.yml`.
 - **Terraform on kind:** OpenBao's lab shortcuts (one unseal key on disk, the root token in use; production:
   auto-unseal and the IdP).
-- **Production deployment config** (target platform undecided: Kubernetes/Helm, ECS, …): practised on the kind lab,
-  not a production deployment. Still needed: manifests per service with the per-service credentials; the extract
+- **Production deployment config** (Kubernetes, ADR 63: an overlay on `deploy/k8s`, the provider undecided):
+  practised on the kind lab, not a production deployment. Still needed: production's overlay; the extract
   sandbox with no network and gVisor (`runsc`) or Firecracker; secrets from a secret store; the README "Production
   swaps" (JWKS/RS256 auth, S3 with bucket notifications instead of SeaweedFS + `adapter/`, CDN download domain,
   managed Kafka/Postgres/ES/Redis); `api-internal` + `operator-web` on an internal network only (invariant 11).

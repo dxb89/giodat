@@ -76,3 +76,4 @@ not on the days they were decided.
 | 60 | [Kafka and Elasticsearch on three nodes each: tried, measured, reverted](0060-kafka-and-elasticsearch-on-three-nodes-each-tried-measured.md) | 2026-11-18 | Reverted: kept as the record of the trial |
 | 61 | [The edge limits each address before the API does; no external load balancer on kind](0061-the-edge-limits-each-address-before-the-api-does-no.md) | 2026-11-18 | Accepted |
 | 62 | [Billed storage is never estimated upward](0062-billed-storage-never-estimated-upward.md) | 2026-11-22 | Accepted |
+| 63 | [Production runs on Kubernetes; kind's manifests are its base](0063-production-runs-on-kubernetes-kind-s-manifests-are-its.md) | 2026-11-23 | Accepted; not built yet (no production deployment exists) |
