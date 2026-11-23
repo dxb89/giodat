@@ -65,7 +65,7 @@ _LATEST = "v.version = f.next_version - 1"
 _VERSION_COLS = ("file_id", "version", "filename", "mime", "size", "sha256", "status", "idempotency_key",
                  "upload_id", "reason", "reason_code", "attempts", "uploaded_by", "comment", "created_at", "updated_at",
                  "expires_at")
-_UPDATABLE = FILE_UPDATABLE   # the ports' rule (invariant 9); also the allowlist for _q (security class 7)
+_UPDATABLE = FILE_UPDATABLE   # the port's contract; also the allowlist for _q (security class 7)
 
 _TENANT_COLS = ("tenant_id", "name", "plan", "quota_bytes", "rate_multiplier", "status",
                 "used_bytes", "keep_versions", "created_at", "updated_at", "billing_customer_id")

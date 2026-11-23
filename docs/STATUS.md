@@ -18,7 +18,7 @@ use" (OpenBao must be unsealed before any kind work). Postgres's primary is `gio
 machine is stopped (the user's choice; `docker update --restart=always gitea-runner-1 && docker start gitea-runner-1`
 undoes it); CI waits for the isolated runner VM (`deploy/ci-runner`), so pushed runs queue.
 
-**Last verified** (2026-11-23): unit + integration on memory and Postgres; on kind `make kind-e2e` 31, 13, 6, `make
+**Last verified** (2026-11-23): unit + integration on Postgres (ADR 65); on kind `make kind-e2e` 31, 13, 6, `make
 kind-load-probe` HELD, `make kind-rollout-check` 0 failed, `make kind-restore-drill` every row; on compose `make e2e`
 31, `make web-e2e` 13, `make admin-e2e` 6, also from a fresh Kafka volume (the setup made every topic with 12
 partitions). The stack tests need the machine's memory: with about 5 GB free the local model reads its weights from

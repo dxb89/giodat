@@ -1,7 +1,7 @@
 # 13. Test parity, migrations, locks, multipart cleanup
 
 - Date: 2026-11-01
-- Status: Accepted
+- Status: Accepted; its two-repository test suite replaced by ADR 65 (Postgres only)
 
 - **One suite, two repositories**: the `c` fixture is parametrised over MemoryRepo and
   PostgresRepo, so every service test checks both, instead of a separate repository-only contract

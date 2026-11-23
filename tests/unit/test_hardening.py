@@ -115,9 +115,8 @@ def test_create_requires_tenant_row(c):
         c.repo.create(FileRecord("a" * 32, "u", "ghost", "a.txt", "text/plain", 1, "a" * 64))
 
 
-def test_updates_refuse_fields_outside_the_ports_lists_on_both_repos(c):
-    # the quota counter moves only inside transition/delete (invariant 6): a memory-backed test must not pass with a
-    # call production refuses (invariant 9)
+def test_updates_refuse_fields_outside_the_ports_lists(c):
+    # the quota counter moves only inside transition/delete (invariant 6): no update may set it
     c.identity.resolve(ALICE)
     fid = upload(c, ALICE, "a.txt", b"counted bytes")["file_id"]
     used = c.repo.reserved_bytes("acme")
@@ -135,7 +134,7 @@ def test_updates_refuse_fields_outside_the_ports_lists_on_both_repos(c):
     assert not c.repo.update_tenant("acme") and not c.repo.update_account("alice")   # no fields: nothing to do
 
 
-def test_a_transition_without_updated_at_is_stamped_now_on_both_repos(c):
+def test_a_transition_without_updated_at_is_stamped_now(c):
     # stuck and age checks read updated_at; callers often pass only their own fields (finalizer: attempts)
     import time
     c.identity.resolve(ALICE)
@@ -147,7 +146,7 @@ def test_a_transition_without_updated_at_is_stamped_now_on_both_repos(c):
     assert c.repo.get(fid).updated_at >= before
 
 
-def test_statuses_and_emails_read_back_alike_on_both_repos(c):
+def test_statuses_read_back_as_enums_and_emails_are_unique_ignoring_case(c):
     # a status set by its value reads back as the enum; emails are unique per tenant ignoring case (the index is on
     # lower(email), every non-NULL value, the empty one too)
     from giodat.domain import Account, AccountStatus, Conflict, TenantStatus
@@ -178,12 +177,13 @@ def test_a_second_account_with_the_empty_email_is_still_created_without_it(c):
     assert c.repo.get_account("dana").email is None and c.repo.get_account("dora").email is None
 
 
-def test_an_unknown_status_changes_nothing_on_both_repos(c):
+def test_an_unknown_status_changes_nothing(c):
+    import psycopg
     c.identity.resolve(ALICE)
-    with pytest.raises(Exception):   # noqa: B017 - Postgres's CHECK violation, memory's ValueError: both refuse
+    with pytest.raises(psycopg.errors.CheckViolation):   # the whole UPDATE refused, the email with it
         c.repo.update_account("alice", email="new@acme.com", status="bogus")
     assert c.repo.get_account("alice").email == "alice@acme.com"
-    with pytest.raises(Exception):   # noqa: B017
+    with pytest.raises(psycopg.errors.CheckViolation):
         c.repo.update_tenant("acme", name="renamed", status="bogus")
     assert c.repo.get_tenant("acme").name != "renamed"
 

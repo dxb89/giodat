@@ -482,13 +482,13 @@ so an nvm-installed `npx` must be passed through:
 cd apps/web && sudo env "PATH=$PATH" npx playwright install-deps chromium
 ```
 
-**Both repository backends, one suite.** Every service test runs against the in-memory repository and the real Postgres adapter. The Postgres side uses a temporary database migrated with the real migration tool, found in this order:
+**Tests against Postgres** (ADR 65). Every repository and service test runs against the real Postgres adapter (the other external systems are memory doubles: storage, Kafka, Elasticsearch, ClamAV, Redis, the billing provider), on a temporary database migrated with the real migration tool, emptied for each test, found in this order:
 
 1. `TEST_DATABASE_URL`: an existing server; a fresh database is created and dropped.
 2. Local Postgres binaries: a throwaway cluster.
 3. `testcontainers` with Docker: a `postgres:16.15@sha256:f9a7b9ebf6f56201f949db745e47bc423c0f0f8294bafe991cc10bf74b029657` container.
 
-With none of them available, the Postgres variants are skipped. CI sets `GIODAT_REQUIRE_POSTGRES=1` so they can't be.
+With none of them available, the tests that need it are skipped. CI sets `GIODAT_REQUIRE_POSTGRES=1` so they can't be.
 
 **Browser tests** (`apps/web/e2e`, see its README) drive the web app through the whole stack. They cover upload → ready → search → download → ask → delete, rejections, malware, duplicates, retry and cancel, versions and conflicts, and sharing between two users. CI (`.github/workflows/e2e.yml`) runs both e2e suites on every PR, on a disposable runner VM (`deploy/ci-runner`), and keeps Playwright traces and videos of failures.
 

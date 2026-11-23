@@ -6,7 +6,7 @@
    a throwaway cluster in a temp dir, tuned for speed (no fsync).
 3. testcontainers + Docker: a postgres container (`_TESTCONTAINERS_IMAGE`, pinned).
 
-Without any of them the Postgres variants of the tests are skipped, unless
+Without any of them the tests that need Postgres are skipped, unless
 GIODAT_REQUIRE_POSTGRES=1 (CI), where that's an error.
 """
 from __future__ import annotations
@@ -121,7 +121,7 @@ APP_USER, APP_PASSWORD = "giodat_test_app", "test-app"
 @pytest.fixture(scope="session")
 def pg_app_dsn(pg_dsn):
     """`pg_dsn` as a login in giodat_app (migration 011), the role the services use:
-    a query the role isn't granted fails the shared suite, not production."""
+    a query the role isn't granted fails the tests, not production."""
     import psycopg
     with psycopg.connect(pg_dsn, autocommit=True) as admin:
         admin.execute(f"""DO $$ BEGIN

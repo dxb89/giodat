@@ -10,7 +10,7 @@ from .domain import Account, Adjustment, AuditEvent, ClosedPeriod, FileRecord, F
 if TYPE_CHECKING:  # config value type, annotations only
     from .config import RateLimit
 
-# The fields a repo update may set, one rule for every adapter (invariant 9): anything else is a ValueError, before
+# The fields a repo update may set, the repository's contract: anything else is a ValueError, before
 # the record is looked up. Counters and identity (used_bytes, status of a version, tenant_id, ...) move only through
 # their own methods: the quota counter only inside transition/delete (invariant 6).
 FILE_UPDATABLE = frozenset({"reason", "reason_code", "updated_at", "upload_id", "expires_at", "attempts"})

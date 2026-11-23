@@ -26,7 +26,7 @@ not on the days they were decided.
 | 10 | [Upload robustness fixes (from a code review)](0010-upload-robustness-fixes-from-a-code-review.md) | 2026-11-01 | Accepted; refreshes shared across instances by 38 (Redis); "middleware" is `proxy.ts` since Next 16 |
 | 11 | [Delayed retry topics instead of in-process backoff](0011-delayed-retry-topics-instead-of-in-process-backoff.md) | 2026-11-01 | Accepted |
 | 12 | [Ops hardening (readiness, facets, fan-out, metrics/docs, per-IP limits)](0012-ops-hardening-readiness-facets-fan-out-metrics-docs-per-ip.md) | 2026-11-01 | Accepted |
-| 13 | [Test parity, migrations, locks, multipart cleanup](0013-test-parity-migrations-locks-multipart-cleanup.md) | 2026-11-01 | Accepted |
+| 13 | [Test parity, migrations, locks, multipart cleanup](0013-test-parity-migrations-locks-multipart-cleanup.md) | 2026-11-01 | Accepted; its two-repository test suite replaced by ADR 65 (Postgres only) |
 | 14 | [Search pages and tenant routing](0014-search-pages-and-tenant-routing.md) | 2026-11-02 | Accepted |
 | 15 | [OCR inside the extraction sandbox](0015-ocr-inside-the-extraction-sandbox.md) | 2026-11-03 | Accepted; its open items done by 16 and 17 |
 | 16 | [Credentials per service](0016-credentials-per-service.md) | 2026-11-03 | Accepted; the role renamed by 27, the old one dropped by 29 |
