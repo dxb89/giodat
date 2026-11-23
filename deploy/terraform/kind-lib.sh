@@ -42,7 +42,7 @@ kind_edge_ca() {   # <file>: the lab CA that signed the edge's certificate (HTTP
 kind_warm_model() {   # the local model loaded and kept for 30 min, so the stack tests' asks don't wait for its load
   # (a cold model's first answer took 75-90 s, past web-e2e's 45 s: STATUS). From inside the API, with its own
   # settings: the key never leaves the pod. Not fatal: a model service down shows in the tests themselves
-  timeout 330 kubectl --context kind-lab -n giodat exec deploy/api -- python -c '
+  _km_out=$(timeout 330 kubectl --context kind-lab -n giodat exec -q deploy/api -- python -c '
 import json, os, ssl, sys, urllib.request
 if os.environ.get("LLM_BACKEND") != "ollama":
     raise SystemExit(0)
@@ -53,8 +53,10 @@ req = urllib.request.Request(os.environ["OLLAMA_URL"].rstrip("/") + "/api/chat",
                              {"content-type": "application/json", "authorization": "Bearer " + os.environ.get("OLLAMA_API_KEY", "")})
 try:
     urllib.request.urlopen(req, timeout=300, context=ctx).read()
-except Exception as exc:   # the class only: nothing of the request (its key) is printed
-    sys.exit(type(exc).__name__)' 2>&1 >/dev/null | tail -1 | sed 's/^/warming the model failed (the asks may be slow): /' >&2
+except Exception as exc:   # its class only: nothing of the request (its key) is printed
+    print(type(exc).__name__)
+    raise SystemExit(1)' 2>/dev/null) \
+    || echo "warming the model failed (the asks may be slow): ${_km_out:-no answer, or timed out}" >&2
 }
 
 kind_llm_timeout() {   # the APIs' own LLM budget (load-probe needs it; compose's comes from `docker compose exec`)

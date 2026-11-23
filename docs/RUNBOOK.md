@@ -177,7 +177,7 @@ oldest base backup is older than 7 days (then every point the retention promises
 holds the earlier points. Check, then delete (the backups store, `deploy/pgbackups`):
 
 ```sh
-echo "fs.ls /buckets/pg-backups/giodat-pg/giodat-pg-2/base" | docker exec -i giodat-pgbackups-pgbackups-1 weed shell
+echo "fs.ls /buckets/pg-backups/giodat-pg/<current generation>/base" | docker exec -i giodat-pgbackups-pgbackups-1 weed shell
 echo "fs.rm -r /buckets/pg-backups/giodat-pg/<old generation>" | docker exec -i giodat-pgbackups-pgbackups-1 weed shell
 ```
 
