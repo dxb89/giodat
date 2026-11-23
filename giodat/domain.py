@@ -269,12 +269,13 @@ class ReasonCode:
     EXPIRED = "expired"  # upload never completed
     CANCELED = "canceled"
     STUCK = "stuck"  # pipeline gave up after retries
+    RESTORE_FAILED = "restore_failed"  # copying the restored version's content failed
     PRUNED = "pruned"  # retention policy
     DELETED = "deleted"
 
     ALL = frozenset({MALWARE, TYPE_MISMATCH, SIZE_MISMATCH, CHECKSUM_MISMATCH, TOO_LARGE, ARCHIVE_REJECTED,
                      PART_SIZES, EXTRACTION_FAILED, TOO_MANY_PAGES, NO_TEXT, EXPIRED, CANCELED, STUCK,
-                     PRUNED, DELETED})
+                     RESTORE_FAILED, PRUNED, DELETED})
 
 
 class Role(str, Enum):

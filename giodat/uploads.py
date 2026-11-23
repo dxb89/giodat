@@ -494,8 +494,16 @@ class UploadService:
             mime=src.mime, size=src.size, sha256=src.sha256, uploaded_by=user.user_id,
             comment=f"restored from version {version}", created_at=now, updated_at=now,
             expires_at=now + self.s.pending_ttl_s))
-        self.store.copy(self.s.clean_bucket, src.object_key, self.s.clean_bucket, rec.object_key)
-        self.store.copy(self.s.clean_bucket, src.artifact_key, self.s.clean_bucket, rec.artifact_key)
+        try:
+            self.store.copy(self.s.clean_bucket, src.object_key, self.s.clean_bucket, rec.object_key)
+            self.store.copy(self.s.clean_bucket, src.artifact_key, self.s.clean_bucket, rec.artifact_key)
+        except Exception:
+            # not left pending with its bytes reserved until the pending TTL: ended now (its reservation
+            # released, whatever was copied deleted), and the caller sees the error
+            end_version(self.repo, self.s, rec, [FileStatus.PENDING], FileStatus.FAILED,
+                        reason="copying the restored content failed", reason_code=ReasonCode.RESTORE_FAILED,
+                        now=self.clock())
+            raise
         msg = stage_message(self.s.topics.extracted, file_id, rec.version)
         self.repo.transition(file_id, [FileStatus.PENDING], FileStatus.EXTRACTED, outbox=[msg],
                              version=rec.version, updated_at=self.clock())   # copied: its bytes exist from now

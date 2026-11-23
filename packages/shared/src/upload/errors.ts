@@ -15,6 +15,7 @@ export const REASON_MESSAGES: Record<string, string> = {
   expired: "The upload wasn't finished in time. Try again.",
   canceled: "Upload canceled.",
   stuck: "Processing failed after several attempts. Try uploading again.",
+  restore_failed: "Restoring this version failed. Try again.",
   pruned: "This old version was removed by your organisation's retention policy.",
   deleted: "This file was deleted.",
 };

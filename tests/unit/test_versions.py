@@ -215,6 +215,32 @@ def test_a_restore_is_billed_from_when_its_copy_finished(c):
     assert c.repo.list_usage(ALICE.tenant_id, day.isoformat(), day.isoformat())[0].storage_bytes == held
 
 
+def test_a_restore_whose_copy_fails_ends_failed_and_gives_its_bytes_back(c):
+    # a storage blip, or the source pruned between the check and the copy: the new version must not sit pending,
+    # its bytes reserved, until the pending TTL (a second click would reserve them again)
+    fid = setup_file(c)
+    put_version(c, ALICE, fid, V2)
+    drain(c)
+    held = c.repo.reserved_bytes(ALICE.tenant_id)
+    copy, calls = c.uploads.store.copy, []
+
+    def artifact_copy_fails(*args):
+        calls.append(args)
+        if len(calls) == 2:
+            raise ConnectionError("storage: 503")
+        copy(*args)
+    c.uploads.store.copy = artifact_copy_fails
+    with pytest.raises(ConnectionError):
+        c.uploads.restore(BOB, fid, 1)
+    failed = c.repo.get(fid, 3)
+    assert failed.status == FileStatus.FAILED and failed.reason_code == "restore_failed"
+    assert c.repo.reserved_bytes(ALICE.tenant_id) == held
+    deletions = [m for m in c.repo.fetch_outbox() if m.topic == c.settings.topics.deleted]
+    assert any(v["version"] == 3 for m in deletions for v in m.payload["versions"])   # what was copied goes
+    c.uploads.store.copy = copy
+    assert c.uploads.restore(BOB, fid, 1)["version"] == 4   # trying again works
+
+
 def test_delete_version_and_file(c):
     fid = setup_file(c)
     put_version(c, ALICE, fid, V2)

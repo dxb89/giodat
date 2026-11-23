@@ -135,10 +135,6 @@ version); there is no "unlimited" value.
   port-forward drops (ERR_CONNECTION_REFUSED, "Upload failed"). Seen several times on 2026-11-23 with ~5 GB free;
   passes once the model is warm and memory is free. Fix if it keeps happening: warm the model in `kind-e2e.sh` before
   the browser suites, or give web-e2e's ask a budget from the API's `LLM_TIMEOUT_S`.
-- **Code audit, 2026-11-19** (`ponytail-audit`; read, nothing run), left:
-  1. A restore whose copy fails (storage blip, source pruned after the `head`) leaves its new version pending with the
-     bytes reserved until `PENDING_TTL_S` (24 h); a second click reserves them again. Fix: end it (`FAILED`) on a copy
-     failure and re-raise; test with a failing `store.copy`.
 - **Housekeeping, reviewed 2026-11-21** (read, nothing run): its jobs run one after another (`Housekeeper.run_once`),
   on purpose: the usage rollup must finish before the billing close. Left:
   1. `expire_idempotency_keys` is one unbatched UPDATE (`postgres.py`): after a backlog (housekeeping down for days)
