@@ -18,11 +18,11 @@ use" (OpenBao must be unsealed before any kind work). Postgres's primary is `gio
 machine is stopped (the user's choice; `docker update --restart=always gitea-runner-1 && docker start gitea-runner-1`
 undoes it); CI waits for the isolated runner VM (`deploy/ci-runner`), so pushed runs queue.
 
-**Last verified** (2026-11-23, on kind): unit + integration on memory and Postgres, `make kind-e2e` 31, 13, 6, `make
-kind-load-probe` HELD, `make kind-rollout-check` 0 failed, `make kind-restore-drill` every row. Compose last
-2026-11-19 (`e2e.yml`'s steps by hand: API 31, web 13, admin 6). The stack tests need the machine's memory: with
-about 5 GB free the local model reads its weights from disk and an ask takes 70-90 s, past web-e2e's 45 s (Tasks:
-"kind-e2e and the model").
+**Last verified** (2026-11-23): unit + integration on memory and Postgres; on kind `make kind-e2e` 31, 13, 6, `make
+kind-load-probe` HELD, `make kind-rollout-check` 0 failed, `make kind-restore-drill` every row; on compose `make e2e`
+31, `make web-e2e` 13, `make admin-e2e` 6, also from a fresh Kafka volume (the setup made every topic with 12
+partitions). The stack tests need the machine's memory: with about 5 GB free the local model reads its weights from
+disk and an ask takes 70-90 s, past web-e2e's 45 s (Tasks: "kind-e2e and the model").
 
 ## Kind closer to production (2026-11-12 to 2026-11-18)
 
@@ -167,21 +167,15 @@ version); there is no "unlimited" value.
 - **Usage metering for billing** (ADR 53, 62): the first real close runs on 4 December (check kind's frozen November
   and the `file` provider's report then); until then adjustments, the push and the download have no stack test
   (closing a month on a stack freezes it for good); a real billing provider (one adapter behind `BillingProvider`).
-- **Design review, 2026-11-19** (`docs/DESIGN_REVIEW_2026-11-19.md`), in its suggested order:
-  1. Now: done 2026-11-23 (item 5): `HousekeepingNotCompleting` (no run with every job done for 3 hours) and
-     `HousekeepingJobFailing` (a job failing 3 times in 3 hours), RUNBOOK "Housekeeping not completing".
-  2. Before outside customers: the tenant-isolation test, done 2026-11-23 (`tests/unit/test_tenant_isolation.py`: every
-     repository method taking a tenant or a list of ids, asked as another tenant, finds nothing; a new one fails until
-     it is checked; row-level security later if wanted). Production's target decided 2026-11-23: Kubernetes, kind's
-     manifests its base, compose shrinking to what kind can't do (ADR 63).
-  3. Before connectors or bulk import: pipeline fairness. More partitions done 2026-11-23 (12 a topic, from
-     `kafka/access.json`, compose and kind alike): the ceiling a stage's workers can scale to; with one worker per
-     stage (today) a stage still handles one file at a time, and a bulk upload still spreads over every partition,
-     so fairness itself comes with the next step. Left, the user's choice to wait for connectors: scale the stages'
-     workers, and a per-tenant in-flight cap at the relay or a bulk lane.
-  4. When load is planned: measure Postgres's ceiling on the read path (batched audit writes only if needed); search
+- **Design review, 2026-11-19** (`docs/DESIGN_REVIEW_2026-11-19.md`; its "now" and "before outside customers" steps
+  done 2026-11-23: the housekeeping alerts, the tenant-isolation test, ADR 63), left, each waiting for its trigger:
+  1. Before connectors or bulk import (fairness): 12 partitions a topic since 2026-11-23, the ceiling a stage's
+     workers can scale to; with one worker per stage a stage still handles one file at a time and a bulk upload
+     spreads over every partition. Next: scale the stages' workers, and a per-tenant in-flight cap at the relay or a
+     bulk lane.
+  2. When load is planned: measure Postgres's ceiling on the read path (batched audit writes only if needed); search
      quality alongside, once real documents exist.
-  Smaller: encryption at rest and per-tenant keys, tenant export.
+  3. Smaller: encryption at rest and per-tenant keys; tenant export; row-level security behind the isolation test.
 - **Search quality:** `make search-eval` (12 docs EN/DE, 22 queries). Baseline 2026-11-03 (kind the same), hit@1
   keyword 55% / vector 86% / hybrid 82%; cross-lingual 0 / 50 / 50%. Hybrid trails vector alone (RRF gives a wrong
   keyword match equal weight), and "Wie viele Urlaubstage habe ich?" misses the English leave policy in every mode.
