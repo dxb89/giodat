@@ -305,7 +305,8 @@ usage rollup re-rolls yesterday, and a missed day bills no storage, never an est
 ## A periodic job failing
 
 `PeriodicJobFailing` (pages): the relay or the reconciler is up (else `WorkerDown`) but no run has finished for over
-10 minutes (`giodat_periodic_last_success_timestamp_seconds{task}`): every run raises. The relay: nothing leaves the
+10 minutes (`giodat_periodic_last_success_timestamp_seconds{task}`): every run raises, or one hangs (no log line
+for minutes: restart the pod). The relay: nothing leaves the
 outbox (`OutboxBacklog` follows), so no stage gets new work. The reconciler: stalled files aren't retried or failed,
 and the stall alerts it feeds go quiet. Read the job's log for `<task> failed` and its traceback (kind: `kubectl -n
 giodat logs deploy/worker-relay` or `deploy/worker-reconciler`; compose: `docker compose logs worker-relay`): Postgres

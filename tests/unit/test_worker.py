@@ -358,8 +358,8 @@ def test_a_periodic_job_exports_its_last_success_and_a_failing_run_leaves_it_beh
     # a job that is up but fails every run must show (CLAUDE.md, Conventions: Metrics): the series exists from the
     # start (an alert needs a first sample) and moves only on a run that succeeded
     from giodat import metrics
-    now = iter([100.0, 160.0, 220.0])
-    outcomes = iter([None, RuntimeError("down"), {"ok": 1}])
+    now = iter([100.0, 160.0])
+    outcomes = iter([RuntimeError("down"), {"ok": 1}, RuntimeError("down")])
 
     def job():
         o = next(outcomes)
@@ -370,7 +370,7 @@ def test_a_periodic_job_exports_its_last_success_and_a_failing_run_leaves_it_beh
     runner = PeriodicRunner("reconciler", job, 0, clock=lambda: next(now),
                             sleep=lambda s: seen.append(metrics.PERIODIC_LAST_SUCCESS.value(task="reconciler")))
     runner.run(iterations=3)
-    assert seen == [160.0, 160.0, 220.0]   # started at 100; ok, failed (unchanged), ok
+    assert seen == [100.0, 160.0, 160.0]   # the start's sample through a failed run; ok at 160; failed: unchanged
 
 
 def test_the_process_settings_come_from_the_environment_like_every_other(monkeypatch):
