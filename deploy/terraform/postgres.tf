@@ -62,7 +62,7 @@ resource "helm_release" "postgres" {
     version          = { postgresql = "16" }
     cluster = {
       instances             = 2                                      # primary + replica: failover to practise
-      imageName             = "ghcr.io/cloudnative-pg/postgresql:16" # compose's major version; loaded into kind
+      imageName             = "ghcr.io/cloudnative-pg/postgresql:16.15@sha256:34cd4159d07b3410a1b29da35072e2e927a0905e717a61afa3814624a2e8859a" # compose's version
       storage               = { size = "2Gi" }
       enableSuperuserAccess = true # migrate runs as the owner, as in compose (it creates giodat_app: migration 011)
       superuserSecret       = "postgres-superuser"

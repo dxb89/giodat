@@ -12,9 +12,9 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "Images in Terraform strings (a chart's values or a CRD's spec): no built-in manager sees them",
+      "description": "Images in Terraform strings (a chart's values, a CRD's spec: image or imageName): no built-in manager sees them",
       "fileMatch": ["^deploy/terraform/.+\\.tf$"],
-      "matchStrings": ["image\\s*=\\s*\"(?<depName>[^\":@]+):(?<currentValue>[^\"@]+)@(?<currentDigest>sha256:[0-9a-f]{64})\""],
+      "matchStrings": ["image(?:Name)?\\s*=\\s*\"(?<depName>[^\":@]+):(?<currentValue>[^\"@]+)@(?<currentDigest>sha256:[0-9a-f]{64})\""],
       "datasourceTemplate": "docker"
     }
   ],
