@@ -215,16 +215,12 @@ Latest first; the findings of earlier audits are fixed (their commits named in g
   no secret; five false positives listed with their reasons in `.gitleaksignore`. Not scanned: files never committed.
   Before publishing (not done): no LICENSE yet; never a self-hosted runner on a public repo.
 - **2026-11-19, full audit** (all 17 classes, the design pass, `6d24748`, the kind lab checked live): no high or
-  medium findings; three low, **open, to fix later** (the user's call):
-  1. (anyone, class 17) Requests refused at the edge are invisible: nothing scrapes Traefik, so a flood the edge stops
-     (429 per address, 503 in-flight) raises no alert; `IpGuardCutOff` sees only the API's guard. Fix: the Traefik
-     chart's Prometheus metrics + ServiceMonitor, an `EdgeRefusingRequests` alert with a rule test.
-  2. (retention, class 9) Old Postgres backup generations never expire: CNPG's 7-day retention prunes only the current
-     serverName; generation 1 (`giodat-pg`, 109 MB) is still in `pg-backups`, so the terraform README's "restorable for
-     the retention (7 days)" is false for older generations. Fix: a RUNBOOK step and the README corrected; deleting
-     generation 1 needs the user's OK.
-  3. (a compromised upstream, class 14) `openbao/openbao:2.7.2` and `ghcr.io/cloudnative-pg/pgbouncer:1.25.1` (in a
-     Terraform string, unseen by Renovate) pinned by version only. Fix: digests, and a Renovate regex manager.
+  medium findings; three low: 1 (the edge's refusals unalerted: Traefik scraped, `EdgeRefusingRequests`) and 3
+  (`openbao` and `pgbouncer` by digest, Renovate's regex manager for Terraform strings) fixed 2026-11-23; left:
+  2. (retention, class 9) Old Postgres backup generations never expire (CNPG prunes only the current one): the
+     RUNBOOK step and the README's correction done 2026-11-23. Left: delete generation 1 (`giodat-pg`, the user's
+     OK given) on or after 2026-11-25 14:40, when generation 2's oldest base backup (2026-11-18 14:40) passes the
+     7-day retention; deleting it sooner shortens the restorable window.
   Noted, not a finding: the operator console's CSV export is a GET that writes an audit row.
 - **2026-11-11, full audit** (`3165a79`): seven findings (two medium: the deleter trusting a message's content, ADR 49;
   compose publishing every port), all fixed 2026-11-12.

@@ -171,7 +171,17 @@ YAML
 `giodat-pg-<n>`; generation 1, until 2026-11-18, was plain `giodat-pg`). After a restore, or after building the
 cluster fresh, bump it before the new cluster archives: Barman refuses to write into another cluster's history
 ("Expected empty archive" in the backup sidecar's log, `PostgresWalArchivingFailing` fires). The older generations
-stay in the store, restorable by their names.
+stay in the store, restorable by their names, and CNPG's retention (7 days) never prunes them: it prunes only the
+current serverName. **Delete an old generation** once the current one alone covers the retention, that is once its
+oldest base backup is older than 7 days (then every point the retention promises is in it); until then the old one
+holds the earlier points. Check, then delete (the backups store, `deploy/pgbackups`):
+
+```sh
+echo "fs.ls /buckets/pg-backups/giodat-pg/giodat-pg-2/base" | docker exec -i giodat-pgbackups-pgbackups-1 weed shell
+echo "fs.rm -r /buckets/pg-backups/giodat-pg/<old generation>" | docker exec -i giodat-pgbackups-pgbackups-1 weed shell
+```
+
+Deleted data in an old generation stays restorable until then (security class 9).
 
 A base backup can only be restored if every WAL segment from its start was archived: "WAL file ... does not exist"
 means it began before archiving worked (on the lab, the first segments after enabling backups were lost while the

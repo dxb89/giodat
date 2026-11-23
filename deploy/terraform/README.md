@@ -99,7 +99,8 @@ recovered in 41 s with every count equal and a row written after the base backup
 2026-11-11: archiving through its sidecar, a base backup through it, and the drill restored from it, every count equal.
 cert-manager's images couldn't be exported from this Docker for one platform: the kind nodes pulled them
 (`docker exec <node> crictl pull ...`). **Deleted data outlives its delete in the backups:** a deleted file's rows, a purged user's records stay
-restorable for the retention (7 days) through the base backups and the WAL (security class 9); a restore brings them
+restorable for the retention (7 days) through the base backups and the WAL (security class 9), and in an older
+cluster generation until it is deleted by hand (CNPG prunes only the current one: RUNBOOK "Postgres lost"); a restore brings them
 back as records whose bytes are gone (RUNBOOK). Shorten the retention if that window is too long. The measurements above
 were with `postgres` selecting the primary's pod directly (headless: clients could get its old IP from DNS for a
 while); it's a name for `giodat-pg-rw` since: the same crash, the API ready after 28 s (32 s before). CNPG's owner role `search` (its password in `giodat-pg-app`) is set
