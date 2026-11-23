@@ -303,3 +303,22 @@ def test_housekeeping_counts_a_failing_job_and_marks_only_a_complete_run(c):
     assert metrics.HOUSEKEEPING_JOB_FAILED.value(task="audit_purged") == failed + 1
     assert metrics.HOUSEKEEPING_COMPLETED.value() == now[0] - 3600   # not complete: the mark stays
     c.repo.purge_audit = purge
+
+
+def test_a_restarted_housekeeping_exports_its_start_and_every_jobs_counter_at_its_first_run(c):
+    # a series exists only once it has a value: a restart followed by runs that never complete (here a job failing from
+    # the first) must still leave the alerts something to fire on (observability/alerts.yml)
+    from giodat import metrics
+    from giodat.finalizer import Housekeeper
+    start = 1_900_000_000.0
+    hk = Housekeeper(c.settings, c.repo, clock=lambda: start, usage=c.usage, store=c.store, billing=c.billing)
+
+    def stuck(before):
+        raise TimeoutError("canceling statement due to statement timeout")
+    purge, c.repo.purge_audit = c.repo.purge_audit, stuck
+    out = hk.run_once()
+    c.repo.purge_audit = purge
+    assert "audit_purged" not in out
+    assert metrics.HOUSEKEEPING_COMPLETED.value() == start            # the clock runs from the start
+    lines = "\n".join(metrics.HOUSEKEEPING_JOB_FAILED.render())
+    assert all(f'task="{job}"' in lines for job in ("usage_rows", "billing_closed", "multipart_aborted"))

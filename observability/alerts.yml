@@ -168,8 +168,8 @@ groups:
           summary: "A closed billing period of a linked tenant has waited over a day to reach the billing provider: provider down or refusing (giodat_billing_push_failed_total, housekeeping's logs), or BILLING_PROVIDER unset"
 
       # housekeeping runs hourly and billing's daily numbers depend on it (design review 2026-11-19, 5): its pod can
-      # be up (no WorkerDown) while a job fails every run or a run hangs. The gauge is set by housekeeping only (0
-      # elsewhere, and on its own until its first complete run after a start: `for` covers that)
+      # be up (no WorkerDown) while a job fails every run or a run hangs. Housekeeping alone exports these: the gauge
+      # from its start (its first run), the counters at 0 for every job from then (increase() needs a first sample)
       - alert: HousekeepingNotCompleting
         expr: time() - max(giodat_housekeeping_last_completed_timestamp_seconds) > 3 * 3600
         for: 15m

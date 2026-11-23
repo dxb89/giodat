@@ -209,13 +209,12 @@ tests:
             exp_annotations:
               summary: "A closed billing period of a linked tenant has waited over a day to reach the billing provider: provider down or refusing (giodat_billing_push_failed_total, housekeeping's logs), or BILLING_PROVIDER unset"
 
-  # housekeeping: runs that complete at 60m and 120m, then none (each later run has a job failing, or hangs)
+  # housekeeping: started at 0, runs that complete at 60m and 120m, then none (each later run has a job failing, or
+  # hangs). Only housekeeping exports the gauge
   - interval: 1m
     input_series:
       - series: 'giodat_housekeeping_last_completed_timestamp_seconds{instance="housekeeping:9100"}'
         values: '0x59 3600x59 7200x300'
-      - series: 'giodat_housekeeping_last_completed_timestamp_seconds{instance="api:9100"}'
-        values: '0x420'
     alert_rule_test:
       - eval_time: 290m          # 7200 s + 3 h = 300m: not yet
         alertname: HousekeepingNotCompleting
@@ -227,7 +226,26 @@ tests:
             exp_annotations:
               summary: "Housekeeping hasn't finished a run with every job done for over 3 hours (a job failing every run: HousekeepingJobFailing names it; or a run that hangs): usage rollups and the billing close wait; RUNBOOK \"Housekeeping not completing\""
 
-  # a job failing every hourly run, another failing once
+  # restarted at 180m (a new pod: a new series, the old one gone) and no run completes after: the clock runs from the
+  # start (3 h after 180m is 360m)
+  - interval: 1m
+    input_series:
+      - series: 'giodat_housekeeping_last_completed_timestamp_seconds{pod="worker-housekeeping-a"}'
+        values: '0x59 3600x59 7200x59'
+      - series: 'giodat_housekeeping_last_completed_timestamp_seconds{pod="worker-housekeeping-b"}'
+        values: '_x180 10800x300'
+    alert_rule_test:
+      - eval_time: 350m
+        alertname: HousekeepingNotCompleting
+        exp_alerts: []
+      - eval_time: 380m
+        alertname: HousekeepingNotCompleting
+        exp_alerts:
+          - exp_labels: {severity: ticket}
+            exp_annotations:
+              summary: "Housekeeping hasn't finished a run with every job done for over 3 hours (a job failing every run: HousekeepingJobFailing names it; or a run that hangs): usage rollups and the billing close wait; RUNBOOK \"Housekeeping not completing\""
+
+  # a job failing every hourly run, another failing once; the counters exist at 0 from the start
   - interval: 1m
     input_series:
       - series: 'giodat_housekeeping_job_failed_total{instance="housekeeping:9100", task="usage_rows"}'

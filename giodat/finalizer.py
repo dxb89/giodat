@@ -281,6 +281,7 @@ class Housekeeper:
         self.usage = usage
         self.store = store
         self.billing = billing
+        self._exported = False
 
     def run_once(self) -> dict[str, int]:
         """Each job on its own: one failing (a timeout, storage down) must not skip the rest,
@@ -299,6 +300,13 @@ class Housekeeper:
             "billing_purged": lambda: self.billing.purge_old() if self.billing is not None else 0,
             "multipart_aborted": lambda: self.abort_stale_multipart(now),
         }
+        if not self._exported:
+            # a series exists only once it has a value: without these, a restart followed by runs that never complete
+            # (or a job failing from the first) would leave both alerts nothing to fire on (the clock starts here)
+            metrics.HOUSEKEEPING_COMPLETED.set(now)
+            for name in jobs:
+                metrics.HOUSEKEEPING_JOB_FAILED.inc(0, task=name)
+            self._exported = True
         done = {}
         for name, job in jobs.items():
             try:
