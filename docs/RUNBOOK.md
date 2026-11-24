@@ -110,8 +110,8 @@ Strimzi can't add controllers to a static quorum. With the pipeline idle (no uns
 pipeline status), pause the operator (`kubectl -n giodat annotate kafka giodat strimzi.io/pause-reconciliation=true`),
 delete the node pool and its volumes, remove the annotation, and apply the chart again (unchanged files don't
 trigger an upgrade: bump its version in `Chart.yaml`). The Kafka resource keeps the cluster id and certificates; the
-operators recreate topics, users and ACLs (the anonymous-acl hook on the chart's upgrade). Consumers start from `earliest`, so nothing published
-after the re-form is skipped.
+operators recreate topics, users and ACLs (the anonymous-acl hook on the chart's upgrade). Consumers start from
+`earliest`, so nothing published after the re-form is skipped.
 
 ## Kind: reading a pod's logs after it's gone
 

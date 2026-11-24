@@ -95,7 +95,7 @@ def _from_docker():
         return None
 
     def gen():
-        try:  # the client asks the daemon on construction, the container starts on entry
+        try:  # both ask the daemon: the client when it's made, start() when it runs the container
             pg = PostgresContainer(_TESTCONTAINERS_IMAGE, driver=None).start()
         except DockerException as e:
             unavailable(f"Docker: {e}")

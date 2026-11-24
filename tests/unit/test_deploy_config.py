@@ -63,6 +63,11 @@ def on_kind(*kinds: str) -> list[dict]:
     return [d for d in docs if not kinds or d["kind"] in kinds]
 
 
+def kind_object(kind: str, name: str) -> dict:
+    (d,) = [d for d in on_kind(kind) if d["metadata"]["name"] == name]
+    return d
+
+
 def test_a_docker_daemon_that_does_not_answer_is_reported_as_text(monkeypatch, tmp_path):
     if not shutil.which("docker"):
         pytest.skip("no docker client")
@@ -70,11 +75,6 @@ def test_a_docker_daemon_that_does_not_answer_is_reported_as_text(monkeypatch, t
     docs, problem, broken = _render_kind.__wrapped__()
     assert (docs, broken) == ((), False)
     assert problem.startswith("no Docker: ") and "b'" not in problem and "\\n" not in problem
-
-
-def kind_object(kind: str, name: str) -> dict:
-    (d,) = [d for d in on_kind(kind) if d["metadata"]["name"] == name]
-    return d
 
 
 WORKLOADS = ("Deployment", "StatefulSet", "Job", "CronJob")
@@ -1217,11 +1217,9 @@ def test_every_local_chart_is_applied_when_its_files_change():
     """The helm provider upgrades a release when its chart's version or its values change, not its files: each local
     chart's files are hashed into its release's values (main.tf's chart_files), so a template change is applied."""
     charts = {p.name for p in (ROOT / "deploy/terraform/charts").iterdir() if p.is_dir()}
-    main = (ROOT / "deploy/terraform/main.tf").read_text()
-    hashed = re.search(r'chart_files = \{ for c in \[([^\]]*)\]', main)
-    assert hashed and set(re.findall(r'"([^"]+)"', hashed.group(1))) == charts
-    releases = re.findall(r'resource "helm_release" "\w+" \{(.*?)\n\}',
-                          " ".join(p.read_text() for p in sorted((ROOT / "deploy/terraform").glob("*.tf"))), re.S)
+    assert 'fileset("${path.module}/charts", "*/Chart.yaml")' in (ROOT / "deploy/terraform/main.tf").read_text()
+    tf = "\n".join(p.read_text() for p in sorted((ROOT / "deploy/terraform").glob("*.tf")))
+    releases = re.findall(r'resource "helm_release" "\w+" \{(.*?)\n\}', re.sub(r"#.*", "", tf), re.S)
     used = {}
     for body in releases:
         chart = re.search(r'chart\s*=\s*"\$\{path\.module\}/charts/([^"]+)"', body)
