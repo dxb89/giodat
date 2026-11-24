@@ -17,6 +17,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
+from . import artifacts
 from .config import Settings
 from .pipeline import chunk_documents
 from .ports import Embedder, FileRepo, IndexAdmin, ObjectStore, SearchIndex
@@ -61,11 +62,12 @@ class Reindexer:
         after: Optional[str] = None
         while recs := self.repo.list_indexed(after, self.page):
             for rec in recs:
-                if self.store.head(self.s.clean_bucket, rec.artifact_key) is None:
+                data = artifacts.read(self.store, self.s, rec)
+                if data is None:
                     log.warning("file %s v%s: artifact missing, not indexed", rec.file_id, rec.version)
                     out.missing_artifacts.append(rec.file_id)
                     continue
-                artifact = json.loads(self.store.get_bytes(self.s.clean_bucket, rec.artifact_key))
+                artifact = json.loads(data)
                 docs = chunk_documents(rec, artifact["chunks"], self.embedder)
                 self.target.bulk_index(docs)
                 out.files += 1

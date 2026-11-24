@@ -368,7 +368,7 @@ class OrphanSweep:
         report: dict = {"orphans": [], "deleted": 0, "unrecognised": 0, "recent": 0, "scanned": 0}
         deleted_in: dict[str, int] = {}
         try:
-            for bucket in (self.s.untrusted_bucket, self.s.clean_bucket):
+            for bucket in (self.s.untrusted_bucket, self.s.clean_bucket, self.s.artifacts_bucket):
                 self._sweep(bucket, cutoff, delete, report, deleted_in)
         finally:   # a tenant's bytes deleted by an operator go on its record, even when the run fails midway
             for tenant_id, count in sorted(deleted_in.items()):

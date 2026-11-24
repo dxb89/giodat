@@ -15,7 +15,7 @@ import time
 from dataclasses import replace
 from typing import TYPE_CHECKING, Callable, Optional
 
-from . import metrics
+from . import artifacts, metrics
 from .access import file_access, require_file
 from .config import Settings
 from .domain import (
@@ -484,7 +484,7 @@ class UploadService:
         if src.is_current:
             raise Conflict(f"version {version} is already current")
         if (self.store.head(self.s.clean_bucket, src.object_key) is None
-                or self.store.head(self.s.clean_bucket, src.artifact_key) is None):
+                or artifacts.where(self.store, self.s, src) is None):
             raise Conflict(f"version {version} content is no longer available")
 
         self._precheck_quota(src.tenant_id, src.size)
@@ -496,7 +496,8 @@ class UploadService:
             expires_at=now + self.s.pending_ttl_s))
         try:
             self.store.copy(self.s.clean_bucket, src.object_key, self.s.clean_bucket, rec.object_key)
-            self.store.copy(self.s.clean_bucket, src.artifact_key, self.s.clean_bucket, rec.artifact_key)
+            if not artifacts.copy(self.store, self.s, src, rec):
+                raise LookupError("the source's artifact is gone")
         except Exception as exc:
             # not left pending with its bytes reserved until the pending TTL: ended now (its reservation
             # released, whatever was copied deleted), and the caller sees the error
@@ -504,7 +505,7 @@ class UploadService:
                         reason="copying the restored content failed", reason_code=ReasonCode.RESTORE_FAILED,
                         now=self.clock())
             if (self.store.head(self.s.clean_bucket, src.object_key) is None
-                    or self.store.head(self.s.clean_bucket, src.artifact_key) is None):   # pruned meanwhile
+                    or artifacts.where(self.store, self.s, src) is None):   # pruned meanwhile
                 raise Conflict(f"version {version} content is no longer available") from exc
             raise
         msg = stage_message(self.s.topics.extracted, file_id, rec.version)

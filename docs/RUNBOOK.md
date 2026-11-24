@@ -469,7 +469,8 @@ failed: replaying its message is a no-op.
 ## Orphaned storage objects
 
 After a Postgres restore, or a lost deletion message, objects no live version backs stay in storage. The sweep lists
-the untrusted and clean buckets (the quarantine expires by itself) and reports every object whose version isn't live
+the untrusted, clean and artifacts buckets (the quarantine expires by itself) and reports every object whose version
+isn't live
 (missing, or ended), and its artifact:
 
 ```

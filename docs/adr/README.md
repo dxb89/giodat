@@ -83,3 +83,4 @@ not on the days they were decided.
 | 67 | [The schema owner is not a superuser](0067-the-schema-owner-is-not-a-superuser.md) | 2026-11-24 | Accepted |
 | 68 | [Sharing, admin and billing changes commit with their audit event](0068-sharing-and-admin-changes-commit-with-their-audit-event.md) | 2026-11-24 | Accepted |
 | 69 | [Migrations wait seconds for a busy table, and the upgrade drill writes](0069-migrations-wait-seconds-for-a-table-and-the-drill-writes.md) | 2026-11-24 | Accepted |
+| 70 | [Artifacts move to their own bucket, in three releases](0070-artifacts-move-to-their-own-bucket.md) | 2026-11-24 | Accepted; step 1 of 3 done |

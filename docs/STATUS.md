@@ -144,10 +144,16 @@ version); there is no "unlimited" value.
   keyword 55% / vector 86% / hybrid 82%; cross-lingual 0 / 50 / 50%. Hybrid trails vector alone (RRF gives a wrong
   keyword match equal weight), and "Wie viele Urlaubstage habe ich?" misses the English leave policy in every mode.
   Grow the corpus with real documents before tuning fusion weights.
-- **Artifacts in their own bucket** (parked behind the no-network sandbox): the extract worker's storage key can write
-  all of `uploads-clean`, so a worker compromise could replace a scanned file that others download. With an
-  `uploads-artifacts` bucket it would only read clean files. Touches the API's dedupe copy, index, deleter and existing
-  artifacts (move, or read both during a transition).
+- **Artifacts in their own bucket** (ADR 70; step 1 of 3 done 2026-11-24): the extract worker's storage key can still
+  write all of `uploads-clean`, so a worker compromise could replace a scanned file that others download. Step 1
+  (expand) writes artifacts to `uploads-artifacts` and the clean bucket and reads the new one first. Next, each once the
+  previous step is released (pushed to `main` and deployed everywhere):
+  2. write only to `uploads-artifacts` (`giodat/artifacts.py`'s `write` and `copy`), take `Write:uploads-clean` from
+     the `extract` identity (`seaweedfs/s3.json`, its `test_deploy_config.py` assertion), and move the old artifacts
+     over (a one-off tool: copy each `artifacts/` object of the clean bucket that the artifacts bucket lacks, then
+     delete it from the clean one);
+  3. (contract) once that ran everywhere: drop the clean bucket from `artifacts.py`'s reads and deletes, and
+     `Read:uploads-clean` from the `index` identity.
 - **Security follow-ups from the 2026-11-11 audit:** Renovate is configured but no bot runs it on the local Gitea, so
   nothing proposes updates. The admin consoles' CSP (`form-action 'self'`) hasn't been run against SSO: a no-JS form
   POST redirecting to the IdP would be blocked. Exact-version images without a digest (TEI, Jaeger, Elasticsearch, the

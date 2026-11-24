@@ -138,7 +138,8 @@ def test_a_version_failed_mid_pipeline_leaves_no_bytes_or_artifact(c, alice, rea
     assert end(c, rec, rec.status, FileStatus.FAILED)
     drain(c)
     assert where(c, rec) == set()
-    assert c.store.head(c.settings.clean_bucket, rec.artifact_key) is None
+    assert all(c.store.head(b, rec.artifact_key) is None
+               for b in (c.settings.clean_bucket, c.settings.artifacts_bucket))
 
 
 @pytest.mark.parametrize("dead", [FileStatus.REJECTED, FileStatus.FAILED])

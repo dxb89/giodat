@@ -194,7 +194,7 @@ class Container:
         bucket the stage reads (its key reaches only its buckets). The embedder isn't a dependency
         that stalls: without it files are indexed keyword-only."""
         s = self.settings
-        bucket = s.untrusted_bucket if name == "scan" else s.clean_bucket
+        bucket = {"scan": s.untrusted_bucket, "index": s.artifacts_bucket}.get(name, s.clean_bucket)
         own = {"scan": ("clamav", self.scanner.ping), "extract": ("extractor", self.extractor.ping),
                "index": ("elasticsearch", self.index.ping)}[name]
         return {"storage": lambda timeout: self.store.ping(timeout, bucket), own[0]: own[1]}

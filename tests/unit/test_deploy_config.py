@@ -119,13 +119,16 @@ def test_storage_keys_are_scoped_per_service():
     for name, key in keys.items():
         assert key == "" or key in IDENTITIES, f"{name}: unknown key {key}"
         assert key == "" or "Admin" not in IDENTITIES[key], name
-    # the worker that opens hostile files can only touch the clean bucket
-    assert IDENTITIES[keys["worker-extract"]] == {"Read:uploads-clean", "Write:uploads-clean"}
+    # the worker that opens hostile files reads the clean bucket and writes extracted text; it still writes the clean
+    # bucket while artifacts move to their own (ADR 70, step 1 of 3: step 2 takes that away)
+    assert IDENTITIES[keys["worker-extract"]] == {"Read:uploads-clean", "Write:uploads-clean",
+                                                   "Write:uploads-artifacts"}
+    assert IDENTITIES[keys["worker-index"]] == {"Read:uploads-artifacts", "Read:uploads-clean"}   # read-only
     assert keys["worker-relay"] == keys["worker-retrier"] == keys["worker-acl"] == ""
     assert "dlq-replay" not in APP and "S3_ACCESS_KEY" not in COMPOSE["dlq-replay"]["environment"]   # Kafka only
-    # the orphan sweep lists and deletes in the two buckets it sweeps, and nothing else (the quarantine expires itself)
-    assert IDENTITIES[keys["orphan-sweep"]] == {"List:uploads-untrusted", "List:uploads-clean",
-                                                 "Write:uploads-untrusted", "Write:uploads-clean"}
+    # the orphan sweep lists and deletes in the buckets it sweeps, and nothing else (the quarantine expires itself)
+    assert IDENTITIES[keys["orphan-sweep"]] == {f"{a}:uploads-{b}" for a in ("List", "Write")
+                                                 for b in ("untrusted", "clean", "artifacts")}
 
 
 def test_the_extractor_that_opens_hostile_files_is_isolated():

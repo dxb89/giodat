@@ -145,6 +145,7 @@ class Settings:
     untrusted_bucket: str = "uploads-untrusted"
     clean_bucket: str = "uploads-clean"
     quarantine_bucket: str = "uploads-quarantine"
+    artifacts_bucket: str = "uploads-artifacts"   # extracted text (ADR 70: apart from what users download)
 
     # upload limits
     max_file_bytes: int = 100 * 1024 * 1024
@@ -457,6 +458,7 @@ class Settings:
             untrusted_bucket=_env("UNTRUSTED_BUCKET", d.untrusted_bucket),
             clean_bucket=_env("CLEAN_BUCKET", d.clean_bucket),
             quarantine_bucket=_env("QUARANTINE_BUCKET", d.quarantine_bucket),
+            artifacts_bucket=_env("ARTIFACTS_BUCKET", d.artifacts_bucket),
             max_file_bytes=_env_int("MAX_FILE_BYTES", d.max_file_bytes),
             multipart_threshold=_env_int("MULTIPART_THRESHOLD", d.multipart_threshold),
             part_size=_env_int("PART_SIZE", d.part_size),

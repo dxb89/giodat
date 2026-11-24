@@ -252,7 +252,8 @@ def test_a_restore_whose_source_is_pruned_during_the_copy_is_a_conflict_not_an_e
     copy = c.uploads.store.copy
 
     def pruned_first(*args):
-        c.store.delete(c.settings.clean_bucket, getattr(src, pruned))
+        for bucket in (c.settings.clean_bucket, c.settings.artifacts_bucket):   # an artifact: from both (ADR 70)
+            c.store.delete(bucket, getattr(src, pruned))
         copy(*args)
     c.uploads.store.copy = pruned_first
     held = c.repo.reserved_bytes(ALICE.tenant_id)
@@ -282,7 +283,7 @@ def test_delete_version_and_file(c):
     drain(c)
     assert c.repo.reserved_bytes("acme") == 0
     assert c.index.docs == {}
-    assert all(k == [] for k in (c.store.keys(c.settings.clean_bucket),))
+    assert c.store.keys(c.settings.clean_bucket) == [] and c.store.keys(c.settings.artifacts_bucket) == []
     with pytest.raises(NotFound):
         c.uploads.new_version(ALICE, fid, init_body("plan.txt", V2), None, None)
 

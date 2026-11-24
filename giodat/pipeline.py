@@ -12,7 +12,7 @@ import time
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Callable, Iterator, Optional, Sequence
 
-from . import metrics
+from . import artifacts, metrics
 from .config import Settings
 from .domain import (
     DEAD,
@@ -208,13 +208,12 @@ class ExtractStage(_Stage):
             "pages": len(pages), "ocr_pages": len(ocr_pages) if rec.mime == MIME_PDF else 0,
             "chunks": [{"chunk_no": c.chunk_no, "page": c.page, "text": c.text} for c in chunks],
         }
-        self.store.put_bytes(self.s.clean_bucket, rec.artifact_key,
-                             json.dumps(artifact).encode(), "application/json")
+        artifacts.write(self.store, self.s, rec, json.dumps(artifact).encode())
         msg = stage_message(self.s.topics.extracted, rec.file_id, rec.version)
         ok = self.repo.transition(rec.file_id, [FileStatus.SCANNED], FileStatus.EXTRACTED,
                                   outbox=[msg], version=rec.version, updated_at=self.clock())
         if not ok and self._is_dead(rec):
-            self.store.delete(self.s.clean_bucket, rec.artifact_key)
+            artifacts.delete(self.store, self.s, rec)
 
 
 def chunk_documents(rec: FileRecord, chunks: Sequence[dict], embedder: Embedder, batch: int = 64,
@@ -267,7 +266,10 @@ class IndexStage(_Stage):
         # must match the ones in the live index, which `reindex --swap` can change
         if self.check is not None and (problem := self.check.mismatch()):
             raise EmbeddingMismatch(f"worker index: {problem}")
-        artifact = json.loads(self.store.get_bytes(self.s.clean_bucket, rec.artifact_key))
+        data = artifacts.read(self.store, self.s, rec)
+        if data is None:   # retried, then dead-lettered (a failed attempt), as a store's not-found always was
+            raise LookupError(f"file {rec.file_id} v{rec.version}: its artifact is in neither bucket")
+        artifact = json.loads(data)
         # a time budget, like OCR's: a huge file must finish well within STUCK_AFTER_S and Kafka's
         # poll interval, or it's handed out again and starts over, forever (CPU: ~7 chunks/s)
         deadline = self.clock() + self.s.embed_budget_s
@@ -337,4 +339,4 @@ class IndexStage(_Stage):
                 self.store.abort_multipart(self.s.untrusted_bucket, key, rec.upload_id)
             for bucket in (self.s.untrusted_bucket, self.s.clean_bucket, self.s.quarantine_bucket):
                 self.store.delete(bucket, key)
-            self.store.delete(self.s.clean_bucket, rec.artifact_key)
+            artifacts.delete(self.store, self.s, rec)

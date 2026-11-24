@@ -171,7 +171,7 @@ def test_each_pipeline_stage_watches_its_own_dependencies(c, stage, deps):
 
 
 @pytest.mark.parametrize("stage,bucket", [("scan", "untrusted_bucket"), ("extract", "clean_bucket"),
-                                          ("index", "clean_bucket")])
+                                          ("index", "artifacts_bucket")])
 def test_each_stage_pings_storage_on_the_bucket_it_reads(c, stage, bucket):
     # its storage key reaches only its own buckets: a ping elsewhere would always "fail"
     asked = []
