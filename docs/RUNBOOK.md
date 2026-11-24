@@ -484,7 +484,8 @@ kubectl -n giodat create job --from=cronjob/orphan-sweep orphan-sweep-delete-$(d
 Read the report before deleting: right after a bad restore the "orphans" may be the uploads you want back (restore
 Postgres properly first). Objects younger than a day are never judged (an upload in flight can look orphaned for a
 moment), nor keys the app doesn't make (`unrecognised`). It uses its own storage identity, `sweep` (list and delete in
-those two buckets: `seaweedfs/s3.json`). The report is the Job's log (`kubectl -n giodat logs job/<name>`). Each
+those three buckets: `seaweedfs/s3.json`). Run it after rolling back across ADR 70's first step: a release before it
+deletes an ended version's artifact only from the clean bucket, leaving its copy in `uploads-artifacts`. The report is the Job's log (`kubectl -n giodat logs job/<name>`). Each
 tenant whose objects it deleted gets an audit entry (`storage.orphans_deleted`, by `system`, with the count).
 
 ## Gaps (no tool yet)

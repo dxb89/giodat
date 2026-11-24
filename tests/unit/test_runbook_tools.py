@@ -20,14 +20,16 @@ def later(days: float):
 def test_the_sweep_finds_objects_no_live_version_backs_and_deletes_nothing_without_delete(c):
     fid = upload(c, ALICE, "kept.txt", b"kept")["file_id"]
     drain(c)
-    clean, untrusted = c.settings.clean_bucket, c.settings.untrusted_bucket
+    clean, untrusted, artifacts = c.settings.clean_bucket, c.settings.untrusted_bucket, c.settings.artifacts_bucket
     ghost = build_object_key("acme", "f" + "0" * 31, 1)                 # a version Postgres never heard of
     c.store.put_bytes(untrusted, ghost, b"lost", "text/plain")
-    c.store.put_bytes(clean, f"artifacts/{ghost}/chunks.json", b"{}", "application/json")
+    for bucket in (clean, artifacts):   # its artifact, where both releases of ADR 70's move write one
+        c.store.put_bytes(bucket, f"artifacts/{ghost}/chunks.json", b"{}", "application/json")
     c.store.put_bytes(clean, "notes/readme.txt", b"not ours", "text/plain")   # a key we don't make: never touched
     before = set(c.store.objects)
     report = c.orphan_sweep.run(delete=False, clock=later(2))
-    assert report["orphans"] == [f"{untrusted}/{ghost}", f"{clean}/artifacts/{ghost}/chunks.json"]
+    assert report["orphans"] == [f"{untrusted}/{ghost}", f"{clean}/artifacts/{ghost}/chunks.json",
+                                 f"{artifacts}/artifacts/{ghost}/chunks.json"]
     assert report["deleted"] == 0 and report["unrecognised"] == 1
     assert set(c.store.objects) == before                               # a dry run
     assert c.repo.get(fid).status == FileStatus.INDEXED

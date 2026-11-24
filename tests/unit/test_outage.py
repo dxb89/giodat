@@ -170,14 +170,16 @@ def test_each_pipeline_stage_watches_its_own_dependencies(c, stage, deps):
     assert set(c.stage_runner(stage).watch.pings) == deps
 
 
-@pytest.mark.parametrize("stage,bucket", [("scan", "untrusted_bucket"), ("extract", "clean_bucket"),
-                                          ("index", "artifacts_bucket")])
-def test_each_stage_pings_storage_on_the_bucket_it_reads(c, stage, bucket):
-    # its storage key reaches only its own buckets: a ping elsewhere would always "fail"
+@pytest.mark.parametrize("stage,buckets", [("scan", ["untrusted_bucket"]),
+                                           ("extract", ["clean_bucket", "artifacts_bucket"]),
+                                           ("index", ["artifacts_bucket"])])
+def test_each_stage_pings_storage_on_the_buckets_it_uses(c, stage, buckets):
+    # its storage key reaches only its own buckets: a ping elsewhere would always "fail"; and a bucket it writes that
+    # is missing (a deploy before its bucket exists) is an outage, waited out, not files failed
     asked = []
     c.store.ping = lambda timeout, b: asked.append(b)
     c.stage_runner(stage).watch.pings["storage"](1.0)
-    assert asked == [getattr(c.settings, bucket)]
+    assert asked == [getattr(c.settings, b) for b in buckets]
 
 
 def test_the_deleter_and_the_acl_worker_watch_nothing(c):

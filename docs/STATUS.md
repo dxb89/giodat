@@ -148,12 +148,16 @@ version); there is no "unlimited" value.
   write all of `uploads-clean`, so a worker compromise could replace a scanned file that others download. Step 1
   (expand) writes artifacts to `uploads-artifacts` and the clean bucket and reads the new one first. Next, each once the
   previous step is released (pushed to `main` and deployed everywhere):
-  2. write only to `uploads-artifacts` (`giodat/artifacts.py`'s `write` and `copy`), take `Write:uploads-clean` from
-     the `extract` identity (`seaweedfs/s3.json`, its `test_deploy_config.py` assertion), and move the old artifacts
-     over (a one-off tool: copy each `artifacts/` object of the clean bucket that the artifacts bucket lacks, then
-     delete it from the clean one);
+  2. write only to `uploads-artifacts` (`giodat/artifacts.py`'s `write` and `copy`) and take `Write:uploads-clean`
+     from the `extract` identity (`seaweedfs/s3.json`, its `test_deploy_config.py` assertion). The extract stage's
+     dead-version cleanup must then delete only from the artifacts bucket (it can't delete from the clean one any
+     more: AccessDenied would retry and dead-letter it); the deleter keeps deleting both. Once that is rolled out
+     everywhere (earlier, step-1 pods still write clean copies), move the old artifacts over: a one-off tool, run with
+     the `api` identity (the one that reads and writes both buckets), copying each `artifacts/` object of the clean
+     bucket that the artifacts bucket lacks, then deleting it from the clean one. A copy racing the deleter leaves an
+     orphan the sweep removes;
   3. (contract) once that ran everywhere: drop the clean bucket from `artifacts.py`'s reads and deletes, and
-     `Read:uploads-clean` from the `index` identity.
+     `Read:uploads-clean` from the `index` identity; the "during the move" text in README and `artifacts.py` goes.
 - **Security follow-ups from the 2026-11-11 audit:** Renovate is configured but no bot runs it on the local Gitea, so
   nothing proposes updates. The admin consoles' CSP (`form-action 'self'`) hasn't been run against SSO: a no-JS form
   POST redirecting to the IdP would be blocked. Exact-version images without a digest (TEI, Jaeger, Elasticsearch, the

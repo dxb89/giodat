@@ -191,13 +191,18 @@ class Container:
 
     def _stage_pings(self, name: str) -> dict[str, Ping]:
         """What a stage depends on, pinged when a message fails transiently. Storage is pinged on the
-        bucket the stage reads (its key reaches only its buckets). The embedder isn't a dependency
-        that stalls: without it files are indexed keyword-only."""
+        buckets the stage uses (its key reaches only those): a missing one is an outage, not failed files.
+        The embedder isn't a dependency that stalls: without it files are indexed keyword-only."""
         s = self.settings
-        bucket = {"scan": s.untrusted_bucket, "index": s.artifacts_bucket}.get(name, s.clean_bucket)
+        buckets = {"scan": [s.untrusted_bucket], "extract": [s.clean_bucket, s.artifacts_bucket],
+                   "index": [s.artifacts_bucket]}[name]
         own = {"scan": ("clamav", self.scanner.ping), "extract": ("extractor", self.extractor.ping),
                "index": ("elasticsearch", self.index.ping)}[name]
-        return {"storage": lambda timeout: self.store.ping(timeout, bucket), own[0]: own[1]}
+
+        def storage(timeout: float) -> None:
+            for bucket in buckets:
+                self.store.ping(timeout, bucket)
+        return {"storage": storage, own[0]: own[1]}
 
     def retrier(self, consumer: Optional[Consumer] = None, **overrides: Any):
         """Sends messages from the retry tier topics back to their stage when due."""

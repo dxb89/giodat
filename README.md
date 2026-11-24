@@ -536,7 +536,7 @@ its own values in `docker-compose.yml`.
 | `S3_REGION` | `us-east-1` | storage region |
 | `S3_ACCESS_KEY` / `S3_SECRET_KEY` | `devkey` / `devsecret` | storage credentials, one key per service ("Credentials per service") |
 | `UNTRUSTED_BUCKET` / `CLEAN_BUCKET` / `QUARANTINE_BUCKET` | `uploads-untrusted` / `uploads-clean` / `uploads-quarantine` | uploads before scanning / after scanning / rejected uploads (expire after 30 days) |
-| `ARTIFACTS_BUCKET` | `uploads-artifacts` | extracted text (`artifacts/<key>/chunks.json`), apart from what users download (ADR 70; during the move also written to `CLEAN_BUCKET`, where older releases read it) |
+| `ARTIFACTS_BUCKET` | `uploads-artifacts` | extracted text (`artifacts/<key>/chunks.json`), apart from what users download (ADR 70; during the move also written to `CLEAN_BUCKET`, where older releases read it). Create it before rolling this release out (`init-buckets` does; elsewhere, with the storage identities' rights in `seaweedfs/s3.json`) |
 | `UPLOAD_METHOD` | `post` | `post` (presigned POST whose policy pins the size) or `put` (for stores without POST policies) |
 | `S3_SIGN_CHECKSUM` | `false` | sign the SHA-256 into upload URLs so storage verifies it (`true` on AWS S3) |
 | `PART_SIZE` | 16 MiB | multipart part size (compose: 5 MiB, S3's minimum) |

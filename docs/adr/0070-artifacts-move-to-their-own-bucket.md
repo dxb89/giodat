@@ -25,5 +25,10 @@ credentials reach only what its job needs; derived data apart from what users ge
 - **One home for the rule:** `giodat/artifacts.py`; every writer, reader and deleter goes through it, so each step is
   one change there plus the identities.
 
+- **Rolling back across step 1** (or a rollout's old pods): the older deleter removes an ended version's artifact
+  only from the clean bucket, so its copy in `uploads-artifacts` stays until the orphan sweep (RUNBOOK "Orphaned
+  storage objects") deletes it. The extract stage pings both buckets it uses, so a missing artifacts bucket (one
+  provisioned outside `init-buckets` and not made yet) is an outage waited out, not files failed.
+
 Cost: until step 2, artifacts are stored twice (they are small: text, not the files), and the extract worker keeps
 its write to the clean bucket.
