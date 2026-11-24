@@ -42,6 +42,12 @@
       "credentials": [{ "accessKey": "sweep-key", "secretKey": "sweep-dev-secret" }],
       "actions": ["List:uploads-untrusted", "List:uploads-clean", "List:uploads-artifacts",
                   "Write:uploads-untrusted", "Write:uploads-clean", "Write:uploads-artifacts"]
+    },
+    {
+      "name": "artifacts-move",
+      "credentials": [{ "accessKey": "artifacts-move-key", "secretKey": "artifacts-move-dev-secret" }],
+      "actions": ["List:uploads-clean", "Read:uploads-clean", "Write:uploads-clean",
+                  "Read:uploads-artifacts", "Write:uploads-artifacts"]
     }
   ]
 }

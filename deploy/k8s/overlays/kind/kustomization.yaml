@@ -108,6 +108,11 @@ patches:
       $patch: delete
       apiVersion: v1
       kind: Secret
+      metadata: {name: s3-artifacts-move, namespace: giodat}
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Secret
       metadata: {name: s3-setup, namespace: giodat}
   - patch: |-
       $patch: delete
@@ -175,7 +180,7 @@ patches:
     patch: |-
       - {op: replace, path: /spec/template/spec/containers/0/imagePullPolicy, value: Always}
       - {op: replace, path: /spec/template/spec/initContainers/0/imagePullPolicy, value: Always}
-  - target: {kind: CronJob, name: "^(dlq-replay|orphan-sweep)$"}
+  - target: {kind: CronJob, name: "^(dlq-replay|orphan-sweep|artifacts-move)$"}
     patch: |-
       - {op: replace, path: /spec/jobTemplate/spec/template/spec/containers/0/imagePullPolicy, value: Always}
   # Argo CD's order (argocd.tf), all in the Sync phase: what the setup Jobs need first (wave 0: their service accounts,
@@ -345,6 +350,19 @@ patches:
                 containers:
                   - name: orphan-sweep
                     env:
+                      - {name: REDIS_URL, valueFrom: {secretKeyRef: {name: redis-url, key: REDIS_URL}}}
+  - patch: |-
+      apiVersion: batch/v1
+      kind: CronJob
+      metadata: {name: artifacts-move, namespace: giodat}
+      spec:
+        jobTemplate:
+          spec:
+            template:
+              spec:
+                containers:
+                  - name: artifacts-move
+                    env:   # not used (no Redis egress either): no container keeps the password-less URL
                       - {name: REDIS_URL, valueFrom: {secretKeyRef: {name: redis-url, key: REDIS_URL}}}
   - patch: |-
       apiVersion: apps/v1

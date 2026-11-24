@@ -144,20 +144,26 @@ version); there is no "unlimited" value.
   keyword 55% / vector 86% / hybrid 82%; cross-lingual 0 / 50 / 50%. Hybrid trails vector alone (RRF gives a wrong
   keyword match equal weight), and "Wie viele Urlaubstage habe ich?" misses the English leave policy in every mode.
   Grow the corpus with real documents before tuning fusion weights.
-- **Artifacts in their own bucket** (ADR 70; step 1 of 3 done 2026-11-24): the extract worker's storage key can still
-  write all of `uploads-clean`, so a worker compromise could replace a scanned file that others download. Step 1
-  (expand) writes artifacts to `uploads-artifacts` and the clean bucket and reads the new one first. Next, each once the
-  previous step is released (pushed to `main` and deployed everywhere):
-  2. write only to `uploads-artifacts` (`giodat/artifacts.py`'s `write` and `copy`) and take `Write:uploads-clean`
-     from the `extract` identity (`seaweedfs/s3.json`, its `test_deploy_config.py` assertion). The extract stage's
-     dead-version cleanup must then delete only from the artifacts bucket (it can't delete from the clean one any
-     more: AccessDenied would retry and dead-letter it); the deleter keeps deleting both. Once that is rolled out
-     everywhere (earlier, step-1 pods still write clean copies), move the old artifacts over: a one-off tool, run with
-     the `api` identity (the one that reads and writes both buckets), copying each `artifacts/` object of the clean
-     bucket that the artifacts bucket lacks, then deleting it from the clean one. A copy racing the deleter leaves an
-     orphan the sweep removes;
-  3. (contract) once that ran everywhere: drop the clean bucket from `artifacts.py`'s reads and deletes, and
-     `Read:uploads-clean` from the `index` identity; the "during the move" text in README and `artifacts.py` goes.
+- **Artifacts in their own bucket** (ADR 70, 71; steps 1 and 2 of 3 done 2026-11-25): the extract worker's code no longer
+  writes `uploads-clean`; its key still may until step 3 (a rollout or rollback still runs step-1 pods that do). Old
+  artifacts still in the clean bucket are read from there until moved. Left:
+  - on every deployment, once step 2 runs there (earlier, step-1 pods still write clean copies): `admin
+    move-artifacts` (RUNBOOK "Moving the old artifacts", its own `artifacts-move` identity; on kind its OpenBao
+    secret comes from `deploy/openbao/seed.py`, run before the deploy that adds it). Done 2026-11-25 on kind
+    (1,617 moved and 175 duplicates removed; after the upgrade drill's step-1 pods, 21 more duplicates; then nothing
+    left) and compose (3,475 moved, 33 duplicates; then nothing left). Again on any deployment still to get step 2;
+  - 3. (contract) once that ran everywhere and is released: take `Write:uploads-clean` from the `extract` identity
+    (the security gain) and `Read:uploads-clean` from the `index` identity; drop the clean bucket from
+    `artifacts.py`'s reads and deletes (`discard` then is `delete`) and `move_old` with `admin move-artifacts`;
+    remove the `artifacts-move` identity everywhere: `seaweedfs/s3.json`, compose's tools service, the base's
+    CronJob, Secret and service account, the kind overlay's patches (the Secret's delete, the CronJob pattern, its
+    REDIS_URL) and NetworkPolicy entries (its egress policy, the storage ingress and the egress deny-list); the
+    RUNBOOK's "Moving the old artifacts", README's "older releases" texts (configuration, credentials, the CLI line);
+    and the tests that pin step 2 (`test_deploy_config.py`'s identity and roles, `test_runbook_tools.py`'s
+    move-artifacts line, `test_artifacts.py`'s fallback and move tests, `test_deploy_config.py`'s
+    `test_on_kind_the_artifacts_move_reaches_only_storage_and_dns`), the CLI's usage and help text
+    (`giodat/__main__.py`) and the step-2 docstrings (`artifacts.py`, `test_artifacts.py`). OpenBao's seed and
+    Terraform read `s3.json`: nothing to change there.
 - **Security follow-ups from the 2026-11-11 audit:** Renovate is configured but no bot runs it on the local Gitea, so
   nothing proposes updates. The admin consoles' CSP (`form-action 'self'`) hasn't been run against SSO: a no-JS form
   POST redirecting to the IdP would be blocked. Exact-version images without a digest (TEI, Jaeger, Elasticsearch, the
@@ -195,6 +201,12 @@ version); there is no "unlimited" value.
   2. **Alerts reach no person.** Alertmanager mails everything to the lab's Mailpit (`deploy/terraform/monitoring.tf`);
      the 16 `severity: page` rules and the Watchdog dead man's switch go nowhere. Production: a pager receiver for
      `page`, the Watchdog to an outside dead man's switch, email/chat for the rest.
+  2b. **A secret that stops syncing is silent** (found 2026-11-25): ESO couldn't render `seaweedfs-identities` for
+     ~9 hours (an identity name with a hyphen broke its template; fixed) and the cluster kept the old Secret: the
+     storage gateway never learned the new key, extract kept its old rights (which step 2 then chose to keep until
+     step 3 anyway), and nothing alerted. Alert
+     on ESO's `externalsecret_status_condition{condition="Ready",status="False"}` (it exports it), with a RUNBOOK
+     entry; the same holds for production's secret store.
   3. **Nine alerts have no RUNBOOK entry:** `AuthFailureBurst`, `AccessDeniedBurst`, `IpGuardCutOff`,
      `EdgeRefusingRequests`, `MalwareUploaded`, `DeleterRefusedMessage` (pages), `PostgresBackupFailed`,
      `PostgresBackupStale`, `RetrierLagging`. Common practice: a `runbook_url` annotation on every rule, checked by a

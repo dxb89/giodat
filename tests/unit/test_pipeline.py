@@ -124,7 +124,7 @@ def scanned(c, user, name, data):
 
 def artifact(c, rec):
     r = c.repo.get(rec["file_id"])
-    return json.loads(c.store.get_bytes(c.settings.clean_bucket, r.artifact_key))
+    return json.loads(c.store.get_bytes(c.settings.artifacts_bucket, r.artifact_key))
 
 
 def test_extract_pdf_pages_and_chunks(c, alice):
@@ -287,7 +287,7 @@ def test_delete_handler_purges_everything(c, alice):
     c.index_stage.handle_deleted(msg.payload)  # idempotent
     assert c.index.docs == {}
     assert c.store.head(c.settings.clean_bucket, r.object_key) is None
-    assert c.store.head(c.settings.clean_bucket, r.artifact_key) is None
+    assert all(c.store.head(b, r.artifact_key) is None for b in (c.settings.artifacts_bucket, c.settings.clean_bucket))
 
 
 def test_a_rejected_scan_is_counted_by_its_reason(c, alice):
@@ -573,6 +573,7 @@ def test_a_stage_whose_version_is_failed_meanwhile_leaves_nothing_behind(c, alic
     if stage == "scan":
         assert c.store.head(c.settings.clean_bucket, v.object_key) is None
     elif stage == "extract":
-        assert c.store.head(c.settings.clean_bucket, v.artifact_key) is None
+        assert all(c.store.head(b, v.artifact_key) is None
+                   for b in (c.settings.artifacts_bucket, c.settings.clean_bucket))
     else:
         assert not [d for d in c.index.docs.values() if d["file_id"] == rec["file_id"]]

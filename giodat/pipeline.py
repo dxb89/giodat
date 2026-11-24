@@ -213,7 +213,7 @@ class ExtractStage(_Stage):
         ok = self.repo.transition(rec.file_id, [FileStatus.SCANNED], FileStatus.EXTRACTED,
                                   outbox=[msg], version=rec.version, updated_at=self.clock())
         if not ok and self._is_dead(rec):
-            artifacts.delete(self.store, self.s, rec)
+            artifacts.discard(self.store, self.s, rec)
 
 
 def chunk_documents(rec: FileRecord, chunks: Sequence[dict], embedder: Embedder, batch: int = 64,

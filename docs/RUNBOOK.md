@@ -489,6 +489,28 @@ deletes an ended version's artifact only from the clean bucket, leaving its copy
 the Job's log (`kubectl -n giodat logs job/<name>`). Each tenant whose objects it deleted gets an audit entry
 (`storage.orphans_deleted`, by `system`, with the count).
 
+## Moving the old artifacts (ADR 70, 71; once)
+
+Releases before ADR 70's step 2 wrote each artifact (a version's extracted text) to the clean bucket; they still
+work from there, but the move ends that. Once step 2 runs on a deployment, and no older pod is left (they would keep
+writing clean copies), count, then move:
+
+```
+docker compose --profile tools run --rm artifacts-move --dry-run    # count: {"moved": N, "copies_removed": M, "gone": 0, "apply": false}
+docker compose --profile tools run --rm artifacts-move              # move
+kubectl -n giodat create job --from=cronjob/artifacts-move artifacts-move-dry-$(date +%s) --dry-run=client -o json \
+  | jq '.spec.template.spec.containers[0].command += ["--dry-run"]' | kubectl apply -f -   # the kind lab: count
+kubectl -n giodat create job --from=cronjob/artifacts-move artifacts-move-$(date +%s)   # the kind lab: move
+```
+
+It copies each `artifacts/` object of the clean bucket that the artifacts bucket lacks, then deletes it from the clean
+one (`moved`); one the artifacts bucket already has is only deleted (`copies_removed`); one deleted meanwhile (its
+version ended) is skipped (`gone`). Idempotent: a second run reports zero; after a failure, run it again. A restore
+of an old version at the very moment its artifact moves can fail once (a 500): the user restores again. A version deleted while it runs may leave its copy in the artifacts bucket: the orphan sweep (above)
+finds it. After the move, a release from before ADR 70's step 1 (which reads only the clean bucket) finds no
+artifacts: never roll back that far. It runs as its own storage identity, `artifacts-move`; on kind, run `deploy/openbao/seed.py` before the
+deploy that brings it, so its key exists. The report is the Job's log.
+
 ## Gaps (no tool yet)
 
 - **Retry a failed file: not a gap, by design.** A version that ends `failed` has its bytes deleted in the same
