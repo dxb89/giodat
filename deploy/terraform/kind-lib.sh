@@ -13,13 +13,33 @@ kind_forward() {   # <namespace> <service> <local port> <remote port>
 }
 kind_stop_forwards() { [ -z "$kind_pids" ] || kill $kind_pids 2>/dev/null; kind_pids=""; }
 
-# sh has no local variables: the functions' own are prefixed (_kw_, _kj_), so a caller's are never overwritten
+# sh has no local variables: the functions' own are prefixed (_kw_, _kj_, _ks_), so a caller's are never overwritten
 kind_wait() {   # <what> <tries> <seconds between> <command...>: until the command succeeds
   _kw_what=$1 _kw_tries=$2 _kw_pause=$3; shift 3
   _kw_i=0
   until "$@" >/dev/null 2>&1; do
     _kw_i=$((_kw_i + 1)); [ "$_kw_i" -lt "$_kw_tries" ] || { echo "$_kw_what never came up" >&2; return 1; }
     sleep "$_kw_pause"
+  done
+}
+kind_settled() {   # every Deployment rolled out, no pod still terminating, and that unchanged for KIND_SETTLE_S (90)
+  # make kind-up waits for the rollouts it starts, but a second one can follow (Reloader restarting what a refreshed
+  # Secret feeds), and a port-forward is bound to one pod: forward only once nothing moves
+  _ks_window=${KIND_SETTLE_S:-90} _ks_prev="" _ks_since=$(date +%s) _ks_start=$(date +%s)
+  case $_ks_window in ''|*[!0-9]*) echo "KIND_SETTLE_S must be a number of seconds, not '$_ks_window'" >&2; return 1;; esac
+  while :; do
+    # `|` after every field: a Deployment at 0 replicas has no updated/available counts, and a missing field prints
+    # nothing (space-separated columns would shift); empty counts as 0
+    _ks_now=$(k get deploy -o jsonpath='{range .items[*]}{.metadata.name}|{.metadata.generation}|{.status.observedGeneration}|{.status.updatedReplicas}|{.status.availableReplicas}|{.spec.replicas}|{.status.replicas}|{"\n"}{end}' 2>/dev/null) || _ks_now=""
+    _ks_done=$(printf '%s\n' "$_ks_now" | awk -F'|' 'NF > 1 { n++; if ($2 != $3 || $4+0 != $6+0 || $5+0 != $6+0 || $7+0 != $6+0) bad++ } END { print (n && !bad) ? "yes" : "no" }')
+    _ks_gone=$(k get pods -o jsonpath='{range .items[*]}{.metadata.deletionTimestamp}{"\n"}{end}' 2>/dev/null | grep -c .)
+    if [ "$_ks_done" != yes ] || [ "$_ks_gone" != 0 ] || [ "$_ks_now" != "$_ks_prev" ]; then
+      _ks_prev=$_ks_now _ks_since=$(date +%s)
+    elif [ $(($(date +%s) - _ks_since)) -ge "$_ks_window" ]; then
+      return 0
+    fi
+    [ $(($(date +%s) - _ks_start)) -lt 900 ] || { echo "the Deployments never settled for ${_ks_window}s in 15 min" >&2; return 1; }
+    sleep 5
   done
 }
 kind_api_ready() {   # the API answers ready through its forward on localhost:8000

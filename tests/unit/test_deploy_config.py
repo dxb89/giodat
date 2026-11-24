@@ -1215,6 +1215,21 @@ def test_on_kind_each_consumer_worker_runs_under_its_own_kafka_login(settings):
         assert {e["name"]: e.get("value") for e in c["env"]}["KAFKA_USERNAME"] == f"giodat-{name}", name
 
 
+def test_kind_e2e_forwards_only_once_every_deployment_has_settled():
+    # right after make kind-up the browser suite failed twice (2026-11-24): pods started while it ran, a second
+    # rollout after the first (Reloader restarting what a refreshed Secret feeds); a forward is bound to one pod and
+    # dies with it. Before forwarding, every Deployment must be fully rolled out and unchanged for a while
+    e2e = (ROOT / "deploy/terraform/kind-e2e.sh").read_text()
+    assert e2e.index("kind_settled") < e2e.index("kind_forward giodat")
+    lib = (ROOT / "deploy/terraform/kind-lib.sh").read_text()
+    body = lib[lib.index("kind_settled() {"):]
+    body = body[:body.index("\n}\n")]
+    for field in ("metadata.generation", "status.observedGeneration", "status.updatedReplicas",
+                  "status.availableReplicas", "spec.replicas", "status.replicas}", "deletionTimestamp"):
+        assert field in body, field   # rolled out, and no pod of an old rollout still going
+    assert "KIND_SETTLE_S" in body     # unchanged for that long (default in the function)
+
+
 def test_kind_e2e_warms_the_model_before_its_suites_through_the_path_the_gateway_lets_through():
     # a cold model's first answer took 75-90 s, past web-e2e's 45 s, and starved the lab (2026-11-23)
     e2e = (ROOT / "deploy/terraform/kind-e2e.sh").read_text()

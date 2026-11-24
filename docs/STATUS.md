@@ -183,11 +183,10 @@ version); there is no "unlimited" value.
      statement text (as db-login did; `log_statement` is off): a SCRAM verifier would keep them out of any log.
   3. `make kind-upgrade-drill` can fail on this machine's memory: 4 of 8601 requests timed out within one second
      while every pod rolled (2026-11-24, ~7 GB free); the rerun passed with none.
-  4. `make kind-e2e` straight after `make kind-up` failed the browser suite twice on 2026-11-24 (3 and 5 of 13: blank
-     pages, connection refused on the forwards) while API and web pods were still starting; the browser suite alone
-     minutes later passed 13 each time. `kind-e2e` waits for the rollouts it sees at its start; a second rollout
-     (Reloader after ESO refreshes a changed Secret) can start after that. Not verified which; a fix would wait for
-     every Deployment to stay unchanged for a minute before forwarding.
+  4. `make kind-e2e` straight after `make kind-up` failed the browser suite twice on 2026-11-24 while pods were still
+     starting (the suite alone, minutes later, passed all 13). Since 2026-11-25 it forwards only once every Deployment has
+     stayed rolled out for 90 s (`kind_settled`); the suspected cause, a second rollout after a refreshed Secret, was
+     never caught in the act: if the browser suite fails right after a deploy again, look elsewhere too.
 - **Production readiness, from a review of the docs** (2026-11-24; read, not verified). What a team running this
   for customers would have that it doesn't, most urgent first:
   1. **The files themselves have no backup.** Postgres has WAL archiving, a 5-minute RPO and a rehearsed restore;
