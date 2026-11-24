@@ -250,7 +250,7 @@ class BillingService:
         adjustment = Adjustment(tenant_id=tenant_id, period=period, meter=meter, amount=value, reason=reason,
                                 actor_id=actor, created_at=self.clock())
         events = [self.audit.event(User(user_id=actor, tenant_id=tenant_id), "billing.adjustment", period=period,
-                                  meter=meter, amount=str(value), reason=reason)] if self.audit else []
+                                   meter=meter, amount=str(value), reason=reason)] if self.audit else []
         self.repo.add_adjustment(adjustment, audit=events)
         if self.audit:
             self.audit.written(events)

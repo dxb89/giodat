@@ -207,7 +207,7 @@ class AdminService:
             return
         # their seats keep only the day they were erased: lists keep their length, counts match (ADR 53)
         events = self._event(account.tenant_id, "admin.user_purge_done", actor, target_user=user_id,
-                            files_deleted=deleted, shares_revoked=revoked)
+                             files_deleted=deleted, shares_revoked=revoked)
         self.repo.erase_seats(user_id, time.strftime("%Y-%m-%d", time.gmtime(self.clock())), audit=events)
         self._written(events)
 
