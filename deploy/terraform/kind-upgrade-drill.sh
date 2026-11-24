@@ -65,7 +65,7 @@ unset secret
 # presigned uploads go to storage as kind-e2e reaches it (S3_PUBLIC_ENDPOINT, localhost:8333); SeaweedFS is
 # Terraform's, so no rollout here moves the forward's pod
 kind_forward giodat seaweedfs-s3 8333 8333
-kind_wait "storage's port-forward" 30 1 curl -s -o /dev/null localhost:8333 || exit 1   # before the first upload
+kind_wait "storage's port-forward" 30 1 curl -s -m 3 -o /dev/null localhost:8333 || exit 1   # before the first upload
 uv run python deploy/terraform/kind-traffic.py "$tmp/stop" "$tmp/ca" "$tmp/token-drill" "$tmp/token-drill-writer" \
   "$tmp/token-drill-peer" &
 load=$!

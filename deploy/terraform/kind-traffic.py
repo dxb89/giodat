@@ -134,7 +134,7 @@ def settled(writer_token: str, uploaded: list[str]) -> list[str]:
             if left[file_id] == "indexed":
                 del left[file_id]
             elif left[file_id] in FINAL:   # rejected, failed...: never indexed now
-                return [f"{f} {st}" for f, st in left.items()]
+                return [f"{file_id} {left[file_id]}"]
         time.sleep(5)
     return [f"{f} {st}" for f, st in left.items()]
 

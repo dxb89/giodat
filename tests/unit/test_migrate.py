@@ -171,8 +171,8 @@ def test_a_migration_waiting_for_a_busy_table_lets_the_queue_go_and_retries_unti
     pauses, app_reads = [], []
 
     def pause(s):
-        # between attempts the migration holds no lock and queues nobody: an app's read of the busy table answers
-        # at once (it would wait behind a migration still queued for the table, up to the migration's whole wait)
+        # between attempts the migration holds no lock on the table: an app's read of it answers at once. (While an
+        # attempt waits, reads queue behind it for at most statement_lock_timeout: Postgres's own lock_timeout.)
         with psycopg.connect(fresh_db, autocommit=True) as app:
             app.execute("SET lock_timeout = '1s'")
             app_reads.append(app.execute("SELECT count(*) FROM a").fetchone())
