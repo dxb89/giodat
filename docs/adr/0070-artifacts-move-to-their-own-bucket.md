@@ -27,8 +27,10 @@ credentials reach only what its job needs; derived data apart from what users ge
 
 - **Rolling back across step 1** (or a rollout's old pods): the older deleter removes an ended version's artifact
   only from the clean bucket, so its copy in `uploads-artifacts` stays until the orphan sweep (RUNBOOK "Orphaned
-  storage objects") deletes it. The extract stage pings both buckets it uses, so a missing artifacts bucket (one
-  provisioned outside `init-buckets` and not made yet) is an outage waited out, not files failed.
+  storage objects") deletes it.
+- **The artifacts bucket must exist before this release rolls out** (`init-buckets` makes it): the extract worker
+  only writes it, and a bucket check needs read rights, so its outage detection can't see a missing one; its writes
+  would fail and be retried, then dead-lettered.
 
 Cost: until step 2, artifacts are stored twice (they are small: text, not the files), and the extract worker keeps
 its write to the clean bucket.

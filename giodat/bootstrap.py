@@ -191,11 +191,11 @@ class Container:
 
     def _stage_pings(self, name: str) -> dict[str, Ping]:
         """What a stage depends on, pinged when a message fails transiently. Storage is pinged on the
-        buckets the stage uses (its key reaches only those): a missing one is an outage, not failed files.
-        The embedder isn't a dependency that stalls: without it files are indexed keyword-only."""
+        bucket the stage reads: the ping is a HEAD, which needs Read, and its key may only write the
+        others (extract's artifacts bucket): pinged there it would always "fail". The embedder isn't
+        a dependency that stalls: without it files are indexed keyword-only."""
         s = self.settings
-        buckets = {"scan": [s.untrusted_bucket], "extract": [s.clean_bucket, s.artifacts_bucket],
-                   "index": [s.artifacts_bucket]}[name]
+        buckets = {"scan": [s.untrusted_bucket], "extract": [s.clean_bucket], "index": [s.artifacts_bucket]}[name]
         own = {"scan": ("clamav", self.scanner.ping), "extract": ("extractor", self.extractor.ping),
                "index": ("elasticsearch", self.index.ping)}[name]
 

@@ -170,16 +170,32 @@ def test_each_pipeline_stage_watches_its_own_dependencies(c, stage, deps):
     assert set(c.stage_runner(stage).watch.pings) == deps
 
 
-@pytest.mark.parametrize("stage,buckets", [("scan", ["untrusted_bucket"]),
-                                           ("extract", ["clean_bucket", "artifacts_bucket"]),
+@pytest.mark.parametrize("stage,buckets", [("scan", ["untrusted_bucket"]), ("extract", ["clean_bucket"]),
                                            ("index", ["artifacts_bucket"])])
-def test_each_stage_pings_storage_on_the_buckets_it_uses(c, stage, buckets):
-    # its storage key reaches only its own buckets: a ping elsewhere would always "fail"; and a bucket it writes that
-    # is missing (a deploy before its bucket exists) is an outage, waited out, not files failed
+def test_each_stage_pings_storage_on_the_bucket_it_reads(c, stage, buckets):
+    # its storage key reaches only its own buckets: a ping elsewhere would always "fail"
     asked = []
     c.store.ping = lambda timeout, b: asked.append(b)
     c.stage_runner(stage).watch.pings["storage"](1.0)
     assert asked == [getattr(c.settings, b) for b in buckets]
+
+
+@pytest.mark.parametrize("stage", ["scan", "extract", "index"])
+def test_a_stage_pings_only_buckets_its_own_storage_key_may_read(c, stage):
+    # the ping is a HEAD on the bucket, which SeaweedFS (and S3) answer 403 without Read: a bucket the key may only
+    # write would look down on every transient failure, and the stage's attempts would never count (invariant 2)
+    import json
+    from pathlib import Path
+
+    import yaml
+    root = Path(__file__).resolve().parents[2]
+    env = yaml.safe_load((root / "docker-compose.yml").read_text())["services"][f"worker-{stage}"]["environment"]
+    rights = {a for i in json.loads((root / "seaweedfs/s3.json").read_text())["identities"]
+              if any(cr["accessKey"] == env["S3_ACCESS_KEY"] for cr in i["credentials"]) for a in i["actions"]}
+    asked = []
+    c.store.ping = lambda timeout, b: asked.append(b)
+    c.stage_runner(stage).watch.pings["storage"](1.0)
+    assert asked and [b for b in asked if f"Read:{b}" not in rights] == []
 
 
 def test_the_deleter_and_the_acl_worker_watch_nothing(c):
