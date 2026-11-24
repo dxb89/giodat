@@ -19,6 +19,9 @@ other.
   cancels and deletes, and the orphan sweep's `storage.orphans_deleted`. They change the owner's own data, the file's
   versions are their own record, and failing an upload because of the audit log would cost more than it protects.
   The user's choice, 2026-11-24.
+- **A purge's steps:** the shares a purge revokes step by step have no event each; `admin.user_purge` (with the
+  request) and `admin.user_purge_done` (with the counts) frame the job, and a job that stalls shows in RUNBOOK "A user
+  purge that never finished".
 - **Unchanged:** downloads, searches, asks and billing exports fail closed (invariant 10).
 
 Cost: an audit-log outage (a full disk, a partition missing, ADR 46) now also stops sharing and admin changes, not

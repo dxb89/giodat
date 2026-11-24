@@ -70,7 +70,7 @@ class AuditService:
             log.exception("audit write failed for %s", action)
 
     def record_system(self, tenant_id: str, action: str, file_id: Optional[str] = None, **details) -> None:
-        """Operator/system actions (admin CLI, retention)."""
+        """A system job's event, written on its own (the orphan sweep)."""
         self.record(User(user_id="system", tenant_id=tenant_id), action, file_id=file_id, **details)
 
     def query(self, ident: Identity, *, file_id: Optional[str] = None, actor_id: Optional[str] = None,

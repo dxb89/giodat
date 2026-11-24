@@ -368,6 +368,15 @@ a suspension or deactivation reaches the other API processes only after `IDENTIT
 everything else works. Restart it; limits resume, and each API process reconnects and drops its identity cache. Set `RATE_LIMIT_FAIL_OPEN=false` to refuse requests
 instead (an outage then becomes a full API outage).
 
+## Audit writes failing
+
+Postgres refusing `audit_events` inserts (a full disk, a lock held on the table, a broken grant) fails downloads,
+searches, asks and billing exports, and also sharing, admin actions and billing adjustments: those commit with their
+event or not at all (ADR 68), so they answer 500 and change nothing. File uploads and deletes go on, their events
+lost (`giodat_audit_write_errors_total`, the API's "audit write failed" logs). `HighErrorRate` fires. Look at the
+API's logs for the Postgres error; fix its cause (disk, the grant: `\dp audit_events` as the owner should show
+`giodat_app=ar`); users retry. Nothing to replay: a refused change was never made.
+
 ## Storage (S3 / SeaweedFS) down
 
 Uploads, downloads and the pipeline stop; search still works (it reads Elasticsearch and Postgres).

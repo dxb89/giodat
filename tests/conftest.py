@@ -68,4 +68,3 @@ def bob():
 @pytest.fixture
 def mallory():
     return User("alice", "evilcorp")  # same user id, different tenant
-

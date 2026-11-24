@@ -95,16 +95,16 @@ class AdminService:
             actor_id = actor.user_id if actor.tenant_id == tenant_id else f"platform:{actor.user_id}"
         return [self.audit.event(User(user_id=actor_id, tenant_id=tenant_id), action, **details)] if self.audit else []
 
-    def _written(self, audit: list[AuditEvent]) -> None:
+    def _written(self, events: list[AuditEvent]) -> None:
         if self.audit:
-            self.audit.written(audit)
+            self.audit.written(events)
 
     # ------------------------------------------------------------ tenants
     def set_tenant_status(self, tenant_id: str, status: TenantStatus, actor: Optional[User] = None) -> dict:
-        audit = self._event(tenant_id, f"admin.tenant_{status.value}", actor)
-        if not self.repo.update_tenant(tenant_id, audit, status=status, updated_at=self.clock()):
+        events = self._event(tenant_id, f"admin.tenant_{status.value}", actor)
+        if not self.repo.update_tenant(tenant_id, events, status=status, updated_at=self.clock()):
             raise NotFound(f"tenant {tenant_id} not found")
-        self._written(audit)
+        self._written(events)
         self.identity.invalidate(tenant_id=tenant_id)
         return {"tenant_id": tenant_id, "status": status.value}
 
@@ -130,10 +130,10 @@ class AdminService:
             raise ValidationError("rate multiplier must be in (0, 100]")
         if plan is not None and not plan.strip():
             raise ValidationError("plan must not be empty")
-        audit = self._event(tenant_id, "admin.tenant_update", actor, **fields)
-        if not self.repo.update_tenant(tenant_id, audit, updated_at=self.clock(), **fields):
+        events = self._event(tenant_id, "admin.tenant_update", actor, **fields)
+        if not self.repo.update_tenant(tenant_id, events, updated_at=self.clock(), **fields):
             raise NotFound(f"tenant {tenant_id} not found")
-        self._written(audit)
+        self._written(events)
         self.identity.invalidate(tenant_id=tenant_id)
         return {"tenant_id": tenant_id, **fields}
 
@@ -142,10 +142,10 @@ class AdminService:
         # reactivating withdraws a purge request: a purge message still queued (or replayed) then finds none
         withdrawn = {"purge_requested_at": None} if status == AccountStatus.ACTIVE else {}
         acct = self.repo.get_account(user_id)   # its tenant, for the event: a user never changes tenant
-        audit = self._event(acct.tenant_id, f"admin.user_{status.value}", actor, target_user=user_id) if acct else []
-        if acct is None or not self.repo.update_account(user_id, audit, status=status, **withdrawn):
+        events = self._event(acct.tenant_id, f"admin.user_{status.value}", actor, target_user=user_id) if acct else []
+        if acct is None or not self.repo.update_account(user_id, events, status=status, **withdrawn):
             raise NotFound(f"user {user_id} not found")
-        self._written(audit)
+        self._written(events)
         self.identity.invalidate(user_id=user_id)
         return {"user_id": user_id, "status": status.value}
 
@@ -161,10 +161,10 @@ class AdminService:
             raise NotFound(f"user {user_id} not found")
         # the job first, with its mark on the user (the deleter's proof that someone asked): should this request die
         # before deactivating, the job deactivates too
-        audit = self._event(account.tenant_id, "admin.user_purge", actor, target_user=user_id)
+        events = self._event(account.tenant_id, "admin.user_purge", actor, target_user=user_id)
         self.repo.request_purge(user_id, time.time(),
-                                [purge_message(self.s.topics.deleted, user_id, account.tenant_id, actor)], audit=audit)
-        self._written(audit)
+                                [purge_message(self.s.topics.deleted, user_id, account.tenant_id, actor)], audit=events)
+        self._written(events)
         self.set_user_status(user_id, AccountStatus.DEACTIVATED, actor)
         return {"user_id": user_id, "status": "purging"}
 
@@ -206,10 +206,10 @@ class AdminService:
                                              files_deleted=deleted, shares_revoked=revoked)])
             return
         # their seats keep only the day they were erased: lists keep their length, counts match (ADR 53)
-        audit = self._event(account.tenant_id, "admin.user_purge_done", actor, target_user=user_id,
+        events = self._event(account.tenant_id, "admin.user_purge_done", actor, target_user=user_id,
                             files_deleted=deleted, shares_revoked=revoked)
-        self.repo.erase_seats(user_id, time.strftime("%Y-%m-%d", time.gmtime(self.clock())), audit=audit)
-        self._written(audit)
+        self.repo.erase_seats(user_id, time.strftime("%Y-%m-%d", time.gmtime(self.clock())), audit=events)
+        self._written(events)
 
 class TenantAdmin:
     """Tenant admins manage *their own* tenant only (tenant_admin role)."""
