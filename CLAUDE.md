@@ -475,10 +475,14 @@ number of security findings.
   commit only after their yes): code changes are committed on a branch (`git switch -c <topic>`), never on main. Run
   `ponytail-review` on the uncommitted change and fix or answer its findings before committing; after committing, run
   `mattpocock-skills:code-review` against main (CLAUDE.md is the standard; the spec is the request or its STATUS.md
-  task) and fix its findings in follow-up commits on the branch, each reviewed the same way, until a `code-review`
-  finds nothing left to fix (judgement calls the user chooses to keep count as nothing left). Only then merge it
-  (`git switch main && git merge --ff-only <topic>`): main holds reviewed code only. The "Verified:" line lists the
-  reviews that ran.
+  task). Until it merges, the branch's commit is a draft: fix each finding *in* it (`git commit --amend`; several
+  commits: `git reset --soft main`, commit again) and rewrite its message so every claim is true for the code as
+  it now is: run again what its "Verified:" line names (amended code isn't verified by an earlier run), then
+  review the amended commit the same way, until a `code-review` finds nothing left to fix (judgement calls the user
+  chooses to keep count as nothing left). Only then merge it (`git switch main && git merge --ff-only <topic>`):
+  main holds reviewed code only. The "Verified:" line lists the reviews that ran and what each one caught.
+  **Commit messages are true** (the user, 2026-11-25). A commit on main (or pushed anywhere but `lab`) is never
+  rewritten: a message found wrong later is corrected by a new commit that names it and says what was wrong.
 
 ## Tests
 
