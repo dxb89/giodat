@@ -196,11 +196,14 @@ instance (`giodat-pg-r`: app-db's `read_url`, `DATABASE_READ_URL`). The statemen
 
 ## Upgrade drill (2026-11-18)
 
-`make kind-upgrade-drill [PREVIOUS=<ref>]` (ADR 59): under traffic (signed-in API reads among it), the app goes
+`make kind-upgrade-drill [PREVIOUS=<ref>]` (ADR 59, 69): under traffic (a signed-in user's API reads, and a second
+user's uploads and shares through the storage forward on `localhost:8333`), the app goes
 back to the previous release's images (default: Gitea's `main`), which then run on this release's schema, and
-`make kind-up` brings this tree back; one failed request fails it. Run it before pushing a release to `main`. The
+`make kind-up` brings this tree back; one failed request, or an upload not indexed within 10 minutes of the end, fails
+it. Run it before pushing a release to `main`. The
 previous release must run on kind (its hardening, Elasticsearch over TLS): one before 9fb9aeb (2026-11-12) can't, so
-Gitea's `main` of 2026-11-07 couldn't (pass `PREVIOUS=`). Reads only; `migrate` isn't exercised (ADR 59).
+Gitea's `main` of 2026-11-07 couldn't (pass `PREVIOUS=`). `migrate` applying a migration under the old code isn't
+exercised (kind already runs this tree's schema); its lock waits are kept short instead (ADR 69).
 
 ## GitOps: Argo CD (2026-11-18)
 
@@ -393,5 +396,5 @@ kind delete cluster --name lab               # everything, including the data
 ## Open
 
 What's left and why: `docs/STATUS.md` ("Kind closer to production", "Tasks"): the web apps under their https
-origins (d2), the upgrade drill's gaps (migrate under old code, writes), a node-failure drill and three-node Kafka and
+origins (d2), the upgrade drill's gap (migrate under old code), a node-failure drill and three-node Kafka and
 Elasticsearch (both need a bigger machine), OpenBao's lab shortcuts.

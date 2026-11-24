@@ -146,6 +146,67 @@ def test_newer_releases_migrations_are_tolerated(fresh_db, tmp_path):
     assert m.status()[-1] == {"version": 2, "name": "b", "state": "unknown"}
 
 
+# ------------------------------------------------------------------ waiting for a table's lock
+# A migration that changes a table waits for its lock, and while it waits Postgres queues every later query on that
+# table behind it: an app outage as long as the wait. So a migration gives up a lock wait quickly (releasing the
+# queue) and tries again, a few times, before the run fails.
+@pytest.fixture
+def busy_table(fresh_db, tmp_path):
+    """Table `a` migrated, and a session reading it in an open transaction (a long query): its lock blocks a change
+    to the table until `release()`."""
+    import psycopg
+    d = write(tmp_path, {"001_a.sql": "CREATE TABLE a (id int);"})
+    migrator(fresh_db, discover(d)).migrate()
+    holder = psycopg.connect(fresh_db)
+    holder.execute("SELECT * FROM a")   # ACCESS SHARE until the transaction ends
+    yield d, holder
+    holder.close()
+
+
+def test_a_migration_waiting_for_a_busy_table_gives_up_quickly_and_retries_until_it_gets_the_lock(fresh_db, busy_table):
+    d, holder = busy_table
+    write(d, {"002_b.sql": "ALTER TABLE a ADD COLUMN b int;"})
+    pauses = []
+
+    def pause(s):            # the long query ends while the migration waits between its attempts
+        pauses.append(s)
+        holder.commit()
+    m = Migrator(connect_factory(fresh_db), discover(d), statement_lock_timeout="100ms", sleep=pause)
+    assert m.migrate() == ["002_b"]
+    assert len(pauses) == 1
+    assert q(fresh_db, "SELECT column_name FROM information_schema.columns WHERE table_name = 'a' ORDER BY 1") == \
+        [("b",), ("id",)]
+
+
+def test_a_table_lock_never_granted_fails_the_run_after_its_attempts_and_changes_nothing(fresh_db, busy_table):
+    d, _ = busy_table
+    write(d, {"002_b.sql": "ALTER TABLE a ADD COLUMN b int;"})
+    pauses = []
+    m = Migrator(connect_factory(fresh_db), discover(d), statement_lock_timeout="100ms", lock_attempts=3,
+                 sleep=pauses.append)
+    with pytest.raises(MigrationError, match="002_b.*busy"):
+        m.migrate()
+    assert len(pauses) == 2
+    assert [r[0] for r in q(fresh_db, "SELECT version FROM schema_migrations")] == [1]
+
+
+def test_a_no_transaction_migration_keeps_the_long_lock_wait(fresh_db, tmp_path):
+    # its reason to exist is CREATE INDEX CONCURRENTLY, which blocks no query while it waits; cut short, it would
+    # leave an invalid index behind that the retry's IF NOT EXISTS then skips for good
+    setting = "AS SELECT current_setting('lock_timeout') AS t;"
+    d = write(tmp_path, {"001_short.sql": f"CREATE TABLE short_wait {setting}",
+                         "002_long.sql": f"-- migrate: no-transaction\nCREATE TABLE long_wait {setting}",
+                         "003_short_again.sql": f"CREATE TABLE short_again {setting}"})
+    Migrator(connect_factory(fresh_db), discover(d), lock_timeout="61s", statement_lock_timeout="4s").migrate()
+    assert [q(fresh_db, f"SELECT t FROM {t}")[0][0] for t in ("short_wait", "long_wait", "short_again")] == \
+        ["4s", "61s", "4s"]
+
+
+def test_migrations_wait_seconds_not_a_minute_for_a_table_lock():
+    m = Migrator(connect_factory("postgresql://unused"), [])
+    assert m.statement_lock_timeout == "5s" and m.lock_attempts * 5 <= 120   # ~2 minutes at most, in short waits
+
+
 # ------------------------------------------------------------------ adopting initdb-created databases
 def apply_raw(dsn, migrations):
     """What Postgres initdb did before this tool: run the files, record nothing."""

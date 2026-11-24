@@ -104,10 +104,17 @@ class Migrator:
 
     def __init__(self, connect: Callable[[], Connection], migrations: list[Migration],
                  lock_timeout: str = "60s", clock: Callable[[], float] = time.monotonic,
-                 lock_connect: Optional[Callable[[], Connection]] = None):
+                 lock_connect: Optional[Callable[[], Connection]] = None, statement_lock_timeout: str = "5s",
+                 lock_attempts: int = 20, sleep: Callable[[float], None] = time.sleep):
         self.connect = connect
         self.migrations = migrations
-        self.lock_timeout = lock_timeout
+        self.lock_timeout = lock_timeout      # waiting for another run (the advisory locks)
+        # waiting for a table a migration changes: while it waits, every later query on that table queues behind it,
+        # so give up after a few seconds (the queue goes on) and try again after a pause, `lock_attempts` times
+        # (common practice for online migrations; the defaults: 20 x (5 s + 1 s), about 2 minutes)
+        self.statement_lock_timeout = statement_lock_timeout
+        self.lock_attempts = lock_attempts
+        self.sleep = sleep
         self.clock = clock
         self.lock_connect = lock_connect  # the cluster-wide lock's connection (lock_connect_factory); None: none
 
@@ -197,6 +204,7 @@ class Migrator:
             # don't queue behind app locks forever
             conn.execute(sql.SQL("SET lock_timeout = {}").format(sql.Literal(self.lock_timeout)))
             conn.execute("SELECT pg_advisory_lock(%s)", (LOCK_KEY,))
+            conn.execute(sql.SQL("SET lock_timeout = {}").format(sql.Literal(self.statement_lock_timeout)))
             try:
                 if baseline is None and self._legacy_schema(conn):
                     raise MigrationError(
@@ -247,7 +255,33 @@ class Migrator:
         log.info("baselined migrations up to %03d", upto)
 
     def _apply(self, conn: Connection, m: Migration) -> str:
+        """Apply `m`, retrying a lock wait that timed out (nothing of it was applied: its transaction rolled back)."""
+        from psycopg import errors, sql
         label = f"{m.version:03d}_{m.name}"
+        if not m.transactional:
+            # its reason to exist is CREATE INDEX CONCURRENTLY, which blocks no query while it waits; cut short, it
+            # would leave an invalid index that the retry's IF NOT EXISTS then skips: the long wait, no retry
+            conn.execute(sql.SQL("SET lock_timeout = {}").format(sql.Literal(self.lock_timeout)))
+            try:
+                return self._apply_once(conn, m, label)
+            finally:
+                conn.execute(sql.SQL("SET lock_timeout = {}").format(sql.Literal(self.statement_lock_timeout)))
+        for attempt in range(1, self.lock_attempts + 1):
+            try:
+                return self._apply_once(conn, m, label)
+            except MigrationError as exc:
+                if not isinstance(exc.__cause__, errors.LockNotAvailable):
+                    raise
+                if attempt == self.lock_attempts:
+                    raise MigrationError(f"{label}: a table it changes stayed busy (a lock not granted within "
+                                         f"{self.statement_lock_timeout}, {attempt} times): run again when the "
+                                         "long query or transaction holding it is done") from exc.__cause__
+                log.warning("%s: a table it changes is busy (lock not granted within %s); attempt %d of %d, "
+                            "trying again", label, self.statement_lock_timeout, attempt, self.lock_attempts)
+                self.sleep(1.0)
+        raise AssertionError("unreachable")   # lock_attempts >= 1
+
+    def _apply_once(self, conn: Connection, m: Migration, label: str) -> str:
         log.info("applying %s", label)
         start = self.clock()
         record = ("INSERT INTO schema_migrations (version, name, checksum, duration_ms) VALUES (%s, %s, %s, %s)")

@@ -115,6 +115,11 @@ The schema lives in `migrations/NNN_name.sql`, and `python -m giodat migrate` ap
   roles). Each lock waits up to `lock_timeout` (60 s), so a run can wait twice that before it gives up with an error.
   Where the migrate login can't connect to `postgres` (some managed services), it logs a warning and runs on its own
   database's lock.
+- **Short waits for a busy table:** while a migration waits for a table's lock (a long query or transaction holds it),
+  Postgres queues every later query on that table behind it. So a migration waits at most 5 s, then lets go (the queue
+  moves on) and tries again a second later, 20 times (about 2 minutes) before the run fails with "stayed busy"; run it
+  again once the long query is done. A `-- migrate: no-transaction` migration (`CREATE INDEX CONCURRENTLY`, which
+  blocks no query while it waits) keeps the 60 s wait and isn't retried: cut short, it would leave an invalid index.
 - **Applied migrations can't be edited:** the checksum check refuses it. Add a new file instead.
 - **No transaction when you need it:** `-- migrate: no-transaction` as the first line, for `CREATE INDEX CONCURRENTLY`. Not yet safe with several `migrate` runs at once: a run waiting for the lock and a concurrent index build deadlock (`docs/STATUS.md`); until the runner waits differently, build indexes on small tables in a transaction, and run a concurrent build only from a single `migrate`.
 - **`--status` / `--check`:** list the state, or exit 1 if anything is pending (use it as a deploy gate).

@@ -72,7 +72,7 @@ not on the days they were decided.
 | 56 | [Kind is the dev stack, compose the second](0056-kind-is-the-dev-stack-compose-the-second.md) | 2026-11-12 | Accepted; `kind-up` deploys through Argo CD since 58; kind has SSO since 57 |
 | 57 | [SSO on kind: the identity provider outside the cluster](0057-sso-on-kind-the-identity-provider-outside-the-cluster.md) | 2026-11-12 | Accepted |
 | 58 | [GitOps on kind: Argo CD deploys the `lab` branch](0058-gitops-on-kind-argo-cd-deploys-the-lab-branch.md) | 2026-11-18 | Accepted |
-| 59 | [An upgrade drill on kind: back to the previous release, then forward, under traffic](0059-an-upgrade-drill-on-kind-back-to-the-previous-release-then.md) | 2026-11-18 | Accepted |
+| 59 | [An upgrade drill on kind: back to the previous release, then forward, under traffic](0059-an-upgrade-drill-on-kind-back-to-the-previous-release-then.md) | 2026-11-18 | Accepted; writes and short lock waits added by 69 |
 | 60 | [Kafka and Elasticsearch on three nodes each: tried, measured, reverted](0060-kafka-and-elasticsearch-on-three-nodes-each-tried-measured.md) | 2026-11-18 | Reverted: kept as the record of the trial |
 | 61 | [The edge limits each address before the API does; no external load balancer on kind](0061-the-edge-limits-each-address-before-the-api-does-no.md) | 2026-11-18 | Accepted |
 | 62 | [Billed storage is never estimated upward](0062-billed-storage-never-estimated-upward.md) | 2026-11-22 | Accepted |
@@ -82,3 +82,4 @@ not on the days they were decided.
 | 66 | [The deploy tests check the rendered kind overlay](0066-the-deploy-tests-check-the-rendered-kind-overlay.md) | 2026-11-23 | Accepted |
 | 67 | [The schema owner is not a superuser](0067-the-schema-owner-is-not-a-superuser.md) | 2026-11-24 | Accepted |
 | 68 | [Sharing, admin and billing changes commit with their audit event](0068-sharing-and-admin-changes-commit-with-their-audit-event.md) | 2026-11-24 | Accepted |
+| 69 | [Migrations wait seconds for a busy table, and the upgrade drill writes](0069-migrations-wait-seconds-for-a-table-and-the-drill-writes.md) | 2026-11-24 | Accepted |

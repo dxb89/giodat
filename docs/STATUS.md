@@ -42,9 +42,10 @@ Open from it:
   secure-cookie and mixed-content bugs; and an HTTP-to-HTTPS redirect (a second port mapping: a new cluster).
 - **e:** no node-failure drill: Elasticsearch and Kafka are single-node with budgets of 0 disruptions, so draining a
   node blocks on them (k would fix it).
-- **g:** `migrate` applying a migration while the old code serves isn't exercised, and the traffic only reads (a
-  database at the previous schema and writing traffic would cover both); the drill's `upgrade-drill` tenant stays in
-  the database. A release before 9fb9aeb (2026-11-12) can't run on kind.
+- **g:** `migrate` applying a migration while the old code serves isn't exercised (kind runs this tree's schema; a
+  drill from a restored previous-schema database would; ADR 69 covers the risks behind it: short lock waits, and the
+  drill writes). The drill's `upgrade-drill` tenant stays in the database. A release before 9fb9aeb (2026-11-12)
+  can't run on kind.
 - **k:** needs a bigger machine (or the model elsewhere): with the local model, this machine's 6 CPUs failed the
   ask and version tests on time.
 

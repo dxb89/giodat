@@ -1,7 +1,7 @@
 # 59. An upgrade drill on kind: back to the previous release, then forward, under traffic
 
 - Date: 2026-11-18
-- Status: Accepted
+- Status: Accepted; writes and short lock waits added by 69
 
 Invariant 16 says migrations only expand, so the previous release keeps working on this one's schema while a rollout
 runs; nothing proved it. `make kind-upgrade-drill`:
