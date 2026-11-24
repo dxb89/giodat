@@ -99,13 +99,18 @@ def _file_sql(m: Migration) -> LiteralString:
     return cast(LiteralString, m.sql)
 
 
+def _set_lock_timeout(conn: Connection, value: str) -> None:
+    from psycopg import sql
+    conn.execute(sql.SQL("SET lock_timeout = {}").format(sql.Literal(value)))
+
+
 class Migrator:
     """`connect()` returns a psycopg connection with autocommit on."""
 
     def __init__(self, connect: Callable[[], Connection], migrations: list[Migration],
                  lock_timeout: str = "60s", clock: Callable[[], float] = time.monotonic,
                  lock_connect: Optional[Callable[[], Connection]] = None, statement_lock_timeout: str = "5s",
-                 lock_attempts: int = 20, sleep: Callable[[float], None] = time.sleep):
+                 lock_attempts: int = 20, lock_pause_s: float = 1.0, sleep: Callable[[float], None] = time.sleep):
         self.connect = connect
         self.migrations = migrations
         self.lock_timeout = lock_timeout      # waiting for another run (the advisory locks)
@@ -113,7 +118,8 @@ class Migrator:
         # so give up after a few seconds (the queue goes on) and try again after a pause, `lock_attempts` times
         # (common practice for online migrations; the defaults: 20 x (5 s + 1 s), about 2 minutes)
         self.statement_lock_timeout = statement_lock_timeout
-        self.lock_attempts = lock_attempts
+        self.lock_attempts = max(1, lock_attempts)
+        self.lock_pause_s = lock_pause_s
         self.sleep = sleep
         self.clock = clock
         self.lock_connect = lock_connect  # the cluster-wide lock's connection (lock_connect_factory); None: none
@@ -132,8 +138,8 @@ class Migrator:
                         type(exc).__name__, exc)
             return None
         try:
-            from psycopg import errors, sql
-            conn.execute(sql.SQL("SET lock_timeout = {}").format(sql.Literal(self.lock_timeout)))
+            from psycopg import errors
+            _set_lock_timeout(conn, self.lock_timeout)
             conn.execute("SELECT pg_advisory_lock(%s)", (CLUSTER_LOCK_KEY,))
             return conn
         except errors.LockNotAvailable:
@@ -200,11 +206,10 @@ class Migrator:
         conn = self.connect()
         done: list[str] = []
         try:
-            from psycopg import sql
             # don't queue behind app locks forever
-            conn.execute(sql.SQL("SET lock_timeout = {}").format(sql.Literal(self.lock_timeout)))
+            _set_lock_timeout(conn, self.lock_timeout)
             conn.execute("SELECT pg_advisory_lock(%s)", (LOCK_KEY,))
-            conn.execute(sql.SQL("SET lock_timeout = {}").format(sql.Literal(self.statement_lock_timeout)))
+            _set_lock_timeout(conn, self.statement_lock_timeout)
             try:
                 if baseline is None and self._legacy_schema(conn):
                     raise MigrationError(
@@ -256,17 +261,17 @@ class Migrator:
 
     def _apply(self, conn: Connection, m: Migration) -> str:
         """Apply `m`, retrying a lock wait that timed out (nothing of it was applied: its transaction rolled back)."""
-        from psycopg import errors, sql
+        from psycopg import errors
         label = f"{m.version:03d}_{m.name}"
         if not m.transactional:
             # its reason to exist is CREATE INDEX CONCURRENTLY, which blocks no query while it waits; cut short, it
             # would leave an invalid index that the retry's IF NOT EXISTS then skips: the long wait, no retry
-            conn.execute(sql.SQL("SET lock_timeout = {}").format(sql.Literal(self.lock_timeout)))
-            try:
-                return self._apply_once(conn, m, label)
-            finally:
-                conn.execute(sql.SQL("SET lock_timeout = {}").format(sql.Literal(self.statement_lock_timeout)))
-        for attempt in range(1, self.lock_attempts + 1):
+            _set_lock_timeout(conn, self.lock_timeout)
+            done = self._apply_once(conn, m, label)   # a failure ends the run (and the session)
+            _set_lock_timeout(conn, self.statement_lock_timeout)
+            return done
+        attempt = 1
+        while True:
             try:
                 return self._apply_once(conn, m, label)
             except MigrationError as exc:
@@ -276,10 +281,10 @@ class Migrator:
                     raise MigrationError(f"{label}: a table it changes stayed busy (a lock not granted within "
                                          f"{self.statement_lock_timeout}, {attempt} times): run again when the "
                                          "long query or transaction holding it is done") from exc.__cause__
-                log.warning("%s: a table it changes is busy (lock not granted within %s); attempt %d of %d, "
-                            "trying again", label, self.statement_lock_timeout, attempt, self.lock_attempts)
-                self.sleep(1.0)
-        raise AssertionError("unreachable")   # lock_attempts >= 1
+            log.warning("%s: a table it changes is busy (lock not granted within %s); attempt %d of %d, trying "
+                        "again", label, self.statement_lock_timeout, attempt, self.lock_attempts)
+            self.sleep(self.lock_pause_s)
+            attempt += 1
 
     def _apply_once(self, conn: Connection, m: Migration, label: str) -> str:
         log.info("applying %s", label)

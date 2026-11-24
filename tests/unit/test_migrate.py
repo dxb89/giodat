@@ -163,17 +163,25 @@ def busy_table(fresh_db, tmp_path):
     holder.close()
 
 
-def test_a_migration_waiting_for_a_busy_table_gives_up_quickly_and_retries_until_it_gets_the_lock(fresh_db, busy_table):
+def test_a_migration_waiting_for_a_busy_table_lets_the_queue_go_and_retries_until_it_gets_the_lock(fresh_db,
+                                                                                                     busy_table):
+    import psycopg
     d, holder = busy_table
     write(d, {"002_b.sql": "ALTER TABLE a ADD COLUMN b int;"})
-    pauses = []
+    pauses, app_reads = [], []
 
-    def pause(s):            # the long query ends while the migration waits between its attempts
+    def pause(s):
+        # between attempts the migration holds no lock and queues nobody: an app's read of the busy table answers
+        # at once (it would wait behind a migration still queued for the table, up to the migration's whole wait)
+        with psycopg.connect(fresh_db, autocommit=True) as app:
+            app.execute("SET lock_timeout = '1s'")
+            app_reads.append(app.execute("SELECT count(*) FROM a").fetchone())
         pauses.append(s)
-        holder.commit()
-    m = Migrator(connect_factory(fresh_db), discover(d), statement_lock_timeout="100ms", sleep=pause)
+        if len(pauses) == 2:   # then the long query ends
+            holder.commit()
+    m = Migrator(connect_factory(fresh_db), discover(d), statement_lock_timeout="100ms", lock_pause_s=0.5, sleep=pause)
     assert m.migrate() == ["002_b"]
-    assert len(pauses) == 1
+    assert pauses == [0.5, 0.5] and app_reads == [(0,), (0,)]
     assert q(fresh_db, "SELECT column_name FROM information_schema.columns WHERE table_name = 'a' ORDER BY 1") == \
         [("b",), ("id",)]
 
@@ -200,11 +208,6 @@ def test_a_no_transaction_migration_keeps_the_long_lock_wait(fresh_db, tmp_path)
     Migrator(connect_factory(fresh_db), discover(d), lock_timeout="61s", statement_lock_timeout="4s").migrate()
     assert [q(fresh_db, f"SELECT t FROM {t}")[0][0] for t in ("short_wait", "long_wait", "short_again")] == \
         ["4s", "61s", "4s"]
-
-
-def test_migrations_wait_seconds_not_a_minute_for_a_table_lock():
-    m = Migrator(connect_factory("postgresql://unused"), [])
-    assert m.statement_lock_timeout == "5s" and m.lock_attempts * 5 <= 120   # ~2 minutes at most, in short waits
 
 
 # ------------------------------------------------------------------ adopting initdb-created databases

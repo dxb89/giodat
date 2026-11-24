@@ -18,10 +18,10 @@ for what it would add. The user's choice (2026-11-24): cover the two concrete ri
   reason to exist is `CREATE INDEX CONCURRENTLY`, which blocks no query while it waits, and cut short it would leave
   an invalid index that the retry's `IF NOT EXISTS` then skips.
 - **The drill writes.** Beside the reader, a second user of the drill's tenant uploads a small file every 10 s
-  (presigned, through the storage forward `make kind-e2e` uses), and shares an earlier upload with a third user and
-  takes it back: uploads, completes, ACL changes, and the outbox messages the old and new workers consume from each
-  other mid-rollout. Every request must answer 2xx, and every upload must end `indexed` within 10 minutes of the
-  stop.
+  (presigned, through the storage forward `make kind-e2e` uses), and once an earlier upload is indexed shares it with
+  a third user, who must then see it, and takes it back, after which they must not: uploads, completes, ACL changes,
+  and the outbox messages the old and new workers consume from each other mid-rollout. Every request must answer as
+  expected, and every upload must end `indexed` within 10 minutes of the stop (another final status fails at once).
 - **Still not covered:** the old code serving while a migration is applied. Expand-only migrations (invariant 16)
   keep the old code working on the new schema, which the drill checks; the lock waits above keep the applying from
   stalling it. A drill from a restored previous-schema database is the next step if a migration ever needs more.

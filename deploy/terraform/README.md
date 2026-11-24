@@ -197,7 +197,8 @@ instance (`giodat-pg-r`: app-db's `read_url`, `DATABASE_READ_URL`). The statemen
 ## Upgrade drill (2026-11-18)
 
 `make kind-upgrade-drill [PREVIOUS=<ref>]` (ADR 59, 69): under traffic (a signed-in user's API reads, and a second
-user's uploads and shares through the storage forward on `localhost:8333`), the app goes
+user's uploads through the storage forward on `localhost:8333`, and shares a third user must then see and, once
+revoked, not), the app goes
 back to the previous release's images (default: Gitea's `main`), which then run on this release's schema, and
 `make kind-up` brings this tree back; one failed request, or an upload not indexed within 10 minutes of the end, fails
 it. Run it before pushing a release to `main`. The

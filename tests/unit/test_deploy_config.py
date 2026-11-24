@@ -993,6 +993,7 @@ def test_the_upgrade_drill_rolls_back_to_the_previous_release_then_forward_under
     # writes too (ADR 69): a second user uploads through the storage forward and shares with a third; every write
     # must end indexed
     assert "kind_forward giodat seaweedfs-s3 8333 8333" in drill and "kind_stop_forwards" in drill
+    assert drill.index('kind_wait "storage') < drill.index("kind-traffic.py")   # the forward answers first
     assert all(f"$tmp/token-{u}" in drill for u in ("drill", "drill-writer", "drill-peer"))
     assert "kind_jwt_secret" in drill   # a sealed OpenBao stops it (kind-lib.sh: its own test)
     # this tree's images are built before the traffic: a build on the same machine starved the pods mid-rollout
@@ -1099,9 +1100,9 @@ def test_on_kind_the_edge_limits_each_address_before_the_api_does():
     # edge's average however fast the stack answers (2 connections per target, each at most 1/pause per second)
     traffic = (ROOT / "deploy/terraform/kind-traffic.py").read_text()
     pauses = [float(p) for p in re.findall(r'\("[a-z.]+", "/[^"]*", (?:True|False), ([0-9.]+)\)', traffic)]
-    write_every = re.search(r"^WRITE_EVERY_S = ([0-9.]+)", traffic, re.M)   # the writer: 4 API calls a cycle
+    write_every = re.search(r"^WRITE_EVERY_S = ([0-9.]+)", traffic, re.M)   # the writer: 7 API calls a cycle
     assert pauses and write_every
-    assert sum(2 / p for p in pauses) + 4 / float(write_every.group(1)) < mw["edge-ratelimit"]["rateLimit"]["average"]
+    assert sum(2 / p for p in pauses) + 7 / float(write_every.group(1)) < mw["edge-ratelimit"]["rateLimit"]["average"]
 
 
 def test_on_kind_each_postgres_cluster_archives_under_its_own_generation():

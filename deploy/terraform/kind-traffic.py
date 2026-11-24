@@ -6,9 +6,10 @@ Without a token: the routed apps (the API's liveness, the web apps' login pages)
 API reads that reach Postgres and Elasticsearch (the old and the new code during an upgrade). Not /readyz: its 503 is
 a pod asking to leave the rotation (a busy dependency), not a failed request, and users never call it.
 With a writer and a peer (two more users of the token's tenant): writes too, one cycle every WRITE_EVERY_S: an upload
-(through the presigned storage URL, kind-e2e's forward on localhost:8333), then sharing the writer's last indexed
-file with the peer and taking it back. Their outbox messages are what the old and new workers consume mid-rollout.
-After the stop, every uploaded file must end `indexed` within SETTLE_S.
+(through the presigned storage URL, kind-e2e's forward on localhost:8333: not through the edge), then, once an
+earlier upload is indexed, sharing it with the peer (who must then see it) and taking it back (who then mustn't).
+Their outbox messages are what the old and new workers consume mid-rollout. After the stop, every uploaded file must
+end `indexed` within SETTLE_S (another final status fails it at once).
 Only a 2xx counts as answered; exits 1 if any request failed, none was answered, or an upload didn't end indexed.
 """
 import hashlib
@@ -49,15 +50,17 @@ if token:
                 ("api.giodat.test", "/v1/search?q=report", True, 3.0)]
 
 
-WRITE_EVERY_S = 10.0   # a cycle makes at most 6 requests through the edge: under 1/s (the edge's limit, above)
+WRITE_EVERY_S = 10.0   # a cycle makes at most 7 requests through the edge: under 1/s (the edge's limit, above)
+FINAL = {"indexed", "rejected", "failed", "expired", "deleted"}
 SETTLE_S = 600         # after the stop: every upload indexed by then (a rollout's backlog, the CPU-capped lab)
 
 
-def counted(where: str, send: Any, url: str, **kw: Any) -> Any:
-    """`send(url, **kw)`'s response if it answered 2xx, else None (counted as failed)."""
+def counted(where: str, send: Any, url: str, expect: int = 0, **kw: Any) -> Any:
+    """`send(url, **kw)`'s response if it answered 2xx (or `expect`), else None (counted as failed)."""
     try:
         r = send(url, timeout=10, **kw)
-        ok, key = 200 <= r.status_code < 300, f"{where} {r.status_code}"
+        ok = r.status_code == expect if expect else 200 <= r.status_code < 300
+        key = f"{where} {r.status_code}"
     except Exception as e:
         r, ok, key = None, False, f"{where} {type(e).__name__}"
     with lock:
@@ -68,33 +71,51 @@ def counted(where: str, send: Any, url: str, **kw: Any) -> Any:
     return r if ok else None
 
 
-def writer(writer_token: str, peer_token: str, uploaded: list[str]) -> None:
+def write_cycle(s: requests.Session, peer: requests.Session, peer_user: dict, n: int, uploaded: list[str]) -> None:
     api = "https://api.giodat.test:8088"
+    data = f"upgrade drill write {n} at {time.time()}: quarterly report draft\n".encode()
+    body = {"filename": f"drill-{n}.txt", "size": len(data), "mime": "text/plain",
+            "sha256": hashlib.sha256(data).hexdigest()}
+    init = counted("api/v1/uploads", s.post, f"{api}/v1/uploads", json=body, verify=ca)
+    if init is not None:
+        file_id, up = init.json()["file_id"], init.json()["upload"]   # one small file: one presigned request
+        if up["method"] == "POST":
+            put = counted("storage", requests.post, up["url"], data=up["fields"],
+                          files={"file": ("upload", data, up["fields"]["Content-Type"])})
+        else:
+            put = counted("storage", requests.put, up["url"], data=data, headers=up["headers"])
+        if put is not None and counted("api/v1/uploads/complete", s.post,
+                                       f"{api}/v1/uploads/{file_id}/complete", verify=ca) is not None:
+            uploaded.append(file_id)
+    if len(uploaded) < 2:
+        return
+    file_id = uploaded[-2]   # an earlier upload: shared once indexed (a viewer sees only an indexed file)
+    status = counted("api/v1/uploads/{id}", s.get, f"{api}/v1/uploads/{file_id}", verify=ca)
+    if status is None or status.json()["status"] != "indexed":
+        return
+    shares, seen = f"{api}/v1/files/{file_id}/shares", f"{api}/v1/uploads/{file_id}"
+    if counted("api/v1/files/shares", s.post, shares, json={"email": peer_user["email"]}, verify=ca) is not None:
+        counted("api/v1/uploads/{id} (peer, shared)", peer.get, seen, verify=ca)
+        if counted("api/v1/files/shares (revoke)", s.delete, f"{shares}/{peer_user['user_id']}", verify=ca) is not None:
+            counted("api/v1/uploads/{id} (peer, revoked)", peer.get, seen, expect=404, verify=ca)
+
+
+def writer(writer_token: str, peer_token: str, uploaded: list[str]) -> None:
     s, peer = requests.Session(), requests.Session()
     s.headers["Authorization"], peer.headers["Authorization"] = f"Bearer {writer_token}", f"Bearer {peer_token}"
-    me = counted("api/v1/me (peer)", peer.get, f"{api}/v1/me", verify=ca)   # signed in once: shares need that
-    peer_user = me.json()["user"] if me is not None else None
+    me = counted("api/v1/me (peer)", peer.get, "https://api.giodat.test:8088/v1/me", verify=ca)   # signed in once
+    if me is None:
+        return   # counted: shares need the peer signed in
     n = 0
     while not open(stop_file).read().startswith("stop"):
         n += 1
-        data = f"upgrade drill write {n} at {time.time()}: quarterly report draft\n".encode()
-        body = {"filename": f"drill-{n}.txt", "size": len(data), "mime": "text/plain",
-                "sha256": hashlib.sha256(data).hexdigest()}
-        init = counted("api/v1/uploads", s.post, f"{api}/v1/uploads", json=body, verify=ca)
-        if init is not None:
-            file_id, up = init.json()["file_id"], init.json()["upload"]   # one small file: one presigned request
-            if up["method"] == "POST":
-                put = counted("storage", requests.post, up["url"], data=up["fields"],
-                              files={"file": ("upload", data, up["fields"]["Content-Type"])})
-            else:
-                put = counted("storage", requests.put, up["url"], data=data, headers=up["headers"])
-            if put is not None and counted("api/v1/uploads/complete", s.post,
-                                           f"{api}/v1/uploads/{file_id}/complete", verify=ca) is not None:
-                uploaded.append(file_id)
-        if peer_user and len(uploaded) > 1:   # an earlier upload, most likely indexed by now
-            shares = f"{api}/v1/files/{uploaded[-2]}/shares"
-            if counted("api/v1/files/shares", s.post, shares, json={"email": peer_user["email"]}, verify=ca):
-                counted("api/v1/files/shares (revoke)", s.delete, f"{shares}/{peer_user['user_id']}", verify=ca)
+        try:
+            write_cycle(s, peer, me.json()["user"], n, uploaded)
+        except Exception as e:   # noqa: BLE001 - an answer of the wrong shape: a failure, never a silent stop
+            with lock:
+                counts["failed"] += 1
+                key = f"write cycle {type(e).__name__}"
+                errors[key] = errors.get(key, 0) + 1
         time.sleep(WRITE_EVERY_S)
 
 
@@ -112,8 +133,10 @@ def settled(writer_token: str, uploaded: list[str]) -> list[str]:
                 left[file_id] = type(e).__name__
             if left[file_id] == "indexed":
                 del left[file_id]
+            elif left[file_id] in FINAL:   # rejected, failed...: never indexed now
+                return [f"{f} {st}" for f, st in left.items()]
         time.sleep(5)
-    return [f"{file_id} {status}" for file_id, status in left.items()]
+    return [f"{f} {st}" for f, st in left.items()]
 
 
 def worker(host: str, path: str, signed_in: bool, pause: float) -> None:

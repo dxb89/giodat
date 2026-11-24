@@ -72,6 +72,10 @@ new index, swap, delete the old one (`curl -u giodat-admin -X DELETE localhost:9
 
 `kubectl -n argocd get application giodat -o yaml`: `status.conditions` and `operationState.message` say why.
 - A hook failed (`migrate` first): its Job's log in Loki (`{pod=~"migrate-.*"}`); fix, `make kind-up` again.
+  "a table it changes stayed busy" (ADR 69): a long query or transaction held a table the migration changes for
+  ~2 minutes. Find it (`SELECT pid, now() - xact_start, state, query FROM pg_stat_activity WHERE pid = ANY
+  (pg_blocking_pids(<migrate's pid>))`, or every `idle in transaction` session), let it finish or end it
+  (`pg_terminate_backend(pid)`), and deploy again; nothing of the migration was applied.
 - "Failed to load target state": Argo can't render `lab` (a kustomize error: `kubectl kustomize
   --load-restrictor LoadRestrictionsNone deploy/k8s/overlays/kind`) or reach Gitea (`docker network connect --alias
   gitea kind gitea-server-1`; `make kind-up` does it).
