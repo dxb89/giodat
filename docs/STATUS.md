@@ -170,6 +170,31 @@ version); there is no "unlimited" value.
 - **The audit log's `actor` filter can't select an operator** (found 2026-11-24, a review; read, not verified):
   operator actions are recorded as `platform:<id>`, but `GET /v1/audit?actor=` takes only `[A-Za-z0-9_-]{1,64}`
   (`api.py`), so the colon is refused. Widen the pattern to allow that one prefix (and the operator console's filter).
+- **Production readiness, from a review of the docs** (2026-11-24; read, not verified). What a team running this
+  for customers would have that it doesn't, most urgent first:
+  1. **The files themselves have no backup.** Postgres has WAL archiving, a 5-minute RPO and a rehearsed restore;
+     the object storage (uploaded files, artifacts) has no versioning, replication or backup, and the RUNBOOK covers
+     storage *down*, not *lost*. Common practice: bucket versioning plus a copy in another failure domain (S3:
+     versioning + replication; object lock where contracts ask), a RUNBOOK section and a restore drill like
+     Postgres's. README's recovery targets should then name storage too.
+  2. **Alerts reach no person.** Alertmanager mails everything to the lab's Mailpit (`deploy/terraform/monitoring.tf`);
+     the 16 `severity: page` rules and the Watchdog dead man's switch go nowhere. Production: a pager receiver for
+     `page`, the Watchdog to an outside dead man's switch, email/chat for the rest.
+  3. **Nine alerts have no RUNBOOK entry:** `AuthFailureBurst`, `AccessDeniedBurst`, `IpGuardCutOff`,
+     `EdgeRefusingRequests`, `MalwareUploaded`, `DeleterRefusedMessage` (pages), `PostgresBackupFailed`,
+     `PostgresBackupStale`, `RetrierLagging`. Common practice: a `runbook_url` annotation on every rule, checked by a
+     test (every rule's URL names a RUNBOOK heading).
+  4. **No security or incident process:** no `SECURITY.md` (how to report a vulnerability, what we answer and when),
+     nothing on severities, who is told, customer communication or postmortems. The security alerts fire into it.
+  5. **No release process:** no git tags, no changelog; "released" means pushed to `main`, and ADR 70's steps
+     depend on "released everywhere". Common practice: a version tag per release, release notes, deploys and
+     rollbacks by version (the upgrade drill's `PREVIOUS` becomes the previous tag).
+  6. **Privacy and data protection undocumented:** what personal data is held and how long for each kind, data
+     subjects' requests (purge exists; audit rows under erasure are open, "Audit retention"), and subprocessors:
+     with `LLM_BACKEND=anthropic` document text goes to Anthropic. Customers' DPAs ask for all of it.
+  7. **Smaller:** encryption at rest not stated to readers (security class 15 says to state what isn't encrypted;
+     "Design review" 2 has the work); the quarantine's 30-day expiry unverified (README "Known limitations"); credential
+     rotation has procedures but no schedule or leaver policy (RUNBOOK "Rotating credentials").
 - **A scheduled dependency scan** (found 2026-11-23): the scan runs only when a lock changes or with an audit, and
   no bot runs Renovate, so a new CVE in an unchanged dependency goes unseen. Weekly on the CI runner once it runs;
   until then by hand, weekly, results under "Security audits".

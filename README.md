@@ -1,6 +1,6 @@
 # Giodat: file upload → ingestion pipeline → hybrid search
 
-Local-dev implementation of the design: direct-to-storage uploads, verified completion with a transactional outbox, scan → extract → index workers on Kafka, and BM25 + kNN search in Elasticsearch.
+A multi-tenant document search service: direct-to-storage uploads, verified completion with a transactional outbox, scan → extract → index workers on Kafka, and BM25 + kNN search in Elasticsearch.
 
 When something breaks: [`docs/RUNBOOK.md`](docs/RUNBOOK.md).
 
@@ -60,7 +60,7 @@ The full map, with the rules for each part, is in `CLAUDE.md` ("Layout", "Layere
 | `giodat/ports.py`, `giodat/adapters/` | the interfaces, and their implementations: Postgres, S3, Kafka, Elasticsearch, ClamAV, Redis, the extraction sandbox, embeddings, LLMs, in-memory fakes |
 | `giodat/domain.py`, `messages.py`, `prompting.py`, `config.py` | models and validation, event shapes, LLM prompts, settings |
 | `migrations/` | versioned schema migrations, applied by `python -m giodat migrate` (compose's `migrate` service runs it first) |
-| `tests/unit`, `tests/integration` | service tests on the in-memory and the Postgres repository (the Postgres side needs a database, see "Tests"), plus static checks of compose, layering and Python/TypeScript agreement |
+| `tests/unit`, `tests/integration` | service tests on the real Postgres repository with memory doubles of the other external systems (ADR 65; a database is needed, see "Tests"), plus static checks of compose, the kind overlay, layering and Python/TypeScript agreement |
 | `tests/e2e` | against the compose stack; `search_quality.py` is `make search-eval`, `load_ingest.py` is `make load-ingest`, `load_probe.py` is `make load-probe`, `oidc_refresh/` is `make oidc-refresh-check` |
 | `packages/shared` | TypeScript shared by the web apps: API client, formatting, types, the upload engine, sign-in helpers (dev tokens, OIDC refresh) |
 | `apps/web` | end-user Next.js app (http://localhost:3001) |
@@ -147,8 +147,10 @@ Builds install exact, hashed versions from lock files:
 
 `make lock` creates or refreshes them using the uv and node container images, so nothing needs installing locally. Commit the results.
 
-- **CI** (`.github/workflows/ci.yml`) fails if a lock is missing or out of date.
-- **Renovate** (`renovate.json`) proposes weekly grouped updates, refreshes the locks, and pins Docker images and GitHub Actions to digests.
+- **CI** (`.github/workflows/ci.yml`) fails if a lock is missing or out of date, once it runs: no runner does yet
+  (`docs/STATUS.md`, "The isolated CI runner"); until then the local run and the pre-push hook are the gate.
+- **Renovate** (`renovate.json`) is configured to propose weekly grouped updates, refresh the locks, and pin Docker
+  images and GitHub Actions to digests, but no bot runs it yet (STATUS): the dependency scan is run by hand.
 
 ## API
 
@@ -498,7 +500,7 @@ With none of them available, the tests that need it are skipped. CI sets `GIODAT
 
 The deploy tests (`tests/unit/test_deploy_config.py`) check the kind overlay as Argo CD renders it: kustomize, Argo CD's version, runs in Docker (ADR 66). Without Docker they skip; `GIODAT_REQUIRE_KUSTOMIZE=1` (the pre-push hook) fails them instead.
 
-**Browser tests** (`apps/web/e2e`, see its README) drive the web app through the whole stack. They cover upload → ready → search → download → ask → delete, rejections, malware, duplicates, retry and cancel, versions and conflicts, and sharing between two users. CI (`.github/workflows/e2e.yml`) runs both e2e suites on every PR, on a disposable runner VM (`deploy/ci-runner`), and keeps Playwright traces and videos of failures.
+**Browser tests** (`apps/web/e2e`, see its README) drive the web app through the whole stack. They cover upload → ready → search → download → ask → delete, rejections, malware, duplicates, retry and cancel, versions and conflicts, and sharing between two users. CI (`.github/workflows/e2e.yml`) is written to run both e2e suites on every PR, on a disposable runner VM (`deploy/ci-runner`), keeping Playwright traces and videos of failures; that runner isn't built yet (STATUS), so they run by hand: `make kind-e2e`, and compose's before a release.
 
 ## Configuration reference
 
@@ -576,7 +578,6 @@ its own values in `docker-compose.yml`.
 | Single Redis | Managed Redis with a replica (the limiter fails open meanwhile) |
 | `files-proxy` nginx on `:8334` | CDN on a separate registrable domain with a response-headers policy |
 | `pgbouncer/` with the dev password in `userlist.txt` | Your pooler (or the platform's, e.g. CNPG's Pooler, RDS Proxy): users looked up with `auth_query` or listed as SCRAM secrets, never plain passwords; the login's password generated |
-| Admin CLI | An admin API behind an operator role claim, with an audit log |
 | Single-node ES / Kafka | Replicated clusters, index aliases per tenant tier |
 
 ## Upload size enforcement
