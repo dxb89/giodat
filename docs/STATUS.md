@@ -166,6 +166,9 @@ version); there is no "unlimited" value.
      statement text (as db-login did; `log_statement` is off): a SCRAM verifier would keep them out of any log.
   3. `make kind-upgrade-drill` can fail on this machine's memory: 4 of 8601 requests timed out within one second
      while every pod rolled (2026-11-24, ~7 GB free); the rerun passed with none.
+- **The audit log's `actor` filter can't select an operator** (found 2026-11-24, a review; read, not verified):
+  operator actions are recorded as `platform:<id>`, but `GET /v1/audit?actor=` takes only `[A-Za-z0-9_-]{1,64}`
+  (`api.py`), so the colon is refused. Widen the pattern to allow that one prefix (and the operator console's filter).
 - **A scheduled dependency scan** (found 2026-11-23): the scan runs only when a lock changes or with an audit, and
   no bot runs Renovate, so a new CVE in an unchanged dependency goes unseen. Weekly on the CI runner once it runs;
   until then by hand, weekly, results under "Security audits".

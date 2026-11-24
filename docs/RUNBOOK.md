@@ -373,10 +373,12 @@ instead (an outage then becomes a full API outage).
 Postgres refusing `audit_events` inserts (a full disk, a lock held on the table, a broken grant) fails downloads,
 searches, asks and billing exports, and also sharing, admin actions and billing adjustments: those commit with their
 event or not at all (ADR 68), so they answer 500 and change nothing. File uploads and deletes go on, their events
-lost (`giodat_audit_write_errors_total`, the API's "audit write failed" logs); a purge's last step retries until it
-can record its end. `HighErrorRate` fires. The refused requests log "unhandled error on <method> <path>" with the
-Postgres error (not counted as audit write errors); fix its cause (disk, the grant: `\dp audit_events` as the owner
-should show `giodat_app=ar`); users retry. Nothing to replay: a refused change was never made.
+lost (`giodat_audit_write_errors_total`, the API's "audit write failed" logs); a purge's last step is retried
+through the retry tiers, then dead-lettered ("A user purge that never finished"). `HighErrorRate` fires. A refused
+request logs "unhandled error on <method> <path>" with the Postgres error (500), or "dependency timeout on ..." (503)
+when the insert timed out; neither counts as an audit write error. Fix the cause (disk, the grant: `\dp
+audit_events` as the owner should show `giodat_app=ar`); users retry. Apart from a dead-lettered purge, nothing to
+replay: a refused change was never made.
 
 ## Storage (S3 / SeaweedFS) down
 
