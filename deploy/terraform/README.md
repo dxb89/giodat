@@ -384,7 +384,8 @@ kind delete cluster --name lab               # everything, including the data
   (or `IdempotentWrite`); the APIs only ping, so they no longer make a producer at all (an admin client pings).
 - **A local chart changed only with its version:** the helm provider compares the chart's version, not its files;
   a forgotten bump left a template change unapplied (2026-11-24). Now each local chart's files are hashed into its
-  release's values (`chart_files`, main.tf), and a new local chart joins that list (`test_deploy_config.py` checks).
+  release's values (`chart_files`, main.tf: every `charts/*/Chart.yaml`); a new local chart's release passes its
+  `chartFiles` value too (`test_deploy_config.py` checks).
 - **Jobs that delete themselves show as drift:** the setup Jobs remove themselves 10 minutes after finishing
   (`ttlSecondsAfterFinished`), so Terraform kept wanting to create them again. Under Argo CD they're sync hooks
   instead (`migrate` before the rollout): "every deploy migrates" by design.

@@ -6,7 +6,8 @@ locals {
   # our local charts' files, hashed into their releases' values (`chartFiles`): the helm provider compares a local
   # chart's version, not its files, so a template change alone wasn't applied (a deploy stalled on a missing Secret,
   # 2026-11-24). A changed hash is a changed value: Helm upgrades the release.
-  chart_files = { for c in [for f in fileset("${path.module}/charts", "*/Chart.yaml") : dirname(f)] : c => sha256(join("", [
+  local_charts = [for f in fileset("${path.module}/charts", "*/Chart.yaml") : dirname(f)]
+  chart_files = { for c in local.local_charts : c => sha256(join("", [
     for f in sort(fileset("${path.module}/charts/${c}", "**")) : "${f}:${filesha256("${path.module}/charts/${c}/${f}")}"
   ])) }
 }
