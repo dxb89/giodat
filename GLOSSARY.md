@@ -21,7 +21,8 @@ _Avoid:_ "account", "member".
 
 ### Tenant admin
 
-A user who manages their own tenant: its users, its usage and its audit log.
+A user who manages their own tenant: its users, its usage, its billing and its
+audit log.
 
 ### Operator
 
@@ -41,11 +42,14 @@ The name of what a tenant pays for. It doesn't set anything by itself: a
 tenant's quota and rate limits are its own settings, which operators keep in
 line with its plan.
 
-### Retention
+### Version retention
 
 How many old versions a tenant keeps for each file, besides the current one.
 Older ready versions beyond that number are pruned; 0 keeps only the current
 version.
+
+_Avoid:_ "retention" alone (it also means how long audit, billing and backup
+records are kept).
 
 ### Usage
 
@@ -182,8 +186,8 @@ Only the owner may share the file, delete it or delete its versions.
 
 ### Editor
 
-A user a file is shared with who may also add versions, see its version history
-and activity, and download older versions.
+A user a file is shared with who may also add versions, restore older ones, see
+its version history and activity, and download older versions.
 
 ### Viewer
 
@@ -221,9 +225,9 @@ What happened to one file and by whom, for its owner and editors.
 
 ### Audit log
 
-What happened in a tenant and by whom (uploads, downloads, searches, shares,
-admin actions), for its tenant admins. A file's activity is its part of the
-audit log.
+What happened in a tenant and by whom (uploads, downloads, searches, asks,
+shares, admin actions, purges, billing adjustments and exports), for its tenant
+admins. A file's activity is its part of the audit log.
 
 _Avoid:_ "history" (a file's version history is its versions, not its activity).
 
@@ -236,13 +240,14 @@ at once, and its contents are removed for good shortly after.
 
 ### Prune
 
-The tenant's retention removes old versions beyond the number the tenant keeps.
+The tenant's version retention removes old versions beyond the number the tenant
+keeps.
 
 ### Purge
 
 A tenant admin removes a user from the tenant: the user is deactivated at once,
 and every file they own is then deleted in the background, including versions
-other users added to those files.
+other users added to those files, and every share they were given is revoked.
 
 _Avoid:_ "purge" for removing stored contents in general; that is part of
 delete, prune and purge alike.

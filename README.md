@@ -236,7 +236,7 @@ How versions behave:
 - **Newer always wins.** The pointer only moves forward, so a late v2 can't override v3. Older versions' chunks are removed from the index after each swap, and search also drops chunks of non-current versions during the swap window.
 - **No lost updates.** If `If-Match` doesn't name the latest version, the response is 409 `version_conflict`. Identical bytes return the current version unchanged.
 - **Cheap restores.** A restore copies the version's bytes and stored chunks server-side and goes straight to indexing, with no rescan or re-extraction.
-- **Quota and retention.** Every kept version counts against the tenant quota. Housekeeping prunes indexed, non-current versions beyond the tenant's `keep_versions` (default 20; `admin tenant-update --keep-versions N`).
+- **Quota and version retention.** Every kept version counts against the tenant quota. Housekeeping prunes indexed, non-current versions beyond the tenant's `keep_versions` (default 20; `admin tenant-update --keep-versions N`).
 
 ### Sharing
 
