@@ -11,6 +11,7 @@ import functools
 import json
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -43,10 +44,10 @@ def _render_kind() -> tuple[tuple[dict, ...], str, bool]:
     cmd = ["docker", "run", "--rm", "-v", f"{ROOT}:/repo:ro", "-w", "/repo", KUSTOMIZE_IMAGE, "build",
            "--load-restrictor", "LoadRestrictionsNone", "deploy/k8s/overlays/kind"]
     try:
-        subprocess.run(["docker", "version"], capture_output=True, timeout=30, check=True)
+        subprocess.run(["docker", "version"], capture_output=True, text=True, timeout=30, check=True)
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
     except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
-        return (), f"no Docker: {getattr(e, 'stderr', None) or e}", False
+        return (), f"no Docker: {(getattr(e, 'stderr', None) or str(e)).strip()}", False
     if proc.returncode:
         return (), proc.stderr.strip(), proc.returncode < 125
     return tuple(d for d in yaml.safe_load_all(proc.stdout) if d), "", False
@@ -60,6 +61,15 @@ def on_kind(*kinds: str) -> list[dict]:
     if problem:
         pytest.skip(f"can't render the kind overlay: {problem}")
     return [d for d in docs if not kinds or d["kind"] in kinds]
+
+
+def test_a_docker_daemon_that_does_not_answer_is_reported_as_text(monkeypatch, tmp_path):
+    if not shutil.which("docker"):
+        pytest.skip("no docker client")
+    monkeypatch.setenv("DOCKER_HOST", f"unix://{tmp_path}/no-daemon.sock")
+    docs, problem, broken = _render_kind.__wrapped__()
+    assert (docs, broken) == ((), False)
+    assert problem.startswith("no Docker: ") and "b'" not in problem and "\\n" not in problem
 
 
 def kind_object(kind: str, name: str) -> dict:
@@ -1201,3 +1211,22 @@ def test_kind_e2e_warms_the_model_before_its_suites_through_the_path_the_gateway
     allowed = set(re.findall(r"location = (/\S+)", gateway))
     path = re.search(r'"(/api/\w+)"', body)
     assert allowed and path and path.group(1) in allowed
+
+
+def test_every_local_chart_is_applied_when_its_files_change():
+    """The helm provider upgrades a release when its chart's version or its values change, not its files: each local
+    chart's files are hashed into its release's values (main.tf's chart_files), so a template change is applied."""
+    charts = {p.name for p in (ROOT / "deploy/terraform/charts").iterdir() if p.is_dir()}
+    main = (ROOT / "deploy/terraform/main.tf").read_text()
+    hashed = re.search(r'chart_files = \{ for c in \[([^\]]*)\]', main)
+    assert hashed and set(re.findall(r'"([^"]+)"', hashed.group(1))) == charts
+    releases = re.findall(r'resource "helm_release" "\w+" \{(.*?)\n\}',
+                          " ".join(p.read_text() for p in sorted((ROOT / "deploy/terraform").glob("*.tf"))), re.S)
+    used = {}
+    for body in releases:
+        chart = re.search(r'chart\s*=\s*"\$\{path\.module\}/charts/([^"]+)"', body)
+        if chart:
+            used[chart.group(1)] = body
+    assert set(used) == charts
+    for name, body in used.items():
+        assert f'chartFiles = local.chart_files["{name}"]' in body, name

@@ -17,6 +17,7 @@ import shutil
 import socket
 import subprocess
 import uuid
+from typing import NoReturn
 from urllib.parse import urlparse, urlunparse
 
 import pytest
@@ -26,7 +27,7 @@ REQUIRED = os.environ.get("GIODAT_REQUIRE_POSTGRES") == "1"
 
 _TESTCONTAINERS_IMAGE = "postgres:16.15@sha256:f9a7b9ebf6f56201f949db745e47bc423c0f0f8294bafe991cc10bf74b029657"
 
-def unavailable(reason: str):
+def unavailable(reason: str) -> NoReturn:
     if REQUIRED:
         pytest.fail(f"Postgres tests required but unavailable: {reason}")
     pytest.skip(f"Postgres unavailable: {reason}")
@@ -88,13 +89,20 @@ def _from_binaries(tmp):
 
 def _from_docker():
     try:
+        from docker.errors import DockerException
         from testcontainers.postgres import PostgresContainer
     except ImportError:
         return None
 
     def gen():
-        with PostgresContainer(_TESTCONTAINERS_IMAGE, driver=None) as pg:
+        try:  # the client asks the daemon on construction, the container starts on entry
+            pg = PostgresContainer(_TESTCONTAINERS_IMAGE, driver=None).start()
+        except DockerException as e:
+            unavailable(f"Docker: {e}")
+        try:
             yield from _from_url(pg.get_connection_url())
+        finally:
+            pg.stop()
     return gen()
 
 

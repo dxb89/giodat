@@ -165,18 +165,12 @@ version); there is no "unlimited" value.
   gets the runner's Docker socket or a pinned kustomize binary, ADR 66); the pre-push hook (`make hooks`, `.githooks/pre-push`) checks lint, types and the unit
   tests before main is pushed, if installed.
 - **Small follow-ups found by the reviews, 2026-11-23/24** (none urgent):
-  1. `tests/pgfixture.py`: with no `TEST_DATABASE_URL`, no local Postgres binaries and Docker's daemon down,
-     testcontainers raises `DockerException`, which isn't turned into a skip: the Postgres tests error instead.
-  2. The deploy tests' skip message (`_render_kind`) shows `docker version`'s stderr as bytes (`b'...'`).
-  3. `charts/secrets` must get a new `version` with every template change, or Terraform doesn't apply it (a deploy
-     stalled on a missing Secret, 2026-11-24): nothing checks it. A static test could compare the templates' hash
-     with one recorded beside the version.
-  4. The migrate Job's init container skips `db-roles` on an image without it (`shortcut:`, ADR 67): remove it once
+  1. The migrate Job's init container skips `db-roles` on an image without it (`shortcut:`, ADR 67): remove it once
      no release before ADR 67 can be deployed (the upgrade drill's `PREVIOUS` past it).
-  5. `db-roles`: two runs at once could fail on `duplicate_object` (a retry covers it: one Job, compose's one
+  2. `db-roles`: two runs at once could fail on `duplicate_object` (a retry covers it: one Job, compose's one
      service); 011's `EXCEPTION WHEN duplicate_object` guard would make it quiet. It sends passwords in the
      statement text (as db-login did; `log_statement` is off): a SCRAM verifier would keep them out of any log.
-  6. `make kind-upgrade-drill` can fail on this machine's memory: 4 of 8601 requests timed out within one second
+  3. `make kind-upgrade-drill` can fail on this machine's memory: 4 of 8601 requests timed out within one second
      while every pod rolled (2026-11-24, ~7 GB free); the rerun passed with none.
 - **A scheduled dependency scan** (found 2026-11-23): the scan runs only when a lock changes or with an audit, and
   no bot runs Renovate, so a new CVE in an unchanged dependency goes unseen. Weekly on the CI runner once it runs;

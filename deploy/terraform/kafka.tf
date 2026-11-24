@@ -22,7 +22,8 @@ resource "helm_release" "kafka" {
   chart     = "${path.module}/charts/kafka"                   # our cluster's custom resources (Kafka, KafkaNodePool)
   namespace = kubernetes_namespace_v1.giodat.metadata[0].name # its settings: charts/kafka/values.yaml
   # who may do what (ADR 41): kafka/access.json, the one definition (compose's turn is next)
-  values     = [yamlencode({ for k, v in jsondecode(file("${path.module}/../../kafka/access.json")) : k => v if k != "_" })]
+  values = [yamlencode({ for k, v in jsondecode(file("${path.module}/../../kafka/access.json")) : k => v if k != "_" }),
+  yamlencode({ chartFiles = local.chart_files["kafka"] })]
   timeout    = 900                             # a first install's ACL hook waits for Kafka and its admin user
   depends_on = [helm_release.strimzi_operator] # its CRDs first
 }

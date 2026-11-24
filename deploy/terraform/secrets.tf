@@ -110,7 +110,7 @@ resource "helm_release" "secrets" {
     identities    = [for i in local.s3_identities : { name = i.name, accessKey = local.s3_access_key[i.name], actions = i.actions }]
     appIdentities = local.s3_names # the ones with an s3-<name> Secret
     esUsers       = sort(tolist(local.es_users))
-  })]
+  }), yamlencode({ chartFiles = local.chart_files["secrets"] })]
   depends_on = [helm_release.external_secrets, kubernetes_cluster_role_binding_v1.eso_token_review,
   vault_kubernetes_auth_backend_role.eso, vault_kubernetes_auth_backend_config.kind]
 }

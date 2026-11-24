@@ -134,8 +134,8 @@ kubectl -n giodat get kafka,kafkanodepool          # ready, version; the node po
 ```
 
 Its controller quorum is static: Strimzi can't grow or shrink it in place. Changing the node count means re-forming
-the cluster at an idle moment (RUNBOOK "Kind: Kafka has to be re-formed"). When `charts/kafka` changes, bump its
-version in `Chart.yaml`: Terraform compares the version, not the files.
+the cluster at an idle moment (RUNBOOK "Kind: Kafka has to be re-formed"). A change to `charts/kafka` is applied
+as it is: its files' hash is one of the release's values (`chart_files`, main.tf).
 
 ## Credentials: OpenBao, ESO, Reloader (2026-11-11)
 
@@ -382,7 +382,9 @@ kind delete cluster --name lab               # everything, including the data
   before adding things next to it.
 - **Least privilege meets protocol details:** an idempotent producer asks for a producer id, which needs write rights
   (or `IdempotentWrite`); the APIs only ping, so they no longer make a producer at all (an admin client pings).
-- **A local chart changes only with its version:** Terraform compares the chart's version, not its files: bump it.
+- **A local chart changed only with its version:** the helm provider compares the chart's version, not its files;
+  a forgotten bump left a template change unapplied (2026-11-24). Now each local chart's files are hashed into its
+  release's values (`chart_files`, main.tf), and a new local chart joins that list (`test_deploy_config.py` checks).
 - **Jobs that delete themselves show as drift:** the setup Jobs remove themselves 10 minutes after finishing
   (`ttlSecondsAfterFinished`), so Terraform kept wanting to create them again. Under Argo CD they're sync hooks
   instead (`migrate` before the rollout): "every deploy migrates" by design.
