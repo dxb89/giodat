@@ -362,6 +362,21 @@ def test_audit_endpoint_requires_admin_role(c):
     assert admin.get("/v1/me").json()["user"]["is_admin"] is True
 
 
+def test_a_tenant_admin_finds_an_operators_actions_by_their_actor_id(c):
+    # operators' actions are recorded in the tenant as `platform:<id>` (README "Audit log"); the filter took only
+    # [A-Za-z0-9_-] and refused the colon (400), so they couldn't be found
+    from giodat.domain import TenantStatus, User
+    app = create_app(c)
+    admin = AsgiClient(app, headers={**ALICE, "X-User-Roles": "tenant_admin"})
+    admin.get("/v1/me")
+    c.admin.set_tenant_status("acme", TenantStatus.ACTIVE, actor=User("ops", "platform"))
+    r = admin.get("/v1/audit", params={"actor": "platform:ops"})
+    assert r.status_code == 200
+    assert [e["action"] for e in r.json()["events"]] == ["admin.tenant_active"]
+    for bad in ("platform:", "platform:ops:x", "other:ops", "a" * 65):
+        assert admin.get("/v1/audit", params={"actor": bad}).status_code in (400, 422), bad
+
+
 # ------------------------------------------------------------------ admin + platform routes
 def test_admin_routes_need_tenant_admin(c):
     app = create_app(c)

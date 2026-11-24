@@ -510,7 +510,8 @@ def create_app(container: Container) -> FastAPI:
              summary="Tenant audit log (needs the tenant admin role in the token)")
     def audit_log(request: Request,
                   file_id: Optional[str] = Query(default=None, pattern=r"^[0-9a-f]{32}$"),
-                  actor: Optional[str] = Query(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$"),
+                  # an operator's actions are recorded as platform:<id> (README "Audit log")
+                  actor: Optional[str] = Query(default=None, pattern=r"^(platform:)?[A-Za-z0-9_-]{1,64}$"),
                   action: Optional[str] = Query(default=None, max_length=64),
                   since: Optional[float] = Query(default=None, description="unix seconds"),
                   until: Optional[float] = Query(default=None, description="unix seconds"),

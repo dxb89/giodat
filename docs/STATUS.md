@@ -188,9 +188,6 @@ version); there is no "unlimited" value.
      minutes later passed 13 each time. `kind-e2e` waits for the rollouts it sees at its start; a second rollout
      (Reloader after ESO refreshes a changed Secret) can start after that. Not verified which; a fix would wait for
      every Deployment to stay unchanged for a minute before forwarding.
-- **The audit log's `actor` filter can't select an operator** (found 2026-11-24, a review; read, not verified):
-  operator actions are recorded as `platform:<id>`, but `GET /v1/audit?actor=` takes only `[A-Za-z0-9_-]{1,64}`
-  (`api.py`), so the colon is refused. Widen the pattern to allow that one prefix (and the operator console's filter).
 - **Production readiness, from a review of the docs** (2026-11-24; read, not verified). What a team running this
   for customers would have that it doesn't, most urgent first:
   1. **The files themselves have no backup.** Postgres has WAL archiving, a 5-minute RPO and a rehearsed restore;
