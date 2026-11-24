@@ -6,6 +6,7 @@ from decimal import Decimal
 
 import pytest
 from helpers import drain, upload
+from psycopg.errors import InsufficientPrivilege
 
 from giodat.billing import storage_gb_months
 from giodat.domain import User
@@ -385,6 +386,14 @@ def test_a_billing_download_is_audited_and_refused_without_its_audit_entry(c):
     c.repo.add_audit = broken
     with pytest.raises(RuntimeError):
         c.billing.export(ops, period)
+
+
+def test_an_adjustment_without_its_audit_event_is_not_recorded(c, audit_refused):
+    period = closed_with_tokens(c)
+    ops = c.identity.resolve(OPS)
+    with audit_refused(), pytest.raises(InsufficientPrivilege):
+        c.billing.add_adjustment(ops, "acme", period, "seats", "-1", "goodwill")
+    assert c.repo.list_adjustments("acme", period) == []
 
 
 def test_a_tenant_admins_billing_view_is_built_from_what_they_may_see(c):

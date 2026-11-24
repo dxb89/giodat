@@ -123,12 +123,6 @@ version); there is no "unlimited" value.
   waiter's statement, which waits for the build's lock); README and `migrate.py` warn about it. Fix when a large table
   needs one: wait for the lock with `pg_try_advisory_lock` in a loop (no statement left waiting), and keep the
   concurrent-runs test with such a migration in it.
-- **Audit events outside the change's transaction** (found 2026-11-22; read, not verified): `AuditService.record`
-  writes the event after the change it records, in its own transaction. Data-returning reads fail closed (invariant
-  10), but an admin or sharing action whose audit write fails stays committed with no event (counted in
-  `AUDIT_ERRORS`, logged). First: list which actions that covers. If they must be all-or-nothing, the fix is the repo
-  method taking the audit event into its own transaction (as `transition` takes `outbox`), not a unit of work
-  (ADR 21: one transition, one transaction).
 - **Audit retention** (reviewed 2026-11-22; read, not verified). The pruning itself is the usual approach (~13
   months, monthly partitions dropped whole, ADR 46; append-only; batched purge; a 365-day floor Postgres enforces,
   ADR 64). Before outside customers, or when a contract asks: archive a month to write-once storage (S3 Object

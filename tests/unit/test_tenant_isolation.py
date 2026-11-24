@@ -29,7 +29,8 @@ def _scoped_port_methods() -> set[str]:
     tree = ast.parse((ROOT / "giodat/ports.py").read_text())
     return {f.name for c in tree.body if isinstance(c, ast.ClassDef) and c.name.endswith("Repo")
             for f in c.body if isinstance(f, ast.FunctionDef)
-            if {a.arg for a in f.args.args + f.args.kwonlyargs} & {"tenant_id", "tenant", "file_ids", "keys"}}
+            if {a.arg for a in f.args.posonlyargs + f.args.args + f.args.kwonlyargs}
+            & {"tenant_id", "tenant", "file_ids", "keys"}}
 
 
 def test_every_repository_method_taking_a_tenant_or_ids_is_checked_for_isolation():

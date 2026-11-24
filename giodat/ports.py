@@ -182,8 +182,9 @@ class DirectoryRepo(Protocol):
     def create_tenant(self, tenant: Tenant) -> None:
         """Insert if absent (concurrent first logins must not fail)."""
         ...
-    def update_tenant(self, tenant_id: str, **fields) -> bool:
-        """Set `fields` (only from TENANT_UPDATABLE: ValueError otherwise). False: no such tenant, or no fields."""
+    def update_tenant(self, tenant_id: str, audit: Sequence[AuditEvent] = (), /, **fields) -> bool:
+        """Set `fields` (only from TENANT_UPDATABLE: ValueError otherwise), with `audit` in the same transaction.
+        False: no such tenant, or no fields (nothing written)."""
         ...
 
     def get_account(self, user_id: str) -> Optional[Account]: ...
@@ -191,20 +192,25 @@ class DirectoryRepo(Protocol):
     def create_account(self, account: Account) -> None:
         """Insert if absent."""
         ...
-    def update_account(self, user_id: str, **fields) -> bool:
+    def update_account(self, user_id: str, audit: Sequence[AuditEvent] = (), /, **fields) -> bool:
         """Set `fields` (only from ACCOUNT_UPDATABLE: ValueError otherwise; an email another user of the tenant has:
-        Conflict). False: no such user, or no fields."""
+        Conflict), with `audit` in the same transaction. False: no such user, or no fields (nothing written)."""
         ...
-    def request_purge(self, user_id: str, now: float, outbox: Sequence[OutboxMessage]) -> bool:
-        """Mark the user's purge as requested and queue its job, in one transaction (False: no such user)."""
+    def request_purge(self, user_id: str, now: float, outbox: Sequence[OutboxMessage],
+                      audit: Sequence[AuditEvent] = ()) -> bool:
+        """Mark the user's purge as requested, queue its job and record `audit`, in one transaction (False: no such
+        user)."""
         ...
     def find_account_by_email(self, tenant_id: str, email: str) -> Optional[Account]: ...
 
-    def add_share(self, share: Share, outbox: Sequence[OutboxMessage] = ()) -> str:
-        """Upsert a share (+ files.acl + outbox, atomically). Returns
+    def add_share(self, share: Share, outbox: Sequence[OutboxMessage] = (), audit: Sequence[AuditEvent] = ()) -> str:
+        """Upsert a share (+ files.acl + outbox + audit, atomically). Returns
         "created", "updated" (role changed) or "unchanged" (nothing written)."""
         ...
-    def remove_share(self, file_id: str, user_id: str, outbox: Sequence[OutboxMessage] = ()) -> bool: ...
+    def remove_share(self, file_id: str, user_id: str, outbox: Sequence[OutboxMessage] = (),
+                     audit: Sequence[AuditEvent] = ()) -> bool:
+        """Delete a share (+ files.acl + outbox + audit, atomically); False: there was none (nothing written)."""
+        ...
     def list_shares(self, file_id: str) -> list[Share]: ...
     def share_role(self, file_id: str, user_id: str) -> Optional[str]: ...
     def files_owned_by(self, owner_id: str) -> list[FileRecord]:
@@ -264,7 +270,10 @@ class AdminRepo(Protocol):
 
 
 class AuditRepo(Protocol):
-    def add_audit(self, event: AuditEvent) -> None: ...
+    def add_audit(self, event: AuditEvent) -> None:
+        """Write one event on its own. A change that must not commit without its event passes the event to the repo
+        method making the change instead (its `audit` argument): one transaction."""
+        ...
     def list_audit(self, tenant_id: str, *, before_id: Optional[int] = None, limit: int = 50,
                    file_id: Optional[str] = None, actor_id: Optional[str] = None,
                    action: Optional[str] = None, since: Optional[float] = None,
@@ -285,10 +294,13 @@ class BillingRepo(Protocol):
         """Insert the frozen period, its tokens and seat list in one transaction; False if it was closed already."""
         ...
     def get_billing_period(self, tenant_id: str, period: str) -> Optional[ClosedPeriod]: ...
-    def erase_seats(self, user_id: str, on: str) -> int:
-        """A purged user: every seat of theirs (open sets and closed lists) keeps only the day they were erased."""
+    def erase_seats(self, user_id: str, on: str, audit: Sequence[AuditEvent] = ()) -> int:
+        """A purged user: every seat of theirs (open sets and closed lists) keeps only the day they were erased;
+        `audit` in the same transaction (nothing written for an unknown user)."""
         ...
-    def add_adjustment(self, adjustment: Adjustment) -> None: ...
+    def add_adjustment(self, adjustment: Adjustment, audit: Sequence[AuditEvent] = ()) -> None:
+        """Record the adjustment and `audit` in one transaction."""
+        ...
     def list_adjustments(self, tenant_id: str, period: str) -> list[Adjustment]: ...
     def unpushed_billing_periods(self) -> list[tuple[ClosedPeriod, Optional[str]]]:
         """Closed periods not yet pushed, oldest first, with their tenant's billing customer id (None: unlinked)."""

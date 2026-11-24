@@ -4,9 +4,13 @@ Append-only `audit_events` (a trigger blocks UPDATE; DELETE only via the
 retention job). Reads are scoped to one tenant and need the tenant-admin role,
 except a file's own activity, which its owner and editors can see.
 
-Write policy: reads that hand out data (downloads, search, ask) are
-fail-closed: if the event can't be written the request fails. Mutations are
-recorded after they commit, so a failed audit write is logged and counted
+Write policy: reads that hand out data (downloads, search, ask, billing
+exports) are fail-closed: if the event can't be written the request fails.
+Changes to who may see what or to what is billed (sharing, admin actions,
+billing adjustments) are all-or-nothing: their event goes into the change's own
+transaction (`event`, then the repo method's `audit` argument), so neither
+commits without the other. Other mutations (file uploads, versions, deletes)
+are recorded after they commit, so a failed audit write is logged and counted
 (giodat_audit_write_errors_total) instead of misreporting a change that did
 happen.
 """
@@ -14,7 +18,7 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import TYPE_CHECKING, Callable, Optional
+from typing import TYPE_CHECKING, Callable, Optional, Sequence
 
 from . import metrics
 from .domain import AuditEvent, Forbidden, User, decode_cursor, encode_cursor
@@ -40,11 +44,22 @@ class AuditService:
         self.clock = clock
         self.record_searches = record_searches
 
+    def event(self, user: User, action: str, file_id: Optional[str] = None, **details) -> AuditEvent:
+        """An event not yet written: for an all-or-nothing change, the repo method making the change writes it in
+        its transaction (its `audit` argument); `written` once that commits."""
+        return AuditEvent(tenant_id=user.tenant_id, actor_id=user.user_id, action=action, file_id=file_id,
+                          details=details, trace_id=current_trace_id(), created_at=self.clock())
+
+    @staticmethod
+    def written(events: Sequence[AuditEvent]) -> None:
+        for event in events:
+            AUDIT_EVENTS.inc(action=event.action)
+
     def record(self, user: User, action: str, file_id: Optional[str] = None, **details) -> None:
+        """Write an event on its own, after the change: see the module's write policy."""
         if action in ("search", "ask") and not self.record_searches:
             return
-        event = AuditEvent(tenant_id=user.tenant_id, actor_id=user.user_id, action=action, file_id=file_id,
-                           details=details, trace_id=current_trace_id(), created_at=self.clock())
+        event = self.event(user, action, file_id, **details)
         try:
             self.repo.add_audit(event)
             AUDIT_EVENTS.inc(action=action)

@@ -60,23 +60,26 @@ class ShareService:
             raise Conflict("that account is deactivated")
         if len(self.repo.list_shares(file_id)) >= self.MAX_SHARES_PER_FILE:
             raise Conflict("too many shares on this file")
+        audit = [self.audit.event(user, "share.grant", file_id, target_user=target.user_id, role=role)] \
+            if self.audit else []
         result = self.repo.add_share(
             Share(file_id=file_id, user_id=target.user_id, granted_by=user.user_id,
                   created_at=self.clock(), role=role),
-            outbox=[acl_message(self.s.topics.acl, file_id)])
-        if result != "unchanged" and self.audit is not None:
-            self.audit.record(user, "share.grant", file_id=file_id, target_user=target.user_id, role=role)
+            outbox=[acl_message(self.s.topics.acl, file_id)], audit=audit)
+        if result != "unchanged" and self.audit:
+            self.audit.written(audit)
         return {"file_id": file_id, "created": result == "created", "result": result, "role": role,
                 "shared_with": {"user_id": target.user_id, "email": target.email,
                                 "display_name": target.display_name}}
 
     def unshare(self, user: User, file_id: str, target_user_id: str) -> dict:
         self._owned(user, file_id)
+        audit = [self.audit.event(user, "share.revoke", file_id, target_user=target_user_id)] if self.audit else []
         if not self.repo.remove_share(file_id, target_user_id,
-                                      outbox=[acl_message(self.s.topics.acl, file_id)]):
+                                      outbox=[acl_message(self.s.topics.acl, file_id)], audit=audit):
             raise NotFound("share not found")
-        if self.audit is not None:
-            self.audit.record(user, "share.revoke", file_id=file_id, target_user=target_user_id)
+        if self.audit:
+            self.audit.written(audit)
         return {"file_id": file_id, "removed": target_user_id}
 
     def list(self, user: User, file_id: str) -> dict:

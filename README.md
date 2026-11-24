@@ -304,7 +304,7 @@ The slow steps of one search run in parallel on a bounded pool (`SEARCH_PARALLEL
 - **Recorded:** uploads and new versions, restores, downloads, version and file deletes, share grants and revocations, searches and questions (`AUDIT_RECORD_SEARCHES=false` to stop), and admin CLI actions (actor `system`).
 - **`GET /v1/audit`** (filters: `file_id`, `actor`, `action`, `since`, `until`; cursor-paginated) needs the tenant admin role: `"roles": ["tenant_admin"]` in the token (`JWT_ADMIN_ROLE`).
 - **`GET /v1/files/{id}/activity`** shows one file's events to its owner and editors.
-- **Write policy:** downloads, searches and questions **fail closed**: no audit row, no data. Mutations are recorded after they commit; a failed audit write there is logged and counted (`giodat_audit_write_errors_total`) rather than reporting a change that did happen as failed.
+- **Write policy:** downloads, searches, questions and billing exports **fail closed**: no audit row, no data. Sharing, admin actions and billing adjustments commit **with** their audit row or not at all (the row is written in the change's transaction; ADR 68). File uploads, versions and deletes are recorded after they commit; a failed audit write there is logged and counted (`giodat_audit_write_errors_total`) rather than reporting a change that did happen as failed.
 
 ### Files, batch status, cancel
 

@@ -176,7 +176,9 @@ both on the disposable runner VM only (`deploy/ci-runner`: one job per boot, res
    repository and service test runs on a real, migrated database. The memory adapters are doubles of external
    systems (storage, Kafka, Elasticsearch, ClamAV, Redis, the billing provider): they behave like those for what
    the tests use, and what needs the real one runs on the stack.
-10. Audit: data-returning reads (download, search, ask) fail closed if the audit write fails.
+10. Audit: data-returning reads (download, search, ask, billing export) fail closed if the audit write fails;
+    sharing, admin actions and billing adjustments write their event in the change's own transaction (the repo
+    method's `audit` argument, ADR 68), so neither commits without the other.
 11. **Platform (cross-tenant) routes exist only when `PLATFORM_API_ENABLED=true`** (internal instance).
     Tenant-admin code must always scope by the caller's tenant (`TenantAdmin._target`).
     The admin console runs twice: `admin-web` (tenant console, public `api`, internet-facing) and

@@ -2,6 +2,7 @@
 
 import pytest
 from helpers import drain, make_docx, make_pdf, upload
+from psycopg.errors import InsufficientPrivilege
 
 from giodat.adapters.llm import AnthropicLLM, ExtractiveLLM, OllamaLLM
 from giodat.ask import AskService
@@ -94,6 +95,52 @@ def test_download_fails_closed_if_audit_cannot_be_written(c):
     with pytest.raises(RuntimeError):
         c.uploads.download_url(ALICE, ids["a_txt"])  # no URL without an audit trail
     c.uploads.delete(ALICE, ids["a_txt"])  # mutation already committed: logged, not raised
+
+
+# A change that must be audited (sharing, admin, billing adjustments: who may see what, what is billed) commits with
+# its audit event or not at all: Postgres refusing the event refuses the change (file actions stay best effort)
+def test_a_share_granted_or_revoked_without_its_audit_event_is_not_made(c, audit_refused):
+    ids = corpus(c)                                          # bob's plan.docx is shared with alice
+    outbox = c.repo.fetch_outbox()
+    with audit_refused():
+        with pytest.raises(InsufficientPrivilege):
+            c.sharing.share(ALICE, ids["a_txt"], {"email": "bob@acme.com"})
+        with pytest.raises(InsufficientPrivilege):
+            c.sharing.unshare(BOB, ids["b_docx"], "alice")
+    assert c.repo.list_shares(ids["a_txt"]) == []
+    assert [s.user_id for s in c.repo.list_shares(ids["b_docx"])] == ["alice"]
+    assert c.repo.get(ids["b_docx"]).acl == ["alice"]          # the search filter's copy too
+    assert c.repo.fetch_outbox() == outbox                     # and no ACL message to the index
+
+
+def test_admin_changes_without_their_audit_event_are_not_made(c, audit_refused):
+    from giodat.domain import AccountStatus, TenantStatus
+    for u in (ALICE, BOB):
+        c.identity.resolve(u)
+    with audit_refused():
+        for change in (lambda: c.admin.set_tenant_status("acme", TenantStatus.SUSPENDED),
+                       lambda: c.admin.update_tenant("acme", quota_bytes=1),
+                       lambda: c.admin.set_user_status("bob", AccountStatus.DEACTIVATED),
+                       lambda: c.admin.purge_user("bob")):
+            with pytest.raises(InsufficientPrivilege):
+                change()
+    tenant, bob = c.repo.get_tenant("acme"), c.repo.get_account("bob")
+    assert (tenant.status, tenant.quota_bytes) == (TenantStatus.ACTIVE, c.settings.tenant_quota_bytes)
+    assert (bob.status, bob.purge_requested_at) == (AccountStatus.ACTIVE, None)
+    assert c.repo.fetch_outbox() == []                         # no purge job queued
+
+
+def test_a_purge_whose_audit_event_fails_is_retried_and_recorded_once(c, audit_refused):
+    for u in (ALICE, BOB, ADMIN):
+        c.identity.resolve(u)
+    c.admin.purge_user("bob")                                  # bob owns nothing: one step finishes the job
+    (job,) = [m for m in c.repo.fetch_outbox() if m.payload.get("purge_user") == "bob"]
+    with audit_refused():
+        with pytest.raises(InsufficientPrivilege):                         # raised: the deleter retries the message
+            c.admin.purge_step(job.payload)
+    c.admin.purge_step(job.payload)
+    events = c.audit.query(c.identity.resolve(ADMIN), action="admin.user_purge_done")["events"]
+    assert [e["details"]["target_user"] for e in events] == ["bob"]
 
 
 def test_audit_retention(c):

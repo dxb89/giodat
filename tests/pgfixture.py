@@ -11,6 +11,7 @@ GIODAT_REQUIRE_POSTGRES=1 (CI), where that's an error.
 """
 from __future__ import annotations
 
+import contextlib
 import glob
 import os
 import shutil
@@ -164,6 +165,20 @@ def pg_admin(pg_dsn):
     import psycopg
     with psycopg.connect(pg_dsn, autocommit=True) as conn:
         yield conn
+
+
+@pytest.fixture
+def audit_refused(pg_admin):
+    """`with audit_refused():` Postgres refuses the app role's audit writes (as a full disk or a broken partition
+    would), so a change that must be audited can't commit without its event."""
+    @contextlib.contextmanager
+    def refused():
+        pg_admin.execute("REVOKE INSERT ON audit_events FROM giodat_app")
+        try:
+            yield
+        finally:
+            pg_admin.execute("GRANT INSERT ON audit_events TO giodat_app")
+    return refused
 
 
 @pytest.fixture(scope="session")

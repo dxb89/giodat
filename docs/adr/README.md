@@ -81,3 +81,4 @@ not on the days they were decided.
 | 65 | [Repositories are tested against Postgres only](0065-repositories-are-tested-against-postgres-only.md) | 2026-11-23 | Accepted; replaces invariant 9's twin rule (the memory repository mirroring Postgres) |
 | 66 | [The deploy tests check the rendered kind overlay](0066-the-deploy-tests-check-the-rendered-kind-overlay.md) | 2026-11-23 | Accepted |
 | 67 | [The schema owner is not a superuser](0067-the-schema-owner-is-not-a-superuser.md) | 2026-11-24 | Accepted |
+| 68 | [Sharing, admin and billing changes commit with their audit event](0068-sharing-and-admin-changes-commit-with-their-audit-event.md) | 2026-11-24 | Accepted |

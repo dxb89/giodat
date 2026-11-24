@@ -163,6 +163,17 @@ class PostgresRepo:
         return _record(row) if row else None
 
     @staticmethod
+    def _insert_audit(conn: Connection, events: Sequence[AuditEvent]) -> None:
+        for event in events:
+            row = conn.execute(
+                "INSERT INTO audit_events (tenant_id, actor_id, action, file_id, details, trace_id, created_at) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id",
+                (event.tenant_id, event.actor_id, event.action, event.file_id,
+                 json.dumps(event.details, default=str), event.trace_id, event.created_at)).fetchone()
+            assert row is not None  # INSERT ... RETURNING: always one row
+            event.id = row[0]
+
+    @staticmethod
     def _insert_outbox(conn: Connection, outbox: Sequence[OutboxMessage]) -> None:
         for m in outbox:
             conn.execute("INSERT INTO outbox (topic, key, payload) VALUES (%s, %s, %s)",
@@ -450,8 +461,8 @@ class PostgresRepo:
             conn.execute(f"INSERT INTO tenants ({', '.join(_TENANT_COLS)}) VALUES "
                          f"({', '.join(['%s'] * len(_TENANT_COLS))}) ON CONFLICT (tenant_id) DO NOTHING", values)
 
-    def update_tenant(self, tenant_id: str, **fields) -> bool:
-        return self._update("tenants", "tenant_id", tenant_id, _TENANT_UPDATABLE, fields)
+    def update_tenant(self, tenant_id: str, audit: Sequence[AuditEvent] = (), /, **fields) -> bool:
+        return self._update("tenants", "tenant_id", tenant_id, _TENANT_UPDATABLE, fields, audit)
 
     # ================================================================ users
     def _account(self, row: Sequence[Any]) -> Account:
@@ -483,16 +494,18 @@ class PostgresRepo:
                     values[_ACCOUNT_COLS.index("email")] = None
                     conn.execute(sql, values)
 
-    def update_account(self, user_id: str, **fields) -> bool:
-        return self._update("users", "user_id", user_id, _ACCOUNT_UPDATABLE, fields)
+    def update_account(self, user_id: str, audit: Sequence[AuditEvent] = (), /, **fields) -> bool:
+        return self._update("users", "user_id", user_id, _ACCOUNT_UPDATABLE, fields, audit)
 
-    def request_purge(self, user_id: str, now: float, outbox: Sequence[OutboxMessage]) -> bool:
+    def request_purge(self, user_id: str, now: float, outbox: Sequence[OutboxMessage],
+                      audit: Sequence[AuditEvent] = ()) -> bool:
         with self.pool.connection() as conn:
             with conn.transaction():
                 n = conn.execute("UPDATE users SET purge_requested_at = %s WHERE user_id = %s",
                                  (now, user_id)).rowcount
                 if n:
                     self._insert_outbox(conn, outbox)
+                    self._insert_audit(conn, audit)
         return bool(n)
 
     def find_account_by_email(self, tenant_id: str, email: str) -> Optional[Account]:
@@ -502,7 +515,7 @@ class PostgresRepo:
         return self._account(row) if row else None
 
     def _update(self, table: str, key_col: str, key: str, allowed: frozenset[str] | set[str],
-                fields: dict[str, Any]) -> bool:
+                fields: dict[str, Any], audit: Sequence[AuditEvent] = ()) -> bool:
         unknown = set(fields) - allowed
         if unknown:
             raise ValueError(f"cannot update {table} fields: {unknown}")
@@ -510,15 +523,17 @@ class PostgresRepo:
             return False
         sets = ", ".join(f"{k} = %s" for k in fields)
         try:
-            with self.pool.connection() as conn:
+            with self.pool.connection() as conn, conn.transaction():
                 cur = conn.execute(_q(f"UPDATE {table} SET {sets} WHERE {key_col} = %s"),
                                    [_value(v) for v in fields.values()] + [key])
+                if cur.rowcount == 1:
+                    self._insert_audit(conn, audit)
         except self._unique_violation as exc:
             raise Conflict(f"{table}: a unique value is already taken") from exc
         return cur.rowcount == 1
 
     # ================================================================ shares
-    def add_share(self, share: Share, outbox: Sequence[OutboxMessage] = ()) -> str:
+    def add_share(self, share: Share, outbox: Sequence[OutboxMessage] = (), audit: Sequence[AuditEvent] = ()) -> str:
         with self.pool.connection() as conn:
             with conn.transaction():
                 row = conn.execute(
@@ -532,9 +547,11 @@ class PostgresRepo:
                 conn.execute("UPDATE files SET acl = (SELECT ARRAY(SELECT DISTINCT unnest(acl || %s::text) "
                              "ORDER BY 1)) WHERE file_id = %s", (share.user_id, share.file_id))
                 self._insert_outbox(conn, outbox)
+                self._insert_audit(conn, audit)
         return "created" if row[0] else "updated"
 
-    def remove_share(self, file_id: str, user_id: str, outbox: Sequence[OutboxMessage] = ()) -> bool:
+    def remove_share(self, file_id: str, user_id: str, outbox: Sequence[OutboxMessage] = (),
+                     audit: Sequence[AuditEvent] = ()) -> bool:
         with self.pool.connection() as conn:
             with conn.transaction():
                 cur = conn.execute("DELETE FROM file_shares WHERE file_id = %s AND user_id = %s",
@@ -543,6 +560,7 @@ class PostgresRepo:
                     return False
                 conn.execute("UPDATE files SET acl = array_remove(acl, %s) WHERE file_id = %s", (user_id, file_id))
                 self._insert_outbox(conn, outbox)
+                self._insert_audit(conn, audit)
         return True
 
     def list_shares(self, file_id: str) -> list[Share]:
@@ -851,7 +869,7 @@ class PostgresRepo:
                                 "ORDER BY erased_on NULLS FIRST, user_id", (tenant_id, period)).fetchall()
         return [(None, r[1].isoformat()) if r[1] else (r[0], None) for r in rows]
 
-    def erase_seats(self, user_id: str, on: str) -> int:
+    def erase_seats(self, user_id: str, on: str, audit: Sequence[AuditEvent] = ()) -> int:
         with self.pool.connection() as conn, conn.transaction():
             row = conn.execute("UPDATE users SET erased_seat = coalesce(erased_seat, 'erased-' || gen_random_uuid()), "
                                "seats_erased_on = coalesce(seats_erased_on, %s) WHERE user_id = %s "
@@ -864,11 +882,13 @@ class PostgresRepo:
                              (user_id, row[0], row[1])).rowcount
             n += conn.execute("UPDATE billing_period_seats SET user_id = NULL, erased_on = %s WHERE user_id = %s",
                               (row[1], user_id)).rowcount
+            self._insert_audit(conn, audit)
         return n
 
-    def add_adjustment(self, adjustment: Adjustment) -> None:
+    def add_adjustment(self, adjustment: Adjustment, audit: Sequence[AuditEvent] = ()) -> None:
         a = adjustment
-        with self.pool.connection() as conn:
+        with self.pool.connection() as conn, conn.transaction():
+            self._insert_audit(conn, audit)
             conn.execute("INSERT INTO billing_adjustments (tenant_id, period, meter, amount, reason, actor_id, "
                          "created_at) VALUES (%s, %s, %s, %s, %s, %s, %s)",
                          (a.tenant_id, a.period, a.meter, a.amount, a.reason, a.actor_id, a.created_at))
@@ -946,13 +966,7 @@ class PostgresRepo:
     # ================================================================ audit
     def add_audit(self, event: AuditEvent) -> None:
         with self.pool.connection() as conn:
-            row = conn.execute(
-                "INSERT INTO audit_events (tenant_id, actor_id, action, file_id, details, trace_id, created_at) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id",
-                (event.tenant_id, event.actor_id, event.action, event.file_id, json.dumps(event.details, default=str),
-                 event.trace_id, event.created_at)).fetchone()
-        assert row is not None  # INSERT ... RETURNING: always one row
-        event.id = row[0]
+            self._insert_audit(conn, [event])
 
     def list_audit(self, tenant_id: str, *, before_id: Optional[int] = None, limit: int = 50,
                    file_id: Optional[str] = None, actor_id: Optional[str] = None, action: Optional[str] = None,
