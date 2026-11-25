@@ -99,7 +99,7 @@ spec:
   ingress:
     - from:
         - podSelector: {matchExpressions: [{key: giodat.io/metrics, operator: Exists}]}
-        - podSelector: {matchExpressions: [{key: app, operator: In, values: [files-proxy, orphan-sweep, artifacts-move]}]}
+        - podSelector: {matchExpressions: [{key: app, operator: In, values: [files-proxy, orphan-sweep]}]}
         - podSelector: {matchLabels: {job-name: init-buckets}}
       ports: [{port: 8333}]
 ---
@@ -163,8 +163,7 @@ spec:
   podSelector:
     matchExpressions:
       - {key: app, operator: In, values: [api, api-internal, web, admin-web, operator-web, files-proxy, s3-event-adapter,
-                                         dlq-replay, orphan-sweep, artifacts-move, worker-acl, worker-deleter,
-                                         worker-extract,
+                                         dlq-replay, orphan-sweep, worker-acl, worker-deleter, worker-extract,
                                          worker-finalizer, worker-housekeeping, worker-index, worker-reconciler,
                                          worker-relay, worker-retrier, worker-scan]}
   policyTypes: [Egress]
@@ -269,17 +268,6 @@ spec:
       ports: [{port: 8333}]
     - to: [{podSelector: {matchLabels: {cnpg.io/poolerName: giodat-pg-pooler-rw}}}]   # orphan-sweep
       ports: [{port: 5432}]
----
-# the one-off move of old artifacts (ADR 70 step 2): storage only, no database
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: artifacts-move-egress, namespace: giodat}
-spec:
-  podSelector: {matchLabels: {app: artifacts-move}}
-  policyTypes: [Egress]
-  egress:
-    - to: [{podSelector: {matchLabels: {app.kubernetes.io/name: seaweedfs, app.kubernetes.io/component: s3}}}]
-      ports: [{port: 8333}]
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

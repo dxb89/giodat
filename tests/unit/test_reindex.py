@@ -57,8 +57,7 @@ def test_rebuild_reproduces_what_the_pipeline_indexed(c):
 
 def test_rebuild_reports_files_whose_artifact_is_gone(c):
     a, b, _ = files(c)
-    for bucket in (c.settings.artifacts_bucket, c.settings.clean_bucket):   # gone from both (ADR 70's move)
-        c.store.delete(bucket, c.repo.get(b).artifact_key)
+    c.store.delete(c.settings.artifacts_bucket, c.repo.get(b).artifact_key)
     result = reindexer(c, MemorySearchIndex()).run()
     assert result.missing_artifacts == [b] and result.files == 1
 

@@ -689,20 +689,6 @@ services:
       S3_ACCESS_KEY: sweep-key        # lists and deletes in the untrusted, clean and artifacts buckets (seaweedfs/s3.json)
       S3_SECRET_KEY: sweep-dev-secret
 
-  # once, after ADR 70's step 2 is out everywhere: the old artifacts out of the clean bucket (its own identity, removed
-  # with step 3)
-  #   docker compose --profile tools run --rm artifacts-move [--dry-run]
-  artifacts-move:
-    <<: *app
-    profiles: [tools]
-    restart: "no"
-    entrypoint: ["python", "-m", "giodat", "admin", "move-artifacts"]
-    command: []
-    environment:
-      <<: *app-env
-      S3_ACCESS_KEY: artifacts-move-key   # lists, reads and deletes in the clean bucket; reads and writes the artifacts one
-      S3_SECRET_KEY: artifacts-move-dev-secret
-
 volumes:
   embeddings-models:
   extract-sock:

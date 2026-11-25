@@ -1,7 +1,7 @@
 # 70. Artifacts move to their own bucket, in three releases
 
 - Date: 2026-11-24
-- Status: Accepted; steps 1 and 2 done, step 3 to come; steps 2 and 3 amended by 71
+- Status: Accepted; done (steps 1-3, 2026-11-24/25); steps 2 and 3 amended by 71
 
 A version's artifact (its extracted text, `artifacts/<key>/chunks.json`) lived in `uploads-clean`, the bucket users
 download scanned files from. So the extract worker, the service that opens hostile files, held a key that could write

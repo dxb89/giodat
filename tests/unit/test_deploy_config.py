@@ -119,15 +119,11 @@ def test_storage_keys_are_scoped_per_service():
     for name, key in keys.items():
         assert key == "" or key in IDENTITIES, f"{name}: unknown key {key}"
         assert key == "" or "Admin" not in IDENTITIES[key], name
-    # the worker that opens hostile files reads the clean bucket and writes extracted text. Its code no longer writes
-    # the clean bucket (ADR 70 step 2), but the right goes only with step 3: a rollout or rollback still runs step-1
-    # pods that do (expand/contract: a right is taken after the code stops needing it)
-    assert IDENTITIES[keys["worker-extract"]] == {"Read:uploads-clean", "Write:uploads-clean",
-                                                   "Write:uploads-artifacts"}
-    # the one-off move of old artifacts (ADR 70 step 2), and nothing more: no other bucket, no Admin
-    assert IDENTITIES[keys["artifacts-move"]] == {"List:uploads-clean", "Read:uploads-clean", "Write:uploads-clean",
-                                                   "Read:uploads-artifacts", "Write:uploads-artifacts"}
-    assert IDENTITIES[keys["worker-index"]] == {"Read:uploads-artifacts", "Read:uploads-clean"}   # read-only
+    # the worker that opens hostile files reads the clean bucket and writes only extracted text: it can't replace a
+    # file users download (ADR 70, 71); the index worker reads only extracted text
+    assert IDENTITIES[keys["worker-extract"]] == {"Read:uploads-clean", "Write:uploads-artifacts"}
+    assert IDENTITIES[keys["worker-index"]] == {"Read:uploads-artifacts"}
+    assert "artifacts-move-key" not in IDENTITIES   # the one-off move's identity is gone
     assert keys["worker-relay"] == keys["worker-retrier"] == keys["worker-acl"] == ""
     assert "dlq-replay" not in APP and "S3_ACCESS_KEY" not in COMPOSE["dlq-replay"]["environment"]   # Kafka only
     # the orphan sweep lists and deletes in the buckets it sweeps, and nothing else (the quarantine expires itself)
@@ -855,7 +851,7 @@ def test_on_kind_nothing_in_the_app_namespace_is_reached_unless_a_policy_allows_
     assert len(kind_net) == 1 and "kind's network is" in (ROOT / "deploy/terraform/kind-up.sh").read_text()
     # every pod under the egress deny has its own allows beyond DNS (a forgotten one would be cut off entirely)
     roles = {"api", "api-internal", "web", "admin-web", "operator-web", "files-proxy", "orphan-sweep",
-             "s3-event-adapter", "dlq-replay", "artifacts-move"}
+             "s3-event-adapter", "dlq-replay"}
     allowed = set()
     for spec in policies.values():
         sel = spec["podSelector"]
@@ -1269,33 +1265,3 @@ def test_on_kind_the_storage_identities_template_takes_any_identity_name():
     chart = (ROOT / "deploy/terraform/charts/secrets/templates/secrets.yaml").read_text()
     assert '{{ "{{" }} index . {{ $i.name | quote }} | toJson {{ "}}" }}' in chart
     assert ".{{ $i.name }}" not in chart
-
-
-
-def test_on_kind_the_artifacts_move_reaches_only_storage_and_dns():
-    # ADR 70/71: the one-off move holds a key that can list and delete in the clean bucket: no database, no Kafka,
-    # nothing but the storage gateway, besides what every app pod gets from the default deny (DNS, Jaeger's OTLP).
-    # Every egress rule a policy gives it names its ports, and each port only its own destination
-    allowed = {53: [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
-                     "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}}}],
-               4318: [{"podSelector": {"matchLabels": {"app": "jaeger"}}}],
-               8333: [{"podSelector": {"matchLabels": {"app.kubernetes.io/name": "seaweedfs",
-                                                        "app.kubernetes.io/component": "s3"}}}]}
-
-    labels = kind_object("CronJob", "artifacts-move")["spec"]["jobTemplate"]["spec"]["template"]["metadata"]["labels"]
-
-    def selects(sel: dict) -> bool:   # Kubernetes' label selector, evaluated against the move pod's own labels
-        ops = {"In": lambda e: labels.get(e["key"]) in e["values"],
-               "NotIn": lambda e: labels.get(e["key"]) not in e["values"],
-               "Exists": lambda e: e["key"] in labels, "DoesNotExist": lambda e: e["key"] not in labels}
-        return (all(labels.get(k) == v for k, v in sel.get("matchLabels", {}).items())
-                and all(ops[e["operator"]](e) for e in sel.get("matchExpressions", [])))
-    rules = [r for d in on_kind("NetworkPolicy") if selects(d["spec"]["podSelector"])
-             and "Egress" in d["spec"]["policyTypes"] for r in d["spec"].get("egress", [])]
-    assert rules
-    for r in rules:
-        ports = {p.get("port") for p in r.get("ports", [])}
-        assert len(ports) == 1 and ports <= set(allowed), r      # no all-ports rule, no mixed rule
-        assert not any("endPort" in p for p in r["ports"]), r   # no port ranges
-        assert r.get("to") == allowed[ports.pop()], r            # never "to everyone"
-    assert any(r.get("to") == allowed[8333] for r in rules)

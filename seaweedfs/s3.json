@@ -25,12 +25,12 @@
     {
       "name": "extract",
       "credentials": [{ "accessKey": "extract-key", "secretKey": "extract-dev-secret" }],
-      "actions": ["Read:uploads-clean", "Write:uploads-clean", "Write:uploads-artifacts"]
+      "actions": ["Read:uploads-clean", "Write:uploads-artifacts"]
     },
     {
       "name": "index",
       "credentials": [{ "accessKey": "index-key", "secretKey": "index-dev-secret" }],
-      "actions": ["Read:uploads-artifacts", "Read:uploads-clean"]
+      "actions": ["Read:uploads-artifacts"]
     },
     {
       "name": "deleter",
@@ -42,12 +42,6 @@
       "credentials": [{ "accessKey": "sweep-key", "secretKey": "sweep-dev-secret" }],
       "actions": ["List:uploads-untrusted", "List:uploads-clean", "List:uploads-artifacts",
                   "Write:uploads-untrusted", "Write:uploads-clean", "Write:uploads-artifacts"]
-    },
-    {
-      "name": "artifacts-move",
-      "credentials": [{ "accessKey": "artifacts-move-key", "secretKey": "artifacts-move-dev-secret" }],
-      "actions": ["List:uploads-clean", "Read:uploads-clean", "Write:uploads-clean",
-                  "Read:uploads-artifacts", "Write:uploads-artifacts"]
     }
   ]
 }

@@ -213,7 +213,7 @@ class ExtractStage(_Stage):
         ok = self.repo.transition(rec.file_id, [FileStatus.SCANNED], FileStatus.EXTRACTED,
                                   outbox=[msg], version=rec.version, updated_at=self.clock())
         if not ok and self._is_dead(rec):
-            artifacts.discard(self.store, self.s, rec)
+            artifacts.delete(self.store, self.s, rec)
 
 
 def chunk_documents(rec: FileRecord, chunks: Sequence[dict], embedder: Embedder, batch: int = 64,
@@ -268,7 +268,7 @@ class IndexStage(_Stage):
             raise EmbeddingMismatch(f"worker index: {problem}")
         data = artifacts.read(self.store, self.s, rec)
         if data is None:   # retried, then dead-lettered (a failed attempt), as a store's not-found always was
-            raise LookupError(f"file {rec.file_id} v{rec.version}: its artifact is in neither bucket")
+            raise LookupError(f"file {rec.file_id} v{rec.version}: its artifact is gone")
         artifact = json.loads(data)
         # a time budget, like OCR's: a huge file must finish well within STUCK_AFTER_S and Kafka's
         # poll interval, or it's handed out again and starts over, forever (CPU: ~7 chunks/s)

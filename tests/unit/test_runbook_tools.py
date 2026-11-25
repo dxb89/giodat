@@ -126,8 +126,6 @@ def test_the_admin_command_runs_both_tools_and_the_other_actions_still_need_a_ta
               dry_run=False, delete=False)
     assert run_admin(c, argparse.Namespace(action="sweep-orphans", **ns))["deleted"] == 0
     assert run_admin(c, argparse.Namespace(action="dlq-replay", **{**ns, "dry_run": True}))["replayed"] == 0
-    assert run_admin(c, argparse.Namespace(action="move-artifacts", **{**ns, "dry_run": True})) == \
-        {"moved": 0, "copies_removed": 0, "gone": 0, "apply": False}
     with pytest.raises(SystemExit, match="needs a target"):
         run_admin(c, argparse.Namespace(action="user-purge", **ns))
 

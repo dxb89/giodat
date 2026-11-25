@@ -484,7 +484,7 @@ class UploadService:
         if src.is_current:
             raise Conflict(f"version {version} is already current")
         if (self.store.head(self.s.clean_bucket, src.object_key) is None
-                or artifacts.where(self.store, self.s, src) is None):
+                or not artifacts.exists(self.store, self.s, src)):
             raise Conflict(f"version {version} content is no longer available")
 
         self._precheck_quota(src.tenant_id, src.size)
@@ -505,7 +505,7 @@ class UploadService:
                         reason="copying the restored content failed", reason_code=ReasonCode.RESTORE_FAILED,
                         now=self.clock())
             if (self.store.head(self.s.clean_bucket, src.object_key) is None
-                    or artifacts.where(self.store, self.s, src) is None):   # pruned meanwhile
+                    or not artifacts.exists(self.store, self.s, src)):   # pruned meanwhile
                 raise Conflict(f"version {version} content is no longer available") from exc
             raise
         msg = stage_message(self.s.topics.extracted, file_id, rec.version)

@@ -252,8 +252,8 @@ def test_a_restore_whose_source_is_pruned_during_the_copy_is_a_conflict_not_an_e
     copy = c.uploads.store.copy
 
     def pruned_first(*args):
-        for bucket in (c.settings.clean_bucket, c.settings.artifacts_bucket):   # an artifact: from both (ADR 70)
-            c.store.delete(bucket, getattr(src, pruned))
+        bucket = c.settings.artifacts_bucket if pruned == "artifact_key" else c.settings.clean_bucket
+        c.store.delete(bucket, getattr(src, pruned))
         copy(*args)
     c.uploads.store.copy = pruned_first
     held = c.repo.reserved_bytes(ALICE.tenant_id)

@@ -585,32 +585,8 @@ kubectl -n giodat create job --from=cronjob/orphan-sweep orphan-sweep-delete-$(d
 Read the report before deleting: right after a bad restore the "orphans" may be the uploads you want back (restore
 Postgres properly first). Objects younger than a day are never judged (an upload in flight can look orphaned for a
 moment), nor keys the app doesn't make (`unrecognised`). It uses its own storage identity, `sweep` (list and delete in
-those three buckets: `seaweedfs/s3.json`). Run it after rolling back across ADR 70's first step: a release before it
-deletes an ended version's artifact only from the clean bucket, leaving its copy in `uploads-artifacts`. The report is
-the Job's log (`kubectl -n giodat logs job/<name>`). Each tenant whose objects it deleted gets an audit entry
+those three buckets: `seaweedfs/s3.json`). The report is the Job's log (`kubectl -n giodat logs job/<name>`). Each tenant whose objects it deleted gets an audit entry
 (`storage.orphans_deleted`, by `system`, with the count).
-
-## Moving the old artifacts (ADR 70, 71; once)
-
-Releases before ADR 70's step 2 wrote each artifact (a version's extracted text) to the clean bucket; they still
-work from there, but the move ends that. Once step 2 runs on a deployment, and no older pod is left (they would keep
-writing clean copies), count, then move:
-
-```
-docker compose --profile tools run --rm artifacts-move --dry-run    # count: {"moved": N, "copies_removed": M, "gone": 0, "apply": false}
-docker compose --profile tools run --rm artifacts-move              # move
-kubectl -n giodat create job --from=cronjob/artifacts-move artifacts-move-dry-$(date +%s) --dry-run=client -o json \
-  | jq '.spec.template.spec.containers[0].command += ["--dry-run"]' | kubectl apply -f -   # the kind lab: count
-kubectl -n giodat create job --from=cronjob/artifacts-move artifacts-move-$(date +%s)   # the kind lab: move
-```
-
-It copies each `artifacts/` object of the clean bucket that the artifacts bucket lacks, then deletes it from the clean
-one (`moved`); one the artifacts bucket already has is only deleted (`copies_removed`); one deleted meanwhile (its
-version ended) is skipped (`gone`). Idempotent: a second run reports zero; after a failure, run it again. A restore
-of an old version at the very moment its artifact moves can fail once (a 500): the user restores again. A version deleted while it runs may leave its copy in the artifacts bucket: the orphan sweep (above)
-finds it. After the move, a release from before ADR 70's step 1 (which reads only the clean bucket) finds no
-artifacts: never roll back that far. It runs as its own storage identity, `artifacts-move`; on kind, run `deploy/openbao/seed.py` before the
-deploy that brings it, so its key exists. The report is the Job's log.
 
 ## Rolling back a release
 
@@ -634,8 +610,10 @@ git worktree remove --force /tmp/rollback
 ```
 
 Production: deploy the tag's images with the current manifests and infrastructure. Never roll back across a contract
-step's release (one that removed something older code needs: ADR 70's step 3, say); those releases say so in their
-notes. Then roll forward with a fixed release, never by editing an old one.
+step's release (one that removed something older code needs: ADR 70's step 3, the release after v2026.11.0); those releases say so in their
+notes. Rolling back to v2026.11.0 itself is safe; there, a missing artifact makes `reindex` stop and the index stage
+retry, then dead-letter (their fallback to the clean bucket is refused now) instead of answering "missing". Then roll forward with a fixed release, never by editing an old
+one.
 
 ## Gaps (no tool yet)
 

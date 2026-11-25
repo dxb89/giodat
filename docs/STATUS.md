@@ -20,11 +20,11 @@ use" (OpenBao must be unsealed before any kind work). Postgres's primary is `gio
 machine is stopped (the user's choice; `docker update --restart=always gitea-runner-1 && docker start gitea-runner-1`
 undoes it); CI waits for the isolated runner VM (`deploy/ci-runner`), so pushed runs queue.
 
-**Last verified** (2026-11-25, `v2026.11.0`): unit + integration on Postgres (ADR 65); on kind `make kind-e2e` 31, 13,
-6 (on the release's code, before its release commit), `make kind-upgrade-drill` from step 1 to step 2 of ADR 70 PASS;
-on compose `make e2e` 31, `make web-e2e` 13, `make admin-e2e` 6 on the release tree; the security audit and the
-dependency scan ("Security audits"). Older, still standing: `make kind-load-probe` HELD, `make kind-rollout-check` 0
-failed, `make kind-restore-drill` every row (2026-11-23). The stack tests need the machine's memory: with about 5 GB free the local model reads its weights from
+**Last verified** (2026-11-25, ADR 70's step 3 on `v2026.11.0`): unit + integration on Postgres (ADR 65); on kind
+`make kind-upgrade-drill` from `v2026.11.0` PASS, `make kind-e2e` 31, 13, 6, the extract key's write to the clean
+bucket refused (AccessDenied); on compose `make e2e` 31, `make web-e2e` 13, `make admin-e2e` 6, the same refusal; the
+security audit and the dependency scan before `v2026.11.0` ("Security audits"). Older, still standing: `make
+kind-load-probe` HELD, `make kind-rollout-check` 0 failed, `make kind-restore-drill` every row (2026-11-23). The stack tests need the machine's memory: with about 5 GB free the local model reads its weights from
 disk and an ask takes 70-90 s, past web-e2e's 45 s; `make kind-e2e` loads the model first (`kind_warm_model`).
 
 ## Kind closer to production (2026-11-12 to 2026-11-18)
@@ -147,26 +147,6 @@ version); there is no "unlimited" value.
   keyword 55% / vector 86% / hybrid 82%; cross-lingual 0 / 50 / 50%. Hybrid trails vector alone (RRF gives a wrong
   keyword match equal weight), and "Wie viele Urlaubstage habe ich?" misses the English leave policy in every mode.
   Grow the corpus with real documents before tuning fusion weights.
-- **Artifacts in their own bucket** (ADR 70, 71; steps 1 and 2 of 3 done 2026-11-25): the extract worker's code no longer
-  writes `uploads-clean`; its key still may until step 3 (a rollout or rollback still runs step-1 pods that do). Old
-  artifacts still in the clean bucket are read from there until moved. Left:
-  - on every deployment, once step 2 runs there (earlier, step-1 pods still write clean copies): `admin
-    move-artifacts` (RUNBOOK "Moving the old artifacts", its own `artifacts-move` identity; on kind its OpenBao
-    secret comes from `deploy/openbao/seed.py`, run before the deploy that adds it). Done 2026-11-25 on kind
-    (1,617 moved and 175 duplicates removed; after the upgrade drill's step-1 pods, 21 more duplicates; then nothing
-    left) and compose (3,475 moved, 33 duplicates; then nothing left). Again on any deployment still to get step 2;
-  - 3. (contract) once that ran everywhere and is released: take `Write:uploads-clean` from the `extract` identity
-    (the security gain) and `Read:uploads-clean` from the `index` identity; drop the clean bucket from
-    `artifacts.py`'s reads and deletes (`discard` then is `delete`) and `move_old` with `admin move-artifacts`;
-    remove the `artifacts-move` identity everywhere: `seaweedfs/s3.json`, compose's tools service, the base's
-    CronJob, Secret and service account, the kind overlay's patches (the Secret's delete, the CronJob pattern, its
-    REDIS_URL) and NetworkPolicy entries (its egress policy, the storage ingress and the egress deny-list); the
-    RUNBOOK's "Moving the old artifacts", README's "older releases" texts (configuration, credentials, the CLI line);
-    and the tests that pin step 2 (`test_deploy_config.py`'s identity and roles, `test_runbook_tools.py`'s
-    move-artifacts line, `test_artifacts.py`'s fallback and move tests, `test_deploy_config.py`'s
-    `test_on_kind_the_artifacts_move_reaches_only_storage_and_dns`), the CLI's usage and help text
-    (`giodat/__main__.py`) and the step-2 docstrings (`artifacts.py`, `test_artifacts.py`). OpenBao's seed and
-    Terraform read `s3.json`: nothing to change there.
 - **Security follow-ups from the 2026-11-11 audit:** Renovate is configured but no bot runs it on the local Gitea, so
   nothing proposes updates. The admin consoles' CSP (`form-action 'self'`) hasn't been run against SSO: a no-JS form
   POST redirecting to the IdP would be blocked. Exact-version images without a digest (TEI, Jaeger, Elasticsearch, the
@@ -259,10 +239,10 @@ Latest first; the findings of earlier audits are fixed (their commits named in g
 
 - **2026-11-25, full audit before v2026.11.0** (all 17 classes, the design pass over the 107 commits since
   `6d24748`, tree `507ad80`; the kind lab not checked live: compose held the machine, the overlay's policies checked
-  statically by the deploy tests): no high or medium findings; four low, open:
+  statically by the deploy tests): no high or medium findings; four low (2 fixed since, the rest open):
   1. (classes 12, 17) a Secret ESO stops syncing is silent: Tasks "Production readiness" 2b;
   2. (class 16) the extract key keeps `Write:uploads-clean`, and the `artifacts-move` key can overwrite files there
-     (SeaweedFS has no delete-only right), until ADR 70's step 3: Tasks "Artifacts in their own bucket";
+     (SeaweedFS has no delete-only right), until ADR 70's step 3: fixed 2026-11-25 by that step (both rights gone);
   3. (classes 12, 17) no procedure for rotating a Kafka user's password: Tasks "Production readiness" 2c;
   4. (class 16) release tags aren't signed: a tag pushed by anyone with Gitea write access looks like a release.
      Common practice: `git tag -s` (an SSH or GPG key) and a check before deploying; acceptable while Gitea is local

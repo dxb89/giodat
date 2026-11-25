@@ -149,7 +149,7 @@ release". The first release's notes list every commit since the project began.
 Each service gets only what it needs, so a compromised one (the extract worker opens hostile files) can't reach the rest:
 
 - **Postgres:** three logins, each for one job. `python -m giodat db-roles` runs first, as a superuser (the only thing that uses one; compose: `init-db-roles`, kind: the `migrate` Job's init container): it creates the schema owner `giodat_owner`, the `giodat_app` role and the services' login `giodat` in it with its statement timeout (`DB_STATEMENT_TIMEOUT_MS`: the services reach Postgres through PgBouncer, `pgbouncer/` in compose, which refuses a per-connection timeout), and hands everything in schema `public` to the owner. Idempotent; a password is set only when its login is created (`DB_OWNER_PASSWORD`, `DB_APP_PASSWORD`). Then `migrate` runs as `giodat_owner`, which owns the schema and is no superuser: a hole in one of its `SECURITY DEFINER` functions stays inside the schema (no `COPY ... PROGRAM`, no server files). It may create roles (migration 008 makes the old `searchsvc_app`, 012 drops it again): in Postgres 16 that can't make a superuser or alter roles others made. Everything else connects as `giodat`: rows only, no DDL, no `TRUNCATE`, no edits to the migration history or the audit log. In production, run `db-roles` with your DBA's superuser and the secret store's passwords, or create the same roles yourself (`giodat/db_roles.py` lists them).
-- **Storage:** one key per service, scoped to its buckets (`seaweedfs/s3.json`; on AWS, one IAM policy each). The extract worker reads the clean bucket and writes extracted text to the artifacts bucket (ADR 70, 71; its key keeps a write to the clean bucket, which its code no longer uses, until the move's last step takes it away). Relay, retrier and acl get no key. The `devkey` Admin identity is for `init-buckets` only.
+- **Storage:** one key per service, scoped to its buckets (`seaweedfs/s3.json`; on AWS, one IAM policy each). The extract worker reads the clean bucket and writes only extracted text, to the artifacts bucket (ADR 70, 71): it can't replace a file users download. Relay, retrier and acl get no key. The `devkey` Admin identity is for `init-buckets` only.
 - **Extraction:** the files are parsed in the `extractor` container: no network (`network_mode: none`), no environment, read-only, no capabilities. `worker-extract` (which has the storage key) only passes bytes over a Unix socket on a shared volume.
 - **API only:** the token secret (`JWT_SECRET`), `ANTHROPIC_API_KEY` and the API's storage key (`x-api-env` in compose).
 
@@ -233,7 +233,6 @@ python -m giodat admin tenant-suspend acme        # / tenant-activate
 python -m giodat admin user-deactivate <user_id>  # / user-activate
 python -m giodat admin user-purge <user_id>       # deactivate now; the deleter worker deletes owned files + revokes received shares
 python -m giodat admin dlq-replay [--dry-run]     # send dead letters back to their stages (docs/RUNBOOK.md)
-python -m giodat admin move-artifacts [--dry-run] # once (ADR 70, 71): old artifacts out of the clean bucket (RUNBOOK)
 python -m giodat admin sweep-orphans [--delete]   # storage objects no live version backs: report, or delete
 ```
 
@@ -555,7 +554,7 @@ its own values in `docker-compose.yml`.
 | `S3_REGION` | `us-east-1` | storage region |
 | `S3_ACCESS_KEY` / `S3_SECRET_KEY` | `devkey` / `devsecret` | storage credentials, one key per service ("Credentials per service") |
 | `UNTRUSTED_BUCKET` / `CLEAN_BUCKET` / `QUARANTINE_BUCKET` | `uploads-untrusted` / `uploads-clean` / `uploads-quarantine` | uploads before scanning / after scanning / rejected uploads (expire after 30 days) |
-| `ARTIFACTS_BUCKET` | `uploads-artifacts` | extracted text (`artifacts/<key>/chunks.json`), apart from what users download (ADR 70; artifacts older releases wrote to `CLEAN_BUCKET` are still read from there until `admin move-artifacts` moves them). Create it before rolling this release out (`init-buckets` does; elsewhere, with the storage identities' rights in `seaweedfs/s3.json`) |
+| `ARTIFACTS_BUCKET` | `uploads-artifacts` | extracted text (`artifacts/<key>/chunks.json`), apart from what users download (ADR 70, 71). `init-buckets` creates it; elsewhere create it with the storage identities' rights in `seaweedfs/s3.json` |
 | `UPLOAD_METHOD` | `post` | `post` (presigned POST whose policy pins the size) or `put` (for stores without POST policies) |
 | `S3_SIGN_CHECKSUM` | `false` | sign the SHA-256 into upload URLs so storage verifies it (`true` on AWS S3) |
 | `PART_SIZE` | 16 MiB | multipart part size (compose: 5 MiB, S3's minimum) |
@@ -676,7 +675,7 @@ The corpus is small (near the ceiling for paraphrases), so it catches regression
 Elasticsearch only holds what Postgres and the artifacts (`artifacts/<key>/chunks.json`) already say, so `python -m giodat reindex` rebuilds it from them: for a new embedding model (old and new vectors can't be mixed), tenant routing, a mapping fix, or a lost cluster. It writes every live file's current version into a new index, re-embedded with the configured embedder (`EMBEDDER`, `EMBEDDING_DIMS`), checks the new index's count, and with `--swap` moves the `chunks` alias to it in one atomic step.
 
 1. Stop the workers that write to the index (`worker-index`, `worker-acl`, `worker-deleter`). Their messages wait in Kafka, and search keeps answering from the old index.
-2. Rebuild, from a container with the index worker's access (database, read on the artifacts bucket, and on the clean one while artifacts move there: ADR 70), as Elasticsearch's admin user (the index worker's own user may not create indices or move the alias; the password is compose's dev value, `init-es`):
+2. Rebuild, from a container with the index worker's access (database, read on the artifacts bucket), as Elasticsearch's admin user (the index worker's own user may not create indices or move the alias; the password is compose's dev value, `init-es`):
    `docker compose run --rm -e ES_USERNAME=giodat-admin -e ES_PASSWORD=dev-es-admin-password worker-index python -m giodat reindex --into chunks-v2 --swap`
    Options: `--shards N`, `--route-by-tenant` / `--no-route-by-tenant` (default: `ES_ROUTE_BY_TENANT`), `--mapping FILE` (default `es/chunks-index.json`). Without `--swap` it only builds and checks; run it again with `--swap` to switch.
 3. If you changed the embedder or routing, set it on every app container. Start the workers again: their queued messages are idempotent and read the current state from Postgres.

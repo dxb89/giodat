@@ -15,7 +15,6 @@
   python -m giodat admin user-deactivate|user-activate|user-purge <user_id>
   python -m giodat admin dlq-replay [--dry-run]          (docs/RUNBOOK.md "Replaying the dead letter queue")
   python -m giodat admin sweep-orphans [--delete]        (docs/RUNBOOK.md "Orphaned storage objects")
-  python -m giodat admin move-artifacts [--dry-run]      (once, ADR 70/71: docs/RUNBOOK.md "Moving the old artifacts")
 """
 from __future__ import annotations
 
@@ -34,9 +33,6 @@ def run_admin(container: Container, args: argparse.Namespace) -> dict:
     # the runbook's tools (docs/RUNBOOK.md): no target
     if args.action == "dlq-replay":
         return container.dlq_replay().run(apply=not args.dry_run)
-    if args.action == "move-artifacts":   # ADR 70 step 2 (ADR 71): once, with the artifacts-move identity
-        from . import artifacts
-        return artifacts.move_old(container.store, container.settings, apply=not args.dry_run)
     if args.action == "sweep-orphans":
         report = container.orphan_sweep.run(delete=args.delete)
         return {**report, "orphans": report["orphans"][:1000], "orphans_total": len(report["orphans"])}
@@ -123,10 +119,10 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     ad = sub.add_parser("admin", help="operator actions")
     ad.add_argument("action", choices=["tenant-suspend", "tenant-activate", "tenant-update",
                                        "user-deactivate", "user-activate", "user-purge",
-                                       "dlq-replay", "sweep-orphans", "move-artifacts"])
-    ad.add_argument("target", nargs="?", help="the tenant or user (not for dlq-replay, sweep-orphans, move-artifacts)")
+                                       "dlq-replay", "sweep-orphans"])
+    ad.add_argument("target", nargs="?", help="the tenant or user (not for dlq-replay, sweep-orphans)")
     ad.add_argument("--dry-run", action="store_true",
-                    help="dlq-replay / move-artifacts: count what would be done, change nothing")
+                    help="dlq-replay: count what would go back, send nothing")
     ad.add_argument("--delete", action="store_true",
                     help="sweep-orphans: delete the orphans (without it: only list them)")
     ad.add_argument("--quota-gb", type=float)
