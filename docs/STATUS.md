@@ -5,7 +5,19 @@ left. An item leaves this file once it is done and its commit or ADR records it 
 recovery paths in `docs/RUNBOOK.md`). Numbers are as of their date. Update it when something gets verified, found
 unverified, or a task opens or closes.
 
-## Current state (2026-11-23)
+## Current state (2026-11-25)
+
+**Paused 2026-11-25** (the user's machine needed for another project): every Giodat container is stopped, data
+kept (compose's, the lab's services outside the cluster, the scratch `perf-pg`; kind's nodes were already stopped);
+only `gitea-server-1` runs. Resuming: kind per `deploy/terraform/SETUP.md` "Daily use" (`docker start` the lab's
+containers and kind's nodes; OpenBao comes back sealed: `deploy/openbao/setup.sh` before any kind work), or compose
+with `docker compose start`. Nothing was in flight: every branch merged, `main` and both releases pushed. Next, in the
+order suggested: backup generation 1's deletion (due from 2026-11-25 14:40; start `giodat-pgbackups-pgbackups-1`
+first: RUNBOOK "Postgres lost"); then "Production readiness" 2b (an alert for a Secret ESO stops syncing, small),
+1 (backups of the uploaded files: the user's choice of approach first), 2 (alerts to a pager: the user's channel),
+2c (Kafka password rotation), 4 and 6 (`SECURITY.md`, the incident process and privacy, drafted for the user), and
+audit finding 4 (signed release tags: the user's key). Dated: billing's first close on 4 December; the weekly
+dependency scan due around 2 December.
 
 **Kind is the dev stack** (ADR 56): `AUTO_APPROVE=1 make kind-up` deploys this tree (Argo CD syncs Gitea's `lab`
 branch), `make kind-e2e` runs the stack tests; compose is the second stack (its own features, CI, before a release).
@@ -14,7 +26,8 @@ branch), `make kind-e2e` runs the stack tests; compose is the second stack (its 
 use" (OpenBao must be unsealed before any kind work). Postgres's primary is `giodat-pg-2` since a failover on
 2026-11-18.
 
-**Released:** `v2026.11.0` (2026-11-25, the first release: README "Releasing"), deployed on kind and compose.
+**Released:** `v2026.11.1` (2026-11-25: ADR 70's step 3, a contract release: no rollback before `v2026.11.0`), after
+`v2026.11.0` (the first release, the same day: README "Releasing"); both deployed on kind and compose.
 
 **Pushing:** `main` only by the user; `make kind-up` pushes `lab` (the user's standing OK). The Gitea runner on this
 machine is stopped (the user's choice; `docker update --restart=always gitea-runner-1 && docker start gitea-runner-1`
