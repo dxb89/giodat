@@ -1014,6 +1014,9 @@ def test_the_upgrade_drill_rolls_back_to_the_previous_release_then_forward_under
     paths = re.findall(r'\("[a-z.]+", "(/[^"]*)"', traffic)
     assert "/healthz" in paths and "/readyz" not in paths
     assert "kind-upgrade-drill:" in (ROOT / "Makefile").read_text()
+    # "the previous release" is exact: the newest release tag on Gitea's main (README "Releasing"), main before any
+    assert "git fetch -q --tags origin" in drill
+    assert "--merged origin/main --sort=-v:refname" in drill and "previous=${previous:-origin/main}" in drill
 
 
 def test_on_kind_kube_proxy_runs_in_nftables_mode():

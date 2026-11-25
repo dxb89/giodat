@@ -1,4 +1,4 @@
-.PHONY: kind-up kind-e2e kind-load-ingest kind-oidc-refresh-check kind-rollout-check kind-restore-drill kind-upgrade-drill kind-load-probe up down test lint typecheck check e2e search-eval load-ingest load-probe oidc-refresh-check ollama-seed logs web-test web-e2e admin-e2e alerts-test lock migrate hooks
+.PHONY: release kind-up kind-e2e kind-load-ingest kind-oidc-refresh-check kind-rollout-check kind-restore-drill kind-upgrade-drill kind-load-probe up down test lint typecheck check e2e search-eval load-ingest load-probe oidc-refresh-check ollama-seed logs web-test web-e2e admin-e2e alerts-test lock migrate hooks
 kind-up:       # the dev stack (kind, ADR 56): build, push to the lab registry, clean, apply (asks; AUTO_APPROVE=1
                # doesn't), push this tree as `lab` and wait for Argo CD's sync (deploy/terraform/SETUP.md: a new machine)
 	deploy/terraform/kind-up.sh
@@ -15,7 +15,7 @@ kind-restore-drill:  # Postgres restored from the backups outside the cluster in
 kind-load-probe:  # the overload probe through the edge (HTTPS, Traefik, both API replicas): 429/503 fast, never 500;
                   # then the edge's own limit must answer a /healthz flood with Traefik's 429; ~4 min
 	deploy/terraform/kind-load-probe.sh
-kind-upgrade-drill:  # back to the previous release's images (PREVIOUS=<ref>, default Gitea's main), then this tree, under traffic
+kind-upgrade-drill:  # back to the previous release's images (PREVIOUS=<ref>, default the newest release tag), then this tree, under traffic
 	PREVIOUS=$(PREVIOUS) deploy/terraform/kind-upgrade-drill.sh
 up: lock       # compose: the second stack (its own features, CI, before a release)
 	docker compose up -d --build
@@ -29,6 +29,9 @@ lint:          # ruff (rules in pyproject.toml); `uv run ruff check --fix ...` f
 typecheck:     # ty (pre-1.0; version pinned by uv.lock)
 	uv run ty check
 check: lint typecheck test
+release:       # cut a release of main (pushed, clean): CHANGELOG.md + an annotated vYYYY.MM.N tag, locally; prints the push
+	python3 deploy/release.py
+
 hooks:         # the pre-push hook (.githooks/pre-push): lint, types and the unit tests before main is pushed
 	git config core.hooksPath .githooks
 e2e:

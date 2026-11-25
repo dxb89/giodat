@@ -209,9 +209,6 @@ version); there is no "unlimited" value.
      test (every rule's URL names a RUNBOOK heading).
   4. **No security or incident process:** no `SECURITY.md` (how to report a vulnerability, what we answer and when),
      nothing on severities, who is told, customer communication or postmortems. The security alerts fire into it.
-  5. **No release process:** no git tags, no changelog; "released" means pushed to `main`, and ADR 70's steps
-     depend on "released everywhere". Common practice: a version tag per release, release notes, deploys and
-     rollbacks by version (the upgrade drill's `PREVIOUS` becomes the previous tag).
   6. **Privacy and data protection undocumented:** what personal data is held and how long for each kind, data
      subjects' requests (purge exists; audit rows under erasure are open, "Audit retention"), and subprocessors:
      with `LLM_BACKEND=anthropic` document text goes to Anthropic. Customers' DPAs ask for all of it.

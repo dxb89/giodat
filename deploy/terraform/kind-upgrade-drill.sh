@@ -1,7 +1,7 @@
 #!/bin/sh
 # `make kind-upgrade-drill` (STATUS: kind closer to production, g): an upgrade rehearsed under traffic. Requests keep
 # arriving through the edge, a signed-in user's API reads among them (Postgres, Elasticsearch); the app rolls back to
-# the previous release's images (PREVIOUS, default Gitea's main: what was last released), so the old code runs against
+# the previous release's images (PREVIOUS, default the newest release tag on Gitea's main), so the old code runs against
 # this release's schema (invariant 16: migrations only expand, `migrate` accepts ones from a newer release), then
 # make kind-up rolls this tree in again. Passes only if both deploys end synced and healthy, no request failed and
 # every file written during it ended indexed. Writes too: a second user uploads (presigned, through the storage
@@ -15,8 +15,10 @@ set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
 . deploy/terraform/kind-lib.sh
-previous=${PREVIOUS:-origin/main}
-git fetch -q origin || exit 1
+git fetch -q --tags origin || exit 1
+# the previous release: the newest release tag on Gitea's main (README "Releasing"); before the first, main itself
+previous=${PREVIOUS:-$(git tag -l 'v[0-9]*' --merged origin/main --sort=-v:refname | head -1)}
+previous=${previous:-origin/main}
 ref=$(git rev-parse --verify -q "$previous^{commit}") || { echo "no commit $previous" >&2; exit 1; }
 tmp=$(mktemp -d)
 load=""

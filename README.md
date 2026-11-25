@@ -126,6 +126,24 @@ The schema lives in `migrations/NNN_name.sql`, and `python -m giodat migrate` ap
 - **Deploy order:** migrate, then roll out code. So migrations must work with the release that's already running (add columns now, drop old ones in a later release).
 - **Databases created by the old setup** (schema applied by Postgres initdb): adopt them once with `docker compose run --rm migrate python -m giodat migrate --baseline 7`, or recreate with `docker compose down -v`.
 
+### Releasing
+
+A release is an annotated git tag on `main`, `vYYYY.MM.N` (CalVer: the year, the month, and that month's next
+number from 0), and its notes in `CHANGELOG.md`: one line per commit since the previous release, newest first.
+
+```bash
+make release        # on main, clean and pushed: writes CHANGELOG.md, commits "Release vX", tags it (locally)
+git show v2026.11.0 # read it
+git push origin main v2026.11.0   # what makes it a release: the push (whoever releases does it, after reading)
+```
+
+`make release` refuses off `main`, with uncommitted changes, with `main` not matching Gitea's, or with nothing new.
+Before tagging, the checks a release needs: the stack tests on kind and on compose (CLAUDE.md), the security audit
+and the dependency scan (`/security-audit`), `make kind-upgrade-drill` (from the previous release, its default).
+Deploying a release means deploying its tag; a release is out once every deployment runs it (what ADR 70's steps
+wait for). Rolling back: the previous tag's images under the current infrastructure, docs/RUNBOOK.md "Rolling back a
+release". The first release's notes list every commit since the project began.
+
 ### Credentials per service
 
 Each service gets only what it needs, so a compromised one (the extract worker opens hostile files) can't reach the rest:

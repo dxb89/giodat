@@ -511,6 +511,31 @@ finds it. After the move, a release from before ADR 70's step 1 (which reads onl
 artifacts: never roll back that far. It runs as its own storage identity, `artifacts-move`; on kind, run `deploy/openbao/seed.py` before the
 deploy that brings it, so its key exists. The report is the Job's log.
 
+## Rolling back a release
+
+A rollback deploys the previous release's code under the current infrastructure: migrations only expand (invariant
+16) and so does the platform (Terraform, the kind overlay), so the previous code runs on both; never apply an old
+tag's Terraform, which shares this state and would undo what newer releases added. This is what `make
+kind-upgrade-drill` rehearses before every release (its first half). On kind, from a clean, current `main` (the
+deploy pushes this tree as `lab`, untracked files included), with the tag:
+
+```bash
+git fetch -q --tags origin && git tag -l 'v*' --sort=-v:refname | head -3   # a tag cut elsewhere included
+git worktree add -q --detach /tmp/rollback <tag>
+docker build -q --label com.docker.compose.project=giodat-previous -t localhost:5001/giodat:previous /tmp/rollback
+(cd /tmp/rollback && docker compose -p giodat-previous build -q web admin-web s3-event-adapter)
+docker tag giodat-previous-web localhost:5001/giodat-web:previous
+docker tag giodat-previous-admin-web localhost:5001/giodat-admin-web:previous
+docker tag giodat-previous-s3-event-adapter localhost:5001/giodat-adapter:previous
+for i in giodat giodat-web giodat-admin-web giodat-adapter; do docker push -q localhost:5001/$i:previous; done
+deploy/terraform/kind-deploy.sh previous "<tag>'s"     # this tree's manifests, the tag's images, through Argo CD
+git worktree remove --force /tmp/rollback
+```
+
+Production: deploy the tag's images with the current manifests and infrastructure. Never roll back across a contract
+step's release (one that removed something older code needs: ADR 70's step 3, say); those releases say so in their
+notes. Then roll forward with a fixed release, never by editing an old one.
+
 ## Gaps (no tool yet)
 
 - **Retry a failed file: not a gap, by design.** A version that ends `failed` has its bytes deleted in the same
