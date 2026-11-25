@@ -14,14 +14,17 @@ branch), `make kind-e2e` runs the stack tests; compose is the second stack (its 
 use" (OpenBao must be unsealed before any kind work). Postgres's primary is `giodat-pg-2` since a failover on
 2026-11-18.
 
+**Released:** `v2026.11.0` (2026-11-25, the first release: README "Releasing"), deployed on kind and compose.
+
 **Pushing:** `main` only by the user; `make kind-up` pushes `lab` (the user's standing OK). The Gitea runner on this
 machine is stopped (the user's choice; `docker update --restart=always gitea-runner-1 && docker start gitea-runner-1`
 undoes it); CI waits for the isolated runner VM (`deploy/ci-runner`), so pushed runs queue.
 
-**Last verified** (2026-11-23): unit + integration on Postgres (ADR 65); on kind `make kind-e2e` 31, 13, 6, `make
-kind-load-probe` HELD, `make kind-rollout-check` 0 failed, `make kind-restore-drill` every row; on compose `make e2e`
-31, `make web-e2e` 13, `make admin-e2e` 6, also from a fresh Kafka volume (the setup made every topic with 12
-partitions). The stack tests need the machine's memory: with about 5 GB free the local model reads its weights from
+**Last verified** (2026-11-25, `v2026.11.0`): unit + integration on Postgres (ADR 65); on kind `make kind-e2e` 31, 13,
+6 (on the release's code, before its release commit), `make kind-upgrade-drill` from step 1 to step 2 of ADR 70 PASS;
+on compose `make e2e` 31, `make web-e2e` 13, `make admin-e2e` 6 on the release tree; the security audit and the
+dependency scan ("Security audits"). Older, still standing: `make kind-load-probe` HELD, `make kind-rollout-check` 0
+failed, `make kind-restore-drill` every row (2026-11-23). The stack tests need the machine's memory: with about 5 GB free the local model reads its weights from
 disk and an ask takes 70-90 s, past web-e2e's 45 s; `make kind-e2e` loads the model first (`kind_warm_model`).
 
 ## Kind closer to production (2026-11-12 to 2026-11-18)
@@ -252,7 +255,21 @@ From the design review 2026-11-02 (`docs/DESIGN_REVIEW_2026-11.md`, items 1-8 an
 
 ## Security audits
 
-Latest first; the findings of earlier audits are fixed (their commits named in git).
+Latest first; the findings of earlier audits are fixed (their commits named in git), unless listed as open.
+
+- **2026-11-25, full audit before v2026.11.0** (all 17 classes, the design pass over the 107 commits since
+  `6d24748`, tree `507ad80`; the kind lab not checked live: compose held the machine, the overlay's policies checked
+  statically by the deploy tests): no high or medium findings; four low, open:
+  1. (classes 12, 17) a Secret ESO stops syncing is silent: Tasks "Production readiness" 2b;
+  2. (class 16) the extract key keeps `Write:uploads-clean`, and the `artifacts-move` key can overwrite files there
+     (SeaweedFS has no delete-only right), until ADR 70's step 3: Tasks "Artifacts in their own bucket";
+  3. (classes 12, 17) no procedure for rotating a Kafka user's password: Tasks "Production readiness" 2c;
+  4. (class 16) release tags aren't signed: a tag pushed by anyone with Gitea write access looks like a release.
+     Common practice: `git tag -s` (an SSH or GPG key) and a check before deploying; acceptable while Gitea is local
+     and the user its only writer.
+  Carried from 2026-11-19: backup generation 1 to delete (on or after 2026-11-25 14:40).
+  Classes 1, 2, 3, 4, 6, 7, 8, 10, 11, 13, 15: checked, nothing found; 5, 9, 14: the known items above and in Tasks
+  (the quarantine's expiry unverified; images pinned by version only).
 
 - **2026-11-20, secret scan of the whole history** before a public mirror (gitleaks v8.28.0, 317 commits at `fe404e5`):
   no secret; five false positives listed with their reasons in `.gitleaksignore`. Not scanned: files never committed.
@@ -270,6 +287,6 @@ Latest first; the findings of earlier audits are fixed (their commits named in g
 - **2026-11-04, full audit** (`40376e3`): two medium (request bodies buffered before the token check; `iss`/`aud`
   checked only when configured) and three low, all fixed.
 - **2026-11-03:** the first audits (classes 1-12): low findings, all fixed (`57d94cd` and that day's commits).
-- **Dependency scans**, latest 2026-11-23 (all three locks): `npm audit --omit=dev` 0 vulnerabilities; pip-audit of
+- **Dependency scans**, latest 2026-11-25 (all three locks, before v2026.11.0): `npm audit --omit=dev` 0 vulnerabilities; pip-audit of
   `uv.lock`'s runtime dependencies and of `adapter/requirements.txt`: none.
   Re-run: the commands in CLAUDE.md "Security audits".
