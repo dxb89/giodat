@@ -1,4 +1,4 @@
-"""`make release`: cut a release of main (docs/STATUS.md "Production readiness" 5; README "Releasing").
+"""`make release`: cut a release of main (README "Releasing").
 
 A release is an annotated git tag, vYYYY.MM.N (CalVer: this month's next number, from 0), on a commit that adds its
 notes to CHANGELOG.md: one line per commit since the previous release, newest first. Nothing leaves this machine:

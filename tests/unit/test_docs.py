@@ -32,3 +32,26 @@ def test_the_adr_index_matches_every_record():
         assert record.name.startswith(f"{int(n):04d}-"), record.name
         # the index writes a title's | as / (a | would end the table cell)
         assert rows[record.name] == (n, title.replace("|", "/"), record.name, date, status), record.name
+
+
+def _anchor(heading: str) -> str:
+    """GitHub's anchor for a Markdown heading: lower case, punctuation dropped, spaces to hyphens."""
+    import re
+    return re.sub(r"[^\w\- ]", "", heading.strip().lower()).replace(" ", "-")
+
+
+def test_every_alert_points_to_a_runbook_section_that_exists():
+    # an alert without a runbook is a page nobody knows how to answer (docs/STATUS.md, production readiness 3):
+    # each rule's runbook_url names a heading of docs/RUNBOOK.md
+    import re
+
+    import yaml
+    runbook = (ROOT / "docs/RUNBOOK.md").read_text()
+    anchors = {_anchor(h) for h in re.findall(r"^#{2,3} (.+)$", runbook, re.M)}
+    rules = [r for g in yaml.safe_load((ROOT / "observability/alerts.yml").read_text())["groups"]
+             for r in g["rules"] if "alert" in r]
+    assert rules
+    for r in rules:
+        url = r.get("annotations", {}).get("runbook_url", "")
+        assert url.startswith("docs/RUNBOOK.md#"), f"{r['alert']}: no runbook_url"
+        assert url.split("#", 1)[1] in anchors, f"{r['alert']}: {url} names no RUNBOOK heading"

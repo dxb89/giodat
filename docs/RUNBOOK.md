@@ -35,13 +35,18 @@ Two facts make most recoveries simple, and one makes long outages dangerous:
 | `OutboxBacklog` | events aren't reaching Kafka | [Kafka](#kafka-down-or-its-data-lost) |
 | `PipelineDeadLetters`, `FilesFailingAfterRetries` | messages gave up | [Dead letters](#dead-letters-and-failed-files) |
 | `PipelineRetryStorm`, `StageSlow`, `ConsumerLagHigh` | a stage fails or can't keep up | [A stage is stuck or slow](#a-stage-is-stuck-or-slow) |
-| `WorkerDown` | a worker isn't scraped for 5 min: its work stops (the reconciler: no stall alerts either) | `docker compose ps`, its logs, restart it |
+| `WorkerDown` | a worker isn't scraped for 5 min: its work stops (the reconciler: no stall alerts either) | [A worker is down](#a-worker-is-down) |
 | `StageStalled` | files wait at a stage and none got through for `STUCK_AFTER_S` + 5 min | [A stage is stuck or slow](#a-stage-is-stuck-or-slow); files wait, they don't fail |
-| `StageOutageLong` | a stage has reported a dependency down for over an hour | fix the dependency; if it works, the stage's ping is wrong (logs: "not answering") |
-| `StorageEventsLost` | storage notifications missing; the reconciler covers it | check `s3-event-adapter` / bucket notifications |
+| `StageOutageLong` | a stage has reported a dependency down for over an hour | [The outage section](#a-stage-has-reported-an-outage-for-an-hour) |
+| `StorageEventsLost` | storage notifications missing; the reconciler covers it | [Storage events lost](#storage-events-lost) |
 | `HighErrorRate`, `SearchLatencyHigh` | API errors or slow search | `/readyz`, then the dependency's section |
 | `RateLimiterBackendErrors` | Redis down; limits are off (fail open) | [Redis](#redis-down) |
-| `KafkaLagUnmonitored` | `kafka-exporter` down: lag alerts are blind | restart it |
+| `KafkaLagUnmonitored` | `kafka-exporter` down: lag alerts are blind | [The lag exporter down](#the-lag-exporter-down) |
+| `AuthFailureBurst`, `AccessDeniedBurst`, `IpGuardCutOff`, `EdgeRefusingRequests`, `MalwareUploaded`, `DeleterRefusedMessage` | a security signal | [Security alerts](#security-alerts) |
+| `PostgresBackupFailed`, `PostgresBackupStale`, `PostgresWalArchivingFailing` | the restore point is getting old | [Postgres backups failing](#postgres-backups-failing) |
+| `HousekeepingNotCompleting`, `HousekeepingJobFailing`, `PeriodicJobFailing`, `BillingPushBehind` | a job fails every run | their sections below |
+
+Every alert's `runbook_url` names its section here (`tests/unit/test_docs.py` checks).
 
 ## Elasticsearch lost or corrupt
 
@@ -257,6 +262,8 @@ dependency, a config error), then:
   doesn't fail files (the reconciler counts it as `backlog`), it just takes time. More CPU or the
   service's GPU image helps; more index workers don't.
 - **`worker-scan`:** ClamAV must be up; on first start it loads signatures for minutes.
+- **`RetrierLagging`:** retries go back to their stage over a minute late: `worker-retrier` is down (`WorkerDown` too)
+  or behind. Nothing is lost (the retry topics hold them); files take longer. Its log, then restart it.
 
 ## Embedding service down
 
@@ -384,6 +391,100 @@ request logs "unhandled error on <method> <path>" with the Postgres error (500),
 when the insert timed out; neither counts as an audit write error. Fix the cause (disk, the grant: `\dp
 audit_events` as the owner should show `giodat_app=ar`); users retry. Apart from a dead-lettered purge, nothing to
 replay: a refused change was never made.
+
+## A worker is down
+
+`WorkerDown` (pages): a worker (a pipeline stage, the relay, the retrier, the reconciler, housekeeping) hasn't been
+scraped for 5 minutes, or on Kubernetes its Deployment has no available pod. Its work stops; nothing is lost (its
+messages wait in Kafka, the outbox in Postgres), and it catches up when it's back. The reconciler down also silences
+the stall alerts. Find why: kind `kubectl -n giodat get pods`, `describe pod` (OOMKilled, image pull, a probe), the
+log in Loki for a pod that's gone ("Kind: reading a pod's logs after it's gone"); compose `docker compose ps` and
+`docker compose logs <worker>`. Fix the cause, then restart it (`kubectl -n giodat rollout restart deploy/<worker>`;
+`docker compose up -d <worker>`).
+
+## A stage has reported an outage for an hour
+
+`StageOutageLong`: a stage's workers have reported a dependency down for over an hour (`giodat_stage_outage`), so its
+waiting files wait (they don't fail). Fix the dependency (its section here: storage, Kafka, Elasticsearch, the
+embedding service; ClamAV and the `extractor`: "A stage is stuck or slow"). If the dependency works for everything
+else, the stage's own check is wrong: its log says what it pings and why that failed ("not answering"); a storage
+ping needs read rights on the bucket the stage's key reads (ADR 70's step 2 found one that couldn't).
+
+## Storage events lost
+
+`StorageEventsLost`: the reconciler finalized over 10 uploads in an hour, which means storage's notifications aren't
+arriving (each upload is then finalized `RECONCILE_AFTER_S` late, not lost). Check the chain: SeaweedFS's filer
+notifications (its `notification.toml`: kind's chart values, compose's `seaweedfs/`), the topic `seaweedfs_filer`,
+and `s3-event-adapter`'s log (it turns them into `s3-events`); on AWS, the bucket's notification configuration.
+
+## The lag exporter down
+
+`KafkaLagUnmonitored`: `kafka-exporter` (compose) or Strimzi's exporter (kind) isn't scraped, so `ConsumerLagHigh`
+can't fire. Restart it (`docker compose restart kafka-exporter`; kind: `kubectl -n giodat rollout restart
+deploy/giodat-kafka-exporter`); meanwhile watch `StageStalled` and `StageSlow`, which don't need it.
+
+## Security alerts
+
+Security signals, each a ticket unless it pages. Every one starts the same way: the audit log
+(`GET /v1/audit`, the consoles' Audit pages) and the API's logs for the window, by client address and user.
+
+### AuthFailureBurst
+
+Over 30 rejected tokens a minute for 5 minutes. Credential stuffing or token guessing (many addresses, many users),
+a client with an expired or wrong token on a loop (one address, one client), or the IdP: its keys rotated while
+the API cached old ones (fixed within the JWKS cache's 5 minutes) or it issues tokens the API's `JWT_ISSUER` /
+`JWT_AUDIENCE` don't accept. The per-IP auth-failure guard already slows each address (`IpGuardCutOff`); block an
+address at the edge if one stands out.
+
+### AccessDeniedBurst
+
+Over 30 forbidden (403) requests a minute for 5 minutes: someone trying files or admin routes they may see but not
+use, often one signed-in user. First rule out the harmless cause: a deactivated user or a suspended tenant gets 403
+while its token is still valid, so a client of one that keeps retrying fires this too (the admin log shows the
+deactivation or suspension). Otherwise find the user in the audit log and the logs: a script with the wrong role, or
+probing.
+A compromised account: deactivate it (`admin user-deactivate`, the console), which ends its access at once (within
+`IDENTITY_CACHE_TTL_S`, 30 s, if Redis is down).
+
+### IpGuardCutOff
+
+The per-IP guard refused over 50 requests in 10 minutes (`scope` `ip`: a flood; `ip_auth_fail`: an address sending
+bad tokens). The guard is doing its job; act if it persists: block the address at the edge. One address for a whole
+office or the web apps (everyone sharing a bucket) means `TRUSTED_PROXIES` misses a proxy (README "Rate limits").
+
+### EdgeRefusingRequests
+
+The edge (kind's Traefik) refused over 50 requests in 10 minutes before they reached the API: 429, one address over
+its per-address rate (`edge-middlewares.yaml`); 503, too many in flight at once. A flood is the edge doing its job;
+legitimate traffic refused means the limits are too low for real use, or many users share one address.
+
+### MalwareUploaded
+
+The scan quarantined malware in the last 15 minutes. Find the upload: the audit log (`file.upload_started`, or `version.upload_started` for a new version: by whom),
+its version `rejected` with `reason_code` `malware`; it stays in `uploads-quarantine` for 30 days, never reachable by
+users. Was the account compromised, and did that user upload or share anything else? Talk to the tenant's admin;
+deactivate the account if it isn't theirs.
+
+### DeleterRefusedMessage
+
+Pages. The deleter refused a deletion or purge Postgres doesn't back: the outbox never sends one, so a forged message
+(ADR 49): someone with Kafka write rights on `files.deleted` (a compromised worker or credential). Treat it as an
+incident: which client wrote it (Kafka's ACLs in `kafka/access.json` say who may; the broker's logs); contain it by
+stopping that service (kind: pause Argo CD's self-heal first, "Kind: Argo CD doesn't sync", then `kubectl -n giodat
+scale deploy/<it> --replicas=0`; compose: `docker compose stop <it>`): its work waits, nothing is lost. Rotating a
+Kafka user's password has no written procedure yet ("Rotating credentials" lacks Kafka: STATUS). Check the
+dead-letter queue and retry topics for more. A `kind="purge"` refusal can also be benign: "A user purge that never finished".
+
+## Postgres backups failing
+
+`PostgresBackupFailed` (pages): the latest base backup failed and none succeeded since; `PostgresBackupStale`: none
+for over 26 hours (the schedule is daily); `PostgresWalArchivingFailing` (pages): an instance can't archive its WAL,
+so point-in-time recovery stops at the last archived segment (the RPO grows). Check, on kind: `kubectl -n giodat get
+backups` (the failed one's status), the cluster's `ContinuousArchiving` condition (`kubectl -n giodat get
+cluster.postgresql.cnpg.io giodat-pg -o jsonpath='{.status.conditions}'`), the backup sidecar's log, and the backups
+store (`deploy/pgbackups`: down after a reboot? `setup.sh`; its certificate: "The backups store's certificate";
+"Expected empty archive": a rebuilt cluster archiving into another's history, bump `pg_backup_generation`, "Postgres
+lost"). Once archiving works, take a base backup (a `Backup` resource) so the restore window starts again.
 
 ## Storage (S3 / SeaweedFS) down
 

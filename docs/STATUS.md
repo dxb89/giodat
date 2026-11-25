@@ -203,10 +203,10 @@ version); there is no "unlimited" value.
      step 3 anyway), and nothing alerted. Alert
      on ESO's `externalsecret_status_condition{condition="Ready",status="False"}` (it exports it), with a RUNBOOK
      entry; the same holds for production's secret store.
-  3. **Nine alerts have no RUNBOOK entry:** `AuthFailureBurst`, `AccessDeniedBurst`, `IpGuardCutOff`,
-     `EdgeRefusingRequests`, `MalwareUploaded`, `DeleterRefusedMessage` (pages), `PostgresBackupFailed`,
-     `PostgresBackupStale`, `RetrierLagging`. Common practice: a `runbook_url` annotation on every rule, checked by a
-     test (every rule's URL names a RUNBOOK heading).
+  2c. **Rotating a Kafka user's password has no procedure** (found 2026-11-25, writing the security runbook): the
+     RUNBOOK's "Rotating credentials" covers every other credential. Kind: Strimzi's KafkaUser (a new Secret);
+     compose: `kafka/access.json` and `kafka-setup`. Write and time it like the others. Also: alerts' `runbook_url` is
+     a repo path; production's receivers should link the rendered page.
   4. **No security or incident process:** no `SECURITY.md` (how to report a vulnerability, what we answer and when),
      nothing on severities, who is told, customer communication or postmortems. The security alerts fire into it.
   6. **Privacy and data protection undocumented:** what personal data is held and how long for each kind, data

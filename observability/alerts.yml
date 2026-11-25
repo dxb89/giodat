@@ -6,12 +6,14 @@ groups:
         for: 5m
         labels: {severity: page}
         annotations:
+          runbook_url: docs/RUNBOOK.md#kafka-down-or-its-data-lost
           summary: "Outbox rows unpublished for >60s: relay down or Kafka unreachable; the pipeline is stalled"
 
       - alert: PipelineDeadLetters
         expr: sum by (stage) (increase(giodat_stage_messages_total{outcome="dlq"}[10m])) > 0
         labels: {severity: ticket}
         annotations:
+          runbook_url: docs/RUNBOOK.md#dead-letters-and-failed-files
           summary: "{{ $labels.stage }} sent messages to files.dlq in the last 10m"
 
       - alert: PipelineRetryStorm
@@ -19,6 +21,7 @@ groups:
         for: 10m
         labels: {severity: ticket}
         annotations:
+          runbook_url: docs/RUNBOOK.md#a-stage-is-stuck-or-slow
           summary: "{{ $labels.stage }} keeps failing and retrying (a dependency is probably down); DLQ follows if it persists"
 
       - alert: RetrierLagging
@@ -27,6 +30,7 @@ groups:
         for: 10m
         labels: {severity: ticket}
         annotations:
+          runbook_url: docs/RUNBOOK.md#a-stage-is-stuck-or-slow
           summary: "Retries are sent back >60s late: worker-retrier is down or behind"
 
       - alert: StageStalled
@@ -34,6 +38,7 @@ groups:
         for: 5m
         labels: {severity: page}
         annotations:
+          runbook_url: docs/RUNBOOK.md#a-stage-is-stuck-or-slow
           summary: "Files wait at the {{ $labels.stage }} stage and none got through for STUCK_AFTER_S + 5m: a dependency down, its workers gone or messages lost. Files wait it out (they don't fail during an outage); see the runbook"
 
       - alert: WorkerDown
@@ -49,6 +54,7 @@ groups:
         for: 5m
         labels: {severity: page}
         annotations:
+          runbook_url: docs/RUNBOOK.md#a-worker-is-down
           summary: "{{ $labels.instance }} is down: its work stops (and if it's the reconciler, so do the stall alerts and the pipeline's safety net)"
 
       - alert: StageOutageLong
@@ -56,18 +62,21 @@ groups:
         for: 1h
         labels: {severity: ticket}
         annotations:
+          runbook_url: docs/RUNBOOK.md#a-stage-has-reported-an-outage-for-an-hour
           summary: "The {{ $labels.stage }} stage has reported a dependency down for over an hour: waiting files don't fail meanwhile. Fix the dependency, or check the stage's pings if it works"
 
       - alert: FilesFailingAfterRetries
         expr: increase(giodat_reconciler_actions_total{action="failed"}[1h]) > 0
         labels: {severity: ticket}
         annotations:
+          runbook_url: docs/RUNBOOK.md#dead-letters-and-failed-files
           summary: "Files marked failed after exhausting reconciler retries"
 
       - alert: StorageEventsLost
         expr: increase(giodat_reconciler_actions_total{action="finalized"}[1h]) > 10
         labels: {severity: ticket}
         annotations:
+          runbook_url: docs/RUNBOOK.md#storage-events-lost
           summary: "Reconciler is finalizing many uploads: storage notifications are being lost"
 
       - alert: HighErrorRate
@@ -77,6 +86,7 @@ groups:
         for: 5m
         labels: {severity: page}
         annotations:
+          runbook_url: docs/RUNBOOK.md#first-look
           summary: "More than 2% of API requests are failing (5xx incl. 503 overload)"
 
       - alert: SearchLatencyHigh
@@ -86,12 +96,14 @@ groups:
         for: 10m
         labels: {severity: ticket}
         annotations:
+          runbook_url: docs/RUNBOOK.md#first-look
           summary: "Search p99 latency above 1s"
 
       - alert: RateLimiterBackendErrors
         expr: increase(giodat_ratelimit_backend_errors_total[5m]) > 0
         labels: {severity: ticket}
         annotations:
+          runbook_url: docs/RUNBOOK.md#redis-down
           summary: "Redis rate limiter failing: requests are passing unthrottled (fail-open)"
 
       - alert: StageSlow
@@ -100,6 +112,7 @@ groups:
         for: 15m
         labels: {severity: ticket}
         annotations:
+          runbook_url: docs/RUNBOOK.md#a-stage-is-stuck-or-slow
           summary: "{{ $labels.stage }} p95 above 60s"
 
       # Lag = messages a stage hasn't processed yet. Bursts drain within minutes;
@@ -112,6 +125,7 @@ groups:
         for: 15m
         labels: {severity: ticket}
         annotations:
+          runbook_url: docs/RUNBOOK.md#a-stage-is-stuck-or-slow
           summary: "{{ $labels.consumergroup }} has been over 100 messages behind for 15m ({{ $value }} now): the stage is stuck or too slow"
 
       - alert: KafkaLagUnmonitored
@@ -122,6 +136,7 @@ groups:
         for: 10m
         labels: {severity: ticket}
         annotations:
+          runbook_url: docs/RUNBOOK.md#the-lag-exporter-down
           summary: "kafka-exporter is down: consumer lag isn't being measured"
 
   # Security signals (audit 2026-11-11, finding 6): an attack shows here before it shows in the data
@@ -132,6 +147,7 @@ groups:
         for: 5m
         labels: {severity: ticket}
         annotations:
+          runbook_url: docs/RUNBOOK.md#authfailureburst
           summary: "Over 30 rejected logins/tokens a minute for 5m: credential stuffing, a leaked or expired client token, or an IdP problem"
 
       - alert: AccessDeniedBurst
@@ -139,12 +155,14 @@ groups:
         for: 5m
         labels: {severity: ticket}
         annotations:
+          runbook_url: docs/RUNBOOK.md#accessdeniedburst
           summary: "Over 30 forbidden requests a minute for 5m: someone probing files or admin routes they may not use"
 
       - alert: IpGuardCutOff
         expr: sum by (scope) (increase(giodat_ratelimit_rejected_total{scope=~"ip|ip_auth_fail"}[10m])) > 50
         labels: {severity: ticket}
         annotations:
+          runbook_url: docs/RUNBOOK.md#ipguardcutoff
           summary: "The per-IP guard rejected over 50 requests ({{ $labels.scope }}) in 10m: a flood or a token-guessing client"
 
       # the edge's own refusals (kind: Traefik, its per-address rate limit and in-flight cap, ADR 61): requests that
@@ -158,18 +176,21 @@ groups:
           > 50
         labels: {severity: ticket}
         annotations:
+          runbook_url: docs/RUNBOOK.md#edgerefusingrequests
           summary: "The edge refused over 50 requests ({{ $labels.code }}) in 10m before they reached the API: a flood from one address (429) or too many at once (503)"
 
       - alert: MalwareUploaded
         expr: sum(increase(giodat_scan_rejected_total{reason="malware"}[15m])) > 0
         labels: {severity: ticket}
         annotations:
+          runbook_url: docs/RUNBOOK.md#malwareuploaded
           summary: "The scan quarantined malware in the last 15m: check who uploaded it (the audit log) and whether it was shared"
 
       - alert: DeleterRefusedMessage
         expr: sum by (kind) (increase(giodat_deleter_refused_total[15m])) > 0
         labels: {severity: page}
         annotations:
+          runbook_url: docs/RUNBOOK.md#deleterrefusedmessage
           summary: "The deleter refused a {{ $labels.kind }} deletion Postgres doesn't back: never sent by the outbox, so a forged message (a compromised worker?); RUNBOOK \"A user purge that never finished\""
 
 
@@ -178,6 +199,7 @@ groups:
         for: 15m
         labels: {severity: ticket}
         annotations:
+          runbook_url: docs/RUNBOOK.md#billing-periods-not-reaching-the-provider
           summary: "A closed billing period of a linked tenant has waited over a day to reach the billing provider: provider down or refusing (giodat_billing_push_failed_total, housekeeping's logs), or BILLING_PROVIDER unset"
 
       # housekeeping runs hourly and billing's daily numbers depend on it (design review 2026-11-19, 5): its pod can
@@ -188,11 +210,13 @@ groups:
         for: 15m
         labels: {severity: ticket}
         annotations:
+          runbook_url: docs/RUNBOOK.md#housekeeping-not-completing
           summary: "Housekeeping hasn't finished a run with every job done for over 3 hours (a job failing every run: HousekeepingJobFailing names it; or a run that hangs): usage rollups and the billing close wait; RUNBOOK \"Housekeeping not completing\""
       - alert: HousekeepingJobFailing
         expr: sum by (task) (increase(giodat_housekeeping_job_failed_total[3h])) >= 3
         labels: {severity: ticket}
         annotations:
+          runbook_url: docs/RUNBOOK.md#housekeeping-not-completing
           summary: "Housekeeping's {{ $labels.task }} failed 3 times in 3 hours (its log: \"housekeeping: {{ $labels.task }} failed\"); the other jobs still run; RUNBOOK \"Housekeeping not completing\""
 
       # the relay (every 0.5 s) and the reconciler (every 60 s) can be up (no WorkerDown) while every run raises:
@@ -203,6 +227,7 @@ groups:
         for: 5m
         labels: {severity: page}
         annotations:
+          runbook_url: docs/RUNBOOK.md#a-periodic-job-failing
           summary: "The {{ $labels.task }} hasn't finished a run for over 10 minutes though it is up (its log: \"{{ $labels.task }} failed\"): the relay publishes nothing, or the reconciler's retries and stall checks stop; RUNBOOK \"A periodic job failing\""
 
       # Postgres backups (kind: CNPG with the Barman Cloud plugin; compose has no such series). CNPG's own "last
@@ -212,6 +237,7 @@ groups:
         for: 5m
         labels: {severity: page}
         annotations:
+          runbook_url: docs/RUNBOOK.md#postgres-backups-failing
           summary: "The latest Postgres backup failed (no successful one since): the restore point is getting old. RUNBOOK \"Postgres lost\", the cluster's Backup resources"
 
       - alert: PostgresBackupStale
@@ -219,6 +245,7 @@ groups:
         for: 30m
         labels: {severity: ticket}
         annotations:
+          runbook_url: docs/RUNBOOK.md#postgres-backups-failing
           summary: "No successful Postgres backup for over 26 hours (the schedule is daily): check the scheduled backup and the backups store"
 
       - alert: PostgresWalArchivingFailing
@@ -228,4 +255,5 @@ groups:
         for: 15m
         labels: {severity: page}
         annotations:
+          runbook_url: docs/RUNBOOK.md#postgres-backups-failing
           summary: "{{ $labels.pod }} can't archive its WAL (failures, or segments piling up): point-in-time recovery stops at the last archived one. Check the backups store (deploy/pgbackups) and the backup sidecar's log"
