@@ -2,6 +2,11 @@
 
 What each release changed (`make release` writes it; README "Releasing").
 
+## v2026.11.1 (2026-11-25)
+
+- Artifacts move, step 3 of 3: the clean bucket out of it; extract can't write it (contract: no rollback before v2026.11.0) (1e0bdff)
+- STATUS: the 2026-11-25 security audit, the first release, what was last verified (9edd270)
+
 ## v2026.11.0 (2026-11-25)
 
 - Every alert names its RUNBOOK section; the nine without one get theirs (5604cc7)
